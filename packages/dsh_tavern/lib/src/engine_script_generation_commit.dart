@@ -44,6 +44,10 @@ extension _ScriptGenerationCommit on _ScriptCoordinator {
             : chat.variables;
         return _scriptRuntimeFingerprint([chat.variables, local]);
       }
+      if (field == 'dshgoPackWorldInfo') {
+        final projected = _gameplayWorldInfoCarrier(state, includeIdentityOnly: false);
+        return _scriptRuntimeFingerprint([projected.exists, projected.raw]);
+      }
       return _scriptRuntimeFingerprint([state.containsKey(field), state[field]]);
     } catch (error) {
       return jsonEncode(['unavailable', error.runtimeType.toString()]);
@@ -141,8 +145,9 @@ extension _ScriptGenerationCommit on _ScriptCoordinator {
     if (request is! TavernScriptRawRequest && chat == null && record.slashSpec?.raw != true) {
       throw _scriptError(TavernScriptErrorCode.noContext, 'generate', 'Normal generation requires a chat.');
     }
-    final metadata = chat == null ? <String, Object?>{} : engine._chatCodec.metadataForNode(engine._store, chat.id);
-    final persistentSource = chat == null ? null : engine._chatCodec.metadataSourceForNode(engine._store, chat.id);
+    final capturedMetadata = chat == null ? null : _captureScriptMetadata(chat);
+    final metadata = capturedMetadata?.metadata ?? <String, Object?>{};
+    final persistentSource = capturedMetadata?.source;
     final candidates = includeInjections
         ? injectionRegistry.capture(
             chatId: chatId,
@@ -151,7 +156,13 @@ extension _ScriptGenerationCommit on _ScriptCoordinator {
             request: request.injects,
           )
         : <_ScriptInjectionCandidate>[];
-    final needs = needsOverride ?? generationNeeds(request, candidates);
+    var needs = needsOverride ?? generationNeeds(request, candidates);
+    final explicitRaw = request.presetId == null
+        ? const <String, Object?>{}
+        : engine._requirePreset(request.presetId!).raw;
+    if (_spRows(explicitRaw['prompts']).any((entry) => presetTruthy(entry['spreset_condition_enabled']))) {
+      needs = _ScriptGenerationNeeds(history: true, card: needs.card, worldInfo: needs.worldInfo);
+    }
     final stateNeeded = needs.history || needs.worldInfo;
     final anchor = stateNeeded ? chat?.currentLeafId : null;
     final group = chat == null ? null : engine._store.groupChat(chat.id);
@@ -179,11 +190,23 @@ extension _ScriptGenerationCommit on _ScriptCoordinator {
       selection: stateNeeded && chat != null ? _generationFieldVersion(chat.id, 'selection') : null,
       targets: {
         if (stateNeeded && chat != null)
-          for (final target in const ['local', 'timedWorldInfo', 'decoratorState', 'stChatIdHash'])
+          for (final target in const [
+            'local',
+            'timedWorldInfo',
+            'decoratorState',
+            'stChatIdHash',
+            'dshgoPackWorldInfo',
+          ])
             target: _generationFieldVersion(chat.id, target),
       },
     );
-    final resourcesNeeded = needs.history || needs.card || needs.worldInfo || request is! TavernScriptRawRequest;
+    final resourcesNeeded =
+        needs.history ||
+        needs.card ||
+        needs.worldInfo ||
+        request is! TavernScriptRawRequest ||
+        request.presetId != null ||
+        _helperOptions(request) != null;
     final persona = resourcesNeeded ? engine._personas.resolve(personaId: chat?.personaId) : null;
     final settings = resourcesNeeded
         ? _runtimeCopy(_personaSettings(engine._effectiveSettings(chat, metadata), persona!))
@@ -195,7 +218,7 @@ extension _ScriptGenerationCommit on _ScriptCoordinator {
     ChatPreset? promptPreset;
     if (request.presetId != null) {
       promptPreset = ChatPreset(engine._requirePreset(request.presetId!).raw);
-    } else if (request is! TavernScriptRawRequest) {
+    } else if (request is! TavernScriptRawRequest || _helperOptions(request) != null) {
       promptPreset = contextPresetRaw.isEmpty ? ChatPreset.stDefault() : ChatPreset(contextPresetRaw);
     }
     final actorId =
@@ -212,6 +235,15 @@ extension _ScriptGenerationCommit on _ScriptCoordinator {
         'The requested actor is not a member of this group.',
       );
     }
+    final gameplayCapture = resourcesNeeded
+        ? _captureGameplayResources(
+            engine,
+            characterId: actorId,
+            chatId: chatId,
+            kinds: const {'regex', 'lorebook'},
+            deferResourceErrors: true,
+          )
+        : null;
     StoredCharacter? actor;
     if ((needs.card || request.speakerCharacterId != null || request is! TavernScriptRawRequest) && actorId != null) {
       actor = await record.cancellation.wait(engine._trackOperation(engine._record(actorId)));
@@ -227,6 +259,7 @@ extension _ScriptGenerationCommit on _ScriptCoordinator {
     }
     record.cancellation.check();
     _context(context.value.id);
+    _checkScriptGameplayResources(engine, gameplayCapture, 'generate');
     return _ScriptGenerationCapture(
       generationId: record.id,
       context: context,
@@ -250,6 +283,8 @@ extension _ScriptGenerationCommit on _ScriptCoordinator {
       groupView: groupView,
       promptPreset: promptPreset,
       capturedChatState: stateNeeded && chat != null,
+      gameplayCapture: gameplayCapture,
+      helper: record.helper,
     );
   }
 
@@ -267,6 +302,8 @@ extension _ScriptGenerationCommit on _ScriptCoordinator {
       stateUpdates: prepared.stateUpdates,
       stChatIdHash: prepared.stChatIdHash,
       hasHashUpdate: prepared.hasHashUpdate,
+      gameplayCapture: capture.gameplayCapture,
+      packWorldInfo: prepared.packWorldInfo,
     );
   }
 

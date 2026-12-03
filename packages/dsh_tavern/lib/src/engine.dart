@@ -5,39 +5,67 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as crypto;
+import 'package:sqlite3/sqlite3.dart' show SqliteException;
 
 import 'api.dart';
+import 'authoring.dart';
+import 'authoring_authority.dart';
+import 'authoring_model_images.dart';
+import 'authoring_preview.dart';
+import 'authoring_render.dart';
+import 'authoring_run.dart';
+import 'authoring_script_preview.dart';
+import 'authoring_seed.dart';
+import 'authoring_simulation.dart';
 import 'backup.dart';
 import 'director.dart';
 import 'director/direct_tool.dart' as director_core;
+import 'dshgo_inspection.dart';
+import 'gameplay.dart';
+import 'gameplay_bindings.dart';
+import 'gameplay_cast.dart';
+import 'gameplay_export.dart';
+import 'gameplay_packs.dart';
 import 'import_report.dart';
 import 'inspection.dart';
-import 'io/card_codec.dart' show TavernCard;
+import 'io/authoring_text.dart';
+import 'io/authoring_image.dart';
+import 'io/card_codec.dart'
+    show CardCodec, DecodedCardSeed, TavernCard, embeddedCardAssetPath, isSafeCardAssetPath, cardAssetDataUri;
 import 'io/chat_jsonl.dart';
+import 'io/deepseek_export.dart';
+import 'io/gameplay_pack_codec.dart';
 import 'io/import_intake.dart';
 import 'io/preset_codec.dart';
 import 'io/regex_intake.dart';
-import 'io/st_chat_document.dart';
+import 'io/script_library_codec.dart';
 import 'io/tavern_backup.dart' as backup_io;
 import 'js_string.dart';
 import 'llm/model_client.dart';
 import 'llm/tool_calls.dart';
+import 'llm/tool_usage.dart';
 import 'lorebook_library.dart';
 import 'macros/macro_engine.dart';
+import 'mvu/mvu.dart' as mvu_core;
 import 'persona.dart';
 import 'preset_library.dart';
 import 'prompt/character_fields.dart';
 import 'prompt/preset.dart';
 import 'prompt/prompt_assembler.dart';
+import 'prompt/post_processing.dart';
 import 'prompt/prompt_types.dart';
+import 'prompt/prompt_manager_snapshot.dart';
 import 'regex/regex_engine.dart';
 import 'regex/regex_worker.dart';
 import 'regex_library.dart';
+import 'script_library.dart';
 import 'scripts.dart';
+import 'spreset.dart';
 import 'slash/slash_language.dart';
 import 'slash/st_fuse.dart';
 import 'slash/st_output_cleanup.dart';
@@ -48,9 +76,45 @@ import 'store/character_library.dart';
 import 'store/chat_store.dart';
 import 'store/persona_store.dart';
 import 'store/regex_library.dart';
+import 'tool_policy.dart';
+import 'tools.dart';
 import 'worldinfo/world_info.dart';
 
 part 'engine_state.dart';
+part 'engine_spreset.dart';
+part 'engine_spreset_response_metadata.dart';
+part 'engine_profile.dart';
+part 'engine_prompt_history.dart';
+part 'engine_authoring.dart';
+part 'engine_authoring_apply.dart';
+part 'engine_authoring_run.dart';
+part 'engine_authoring_images.dart';
+part 'engine_authoring_seed.dart';
+part 'engine_authoring_simulation_seed.dart';
+part 'engine_authoring_simulation_client.dart';
+part 'engine_authoring_simulation.dart';
+part 'engine_authoring_capture.dart';
+part 'engine_authoring_binding.dart';
+part 'engine_authoring_facts.dart';
+part 'engine_authoring_preview.dart';
+part 'engine_authoring_render.dart';
+part 'engine_prompt_preparation.dart';
+part 'engine_authoring_context.dart';
+part 'engine_authoring_scripts.dart';
+part 'engine_authoring_script_host.dart';
+part 'engine_tools.dart';
+part 'engine_gameplay_packs.dart';
+part 'engine_gameplay.dart';
+part 'engine_gameplay_bindings.dart';
+part 'engine_gameplay_cast.dart';
+part 'engine_gameplay_export.dart';
+part 'engine_gameplay_export_character.dart';
+part 'gameplay_export_projection.dart';
+part 'engine_gameplay_export_draft.dart';
+part 'engine_gameplay_runtime.dart';
+part 'engine_gameplay_resources.dart';
+part 'engine_gameplay_events.dart';
+part 'gameplay_composition.dart';
 part 'engine_director.dart';
 part 'engine_director_watch.dart';
 part 'engine_story.dart';
@@ -58,14 +122,22 @@ part 'engine_card_events.dart';
 part 'engine_secrets.dart';
 part 'engine_group.dart';
 part 'engine_scripts.dart';
+part 'engine_mvu.dart';
+part 'engine_mvu_resources.dart';
 part 'engine_script_variables.dart';
 part 'engine_scripts_messages.dart';
 part 'engine_script_generation_types.dart';
 part 'engine_script_generation.dart';
+part 'engine_helper_generation.dart';
+part 'engine_helper_request.dart';
+part 'engine_helper_response.dart';
+part 'engine_helper_output.dart';
+part 'engine_helper_spreset.dart';
 part 'engine_script_generation_commit.dart';
 part 'engine_script_prompt.dart';
 part 'engine_script_injections.dart';
 part 'engine_script_regex.dart';
+part 'engine_script_regex_write.dart';
 part 'engine_slash_types.dart';
 part 'engine_slash_execution.dart';
 part 'engine_slash_effects.dart';
@@ -81,6 +153,13 @@ part 'engine_slash_output.dart';
 part 'engine_slash_host.dart';
 part 'engine_slash_generation_lock.dart';
 part 'engine_script_resources.dart';
+part 'engine_script_helper_settings.dart';
+part 'engine_script_presets.dart';
+part 'engine_script_library.dart';
+part 'engine_script_avatars.dart';
+part 'engine_script_book_directory.dart';
+part 'engine_script_book_bindings.dart';
+part 'engine_deepseek_import.dart';
 part 'slash/st_name_matching.dart';
 part 'slash/st_message_bias.dart';
 
@@ -100,6 +179,14 @@ Future<TavernBackupInfo> restoreTavernDirectory(String archivePath, String direc
       File(archivePath),
       root,
       validateStaging: TavernEngine._validateBackupStaging,
+      validateDestination: (destination) async {
+        if (AuthoringAuthority.inspectRootReadOnly(destination).hasPending) {
+          throw const TavernAuthoringException(
+            'pending_operation',
+            'The destination has an unresolved file operation.',
+          );
+        }
+      },
     );
   } finally {
     _ownedTavernRoots.remove(identity);
@@ -128,6 +215,7 @@ class TavernInspection {
     required this.at,
     this.preparedUiHits = const [],
     this.missingBooks = const [],
+    this.packSources = const {},
   });
   final PromptAssembly prompt;
   final WorldInfoResult worldInfo;
@@ -135,21 +223,28 @@ class TavernInspection {
   final DateTime at;
   final List<WorldInfoHit> preparedUiHits;
   final List<Map<String, Object?>> missingBooks;
+  final Map<WorldInfoEntryRef, WorldInfoPackSource> packSources;
 
   Map<String, Object?> toJson() => _copy({
     'prompt': prompt.toJson(),
     'generationType': generationType,
     'at': at.toIso8601String(),
-    'worldInfo': _worldInfoTrace(worldInfo, preparedUiHits: preparedUiHits, missingBooks: missingBooks),
+    'worldInfo': _worldInfoTrace(
+      worldInfo,
+      preparedUiHits: preparedUiHits,
+      missingBooks: missingBooks,
+      packSources: packSources,
+    ),
   });
 }
 
 /// Owns the character files, chat database, settings, and active generations.
 /// Only one engine should open a given app-support directory at a time.
-class TavernEngine implements Tavern {
+class TavernEngine implements Tavern, TavernSPresetLogApi, TavernSPresetPageLifecycle {
   TavernEngine._(
     this.directory,
     this._store,
+    this._authoringAuthority,
     this._library,
     this._personas,
     this._document,
@@ -158,18 +253,40 @@ class TavernEngine implements Tavern {
     this._counter,
     this._clock,
     this._random,
+    this._rollRandom,
     this._regexWorker,
     this._regexLibrary,
   ) {
     _globalVariables = _NativeGlobals(_map(_document['globalVariables']));
     _store.committedObserver = _scripts.storeCommitted;
-    _library.cardCommitted = _scripts.cardCommitted;
-    _storeSubscription = _store.changes.listen((chatId) {
+    _regexLibrary.committedObserver = () {
+      _managedRegexView = null;
+      _scripts.resourcesChanged();
+    };
+    _library.cardCommitted = (id, data) {
+      _characterCache = null;
+      unawaited(_characterDetails.remove(id));
+      _scripts.cardCommitted(id, data);
+      _directors.characterChanged(id);
+      _scriptCatalogChanged.add(null);
+      _notifyLists();
+    };
+    _library.cardRemoved = (id) {
+      _characterCache = null;
+      unawaited(_characterDetails.remove(id));
+      _scripts.cardRemoved(id);
+      _directors.characterChanged(id);
+      _scriptCatalogChanged.add(null);
+      _notifyLists();
+    };
+    _storeSubscription = _store.chatCommits.listen((change) {
       if (_closed) return;
+      final chatId = change.chatId;
       _paths.add(chatId);
+      if (change.bodyOnly) return;
       _directors.changed(chatId);
       _scripts.nativeChanged(chatId);
-      if (!_mainBusy(chatId)) _notifyLists();
+      if (!_mainBusy(chatId)) _notifyLists(resourcesChanged: false);
     });
     _personaSubscription = _personas.changes.listen((_) => _directors.changedAll());
   }
@@ -181,6 +298,7 @@ class TavernEngine implements Tavern {
     PromptTokenCounter counter = const EstimatedTokenCounter(),
     DateTime Function()? clock,
     double Function()? random,
+    int Function(int max)? rollRandom,
   }) => openDirectory(
     Directory('${appSupport.path}/tavern'),
     config: config,
@@ -188,6 +306,7 @@ class TavernEngine implements Tavern {
     counter: counter,
     clock: clock,
     random: random,
+    rollRandom: rollRandom,
   );
 
   /// Opens an explicit tavern root. Unlike [open], this does not append
@@ -199,9 +318,45 @@ class TavernEngine implements Tavern {
     PromptTokenCounter counter = const EstimatedTokenCounter(),
     DateTime Function()? clock,
     double Function()? random,
+    int Function(int max)? rollRandom,
   }) async {
     final identity = await _directoryIdentity(directory);
-    if (!_reserveTavernRoot(identity)) throw StateError('The tavern directory overlaps an open or restoring root.');
+    if (!_reserveTavernRoot(identity)) {
+      throw StateError('The tavern directory overlaps an open or restoring root.');
+    }
+    try {
+      return await _openReservedDirectory(
+        directory,
+        identity,
+        config: config,
+        modelClient: modelClient,
+        counter: counter,
+        clock: clock,
+        random: random,
+        rollRandom: rollRandom,
+      );
+    } catch (_) {
+      _ownedTavernRoots.remove(identity);
+      rethrow;
+    }
+  }
+
+  // The caller already owns this canonical root. Simulations retain that
+  // reservation through close and directory removal, without reopening a gap.
+  static Future<TavernEngine> _openReservedDirectory(
+    Directory directory,
+    String identity, {
+    TavernModelConfig? config,
+    TavernModelClient? modelClient,
+    PromptTokenCounter counter = const EstimatedTokenCounter(),
+    DateTime Function()? clock,
+    double Function()? random,
+    int Function(int max)? rollRandom,
+    bool releaseRootOnClose = true,
+    void Function()? onFailedOpenDrained,
+  }) async {
+    var acquired = false;
+    var drained = false;
     try {
       await backup_io.recoverPendingTavernRestore(directory);
       await directory.create(recursive: true);
@@ -221,19 +376,26 @@ class TavernEngine implements Tavern {
       final document = settingsText == null
           ? <String, Object?>{'version': 1, 'settings': <String, Object?>{}, 'globalVariables': <String, Object?>{}}
           : _decodeObject(settingsText, 'Tavern settings');
-      if (document['version'] != 1) throw const FormatException('Unsupported Tavern settings version.');
+      if (document['version'] != 1) {
+        throw const FormatException('Unsupported Tavern settings version.');
+      }
+      validateStoredScriptLibrary(document['scriptLibrary']);
       final now = clock ?? DateTime.now;
       final personas = await PersonaStore.open(directory);
+      acquired = true;
       final regexWorker = RegexWorker();
       final regexLibrary = RegexLibrary(directory, regexWorker, clock: now);
       ChatStore? store;
       try {
         await regexLibrary.initialize();
         store = ChatStore.open('${directory.path}/tavern.sqlite3', clock: now);
+        final authority = AuthoringAuthority(root: directory, store: store);
+        store.interruptAuthoringRuns();
         final result = TavernEngine._(
           directory,
           store,
-          CharacterLibrary(directory, now: now),
+          authority,
+          CharacterLibrary(directory, now: now, authority: authority),
           personas,
           document,
           config ?? TavernModelConfig(apiKey: () async => null),
@@ -241,34 +403,43 @@ class TavernEngine implements Tavern {
           counter,
           now,
           random ?? Random.secure().nextDouble,
+          rollRandom ?? Random.secure().nextInt,
           regexWorker,
           regexLibrary,
         );
         result._directoryOwnerKey = identity;
+        result._releaseDirectoryOwnerOnClose = releaseRootOnClose;
         return result;
       } catch (_) {
         await regexWorker.close();
         await store?.close();
         await personas.close();
+        drained = true;
         rethrow;
       }
     } catch (_) {
-      _ownedTavernRoots.remove(identity);
+      if (!acquired || drained) {
+        onFailedOpenDrained?.call();
+      }
       rethrow;
     }
   }
 
   final Directory directory;
   late final String _directoryOwnerKey;
+  bool _releaseDirectoryOwnerOnClose = true;
   final ChatStore _store;
+  final AuthoringAuthority _authoringAuthority;
   final CharacterLibrary _library;
   final PersonaStore _personas;
   final Map<String, Object?> _document;
   TavernModelConfig _config;
+  Object _authoringConfigVersion = Object();
   final TavernModelClient _modelClient;
   final PromptTokenCounter _counter;
   final DateTime Function() _clock;
   final double Function() _random;
+  final int Function(int max) _rollRandom;
   final RegexWorker _regexWorker;
   final RegexLibrary _regexLibrary;
   // WI cannot queue behind obsolete 120ms display requests.
@@ -277,26 +448,57 @@ class TavernEngine implements Tavern {
   late final _chatCodec = ChatJsonlCodec(clock: _clock);
   final _presetCodec = const PresetCodec();
   late final _NativeGlobals _globalVariables;
-  late final StreamSubscription<String> _storeSubscription;
+  late final StreamSubscription<({String chatId, bool bodyOnly})> _storeSubscription;
   late final StreamSubscription<void> _personaSubscription;
   final _charactersChanged = StreamController<void>.broadcast();
   final _chatsChanged = StreamController<void>.broadcast();
+  final _globalScriptsChanged = StreamController<void>.broadcast();
+  final _scriptCatalogChanged = StreamController<void>.broadcast();
   final _paths = StreamController<String>.broadcast();
   final _turns = <String, _Turn>{};
+  final _manualTools = <String, _ManualToolAction>{};
   late final _GroupCoordinator _groups = _GroupCoordinator(this);
   late final _ScriptCoordinator _scripts = _ScriptCoordinator(this);
+  final _spresetGenerations = <_SPresetGeneration>{};
+  final _spresetEntryGenerations = <String, _SPresetGeneration>{};
+  final _spresetPromptManagers = <String, PromptManagerSnapshot>{};
+  final _spresetPageEpochs = <String, int>{};
+
+  @override
+  void resetSPresetPage(String chatId) {
+    _ensureOpen();
+    if (chatId.isEmpty) throw ArgumentError.value(chatId, 'chatId', 'A page reset requires its chat identity.');
+    _spresetPageEpochs[chatId] = (_spresetPageEpochs[chatId] ?? 0) + 1;
+    _spresetPromptManagers.remove(chatId);
+    _clearSPresetEntryDecisions(chatId);
+  }
+
+  // The App routes SPreset evaluation to a chat's canvas. END/STOP clears
+  // that canvas's current decisions, not another chat or pending evaluations.
+  // Helper's private js_generation_ended event does not use this method.
+  void _clearSPresetEntryDecisions(String chatId) => _spresetEntryGenerations.remove(chatId);
+
+  void _clearAllSPresetEntryDecisions() => _spresetEntryGenerations.clear();
+
+  final _spresetMacroNest = SPresetMacroNestRuntime();
+  final _spresetLogs = SPresetLogBuffer();
+  Future<void>? _spresetLogLoad;
+  Future<void> _spresetLogWrite = Future.value();
   @override
   TavernScriptBridge get scripts {
     _ensureOpen();
     return _scripts;
   }
 
-  bool _mainBusy(String chatId) => _turns.containsKey(chatId) || _groups.rounds.containsKey(chatId);
+  bool _mainBusy(String chatId) =>
+      _turns.containsKey(chatId) || _groups.rounds.containsKey(chatId) || _manualTools.containsKey(chatId);
   final _mutations = <String, Future<void>>{};
   final _deletingCharacters = <String>{};
   final _deletingPersonas = <String>{};
   final _deletingPresets = <String>{};
   final _operations = <Future<void>>{};
+  final _authoringRuns = <String, _AuthoringRunRecord>{};
+  final _authoringPreviewCancellations = <ModelCancellation>{};
   final _inspections = <String, TavernInspection>{};
   // A null entry is a tombstone: never fall back to an older disk snapshot
   // after deleting the context of a more recent in-memory attempt.
@@ -308,12 +510,27 @@ class TavernEngine implements Tavern {
   final _bookImportReports = <String, TavernImportReport>{};
   final _bookRevisions = <String, int>{};
   final _displayQueues = <(String, String?, bool), _DisplayQueue>{};
+  final _displayChats = <String, _DisplayChatView>{};
+  final _promptCacheWindows = <String, _CachedPromptWindow>{};
+  final _executionPresets = <String, StoredPreset?>{};
+  Object? _executionPresetVersion;
+  List<Map<String, Object?>>? _managedRegexView;
   Future<List<StoredCharacterSummary>>? _characterCache;
   final _characterDetails = <String, Future<StoredCharacter?>>{};
   static const _detailCacheCapacity = 8;
+  final _chatPreviews = <String, ({String raw, String plain})>{};
+  var _chatPreviewUnits = 0;
+  static const _chatPreviewEntries = 64;
+  static const _chatPreviewCapacity = 4 * 1024 * 1024;
   Future<void> _libraryQueue = Future.value();
+
+  /// DeepSeek imports, one after another (engine_deepseek_import.dart).
+  Future<void> _deepSeekImports = Future.value();
   Future<void> _personaQueue = Future.value();
   Future<void> _presetQueue = Future.value();
+  Map<String?, _PresetWorkingSlot> _presetWorkingSlots = {};
+  var _presetWorkingRevision = 0;
+  var _presetWorkingNotifiedRevision = 0;
   Future<void> _fileQueue = Future.value();
   Future<void> _bookQueue = Future.value();
   Future<void>? _closeFuture;
@@ -356,6 +573,202 @@ class TavernEngine implements Tavern {
     return result;
   }
 
+  @override
+  Future<TavernAuthoringDraft> createAuthoringDraft(List<TavernAuthoringTarget> targets) =>
+      _createAuthoringDraft(targets);
+  @override
+  Future<TavernAuthoringDraft?> readAuthoringDraft(String draftId) => _readAuthoringDraft(draftId);
+  @override
+  Future<List<TavernAuthoringDraftSummary>> listAuthoringDrafts() => _listAuthoringDrafts();
+  @override
+  Future<TavernAuthoringDraft> editAuthoringDraft(
+    String draftId, {
+    required int draftRevision,
+    required List<TavernAuthoringChange> changes,
+  }) => _editAuthoringDraft(draftId, draftRevision, changes, rebase: false);
+  @override
+  Future<TavernAuthoringDraft> rebaseAuthoringDraft(
+    String draftId, {
+    required int draftRevision,
+    required List<TavernAuthoringChange> changes,
+  }) => _editAuthoringDraft(draftId, draftRevision, changes, rebase: true);
+  @override
+  Future<void> deleteAuthoringDraft(String draftId, {required int draftRevision}) =>
+      _authoringOperation(() => _store.deleteAuthoringDraftData(draftId, draftRevision));
+  @override
+  Future<TavernAuthoringPreview> previewAuthoringDraft(
+    String draftId, {
+    required int draftRevision,
+    required List<String> changeIds,
+  }) => _previewAuthoringDraft(draftId, draftRevision, changeIds);
+  @override
+  Future<TavernAuthoringRegexTest> testAuthoringRegex(
+    String draftId, {
+    required int draftRevision,
+    required List<String> changeIds,
+    required String physicalResourceId,
+    required String scriptPath,
+    required String text,
+  }) => _testAuthoringRegex(draftId, draftRevision, changeIds, physicalResourceId, scriptPath, text);
+
+  @override
+  Future<TavernAuthoringReceipt> applyAuthoringChanges(
+    String draftId, {
+    required int draftRevision,
+    required String physicalResourceId,
+    required List<String> changeIds,
+    required TavernAuthorityRevision expectedAuthorityRevision,
+    required String operationId,
+  }) => _applyAuthoringChanges(
+    draftId,
+    draftRevision: draftRevision,
+    physicalResourceId: physicalResourceId,
+    changeIds: changeIds,
+    expectedAuthorityRevision: expectedAuthorityRevision,
+    operationId: operationId,
+  );
+  @override
+  Future<TavernAuthoringOperation?> readAuthoringOperation(String operationId, {required String domainId}) =>
+      _readAuthoringOperation(operationId, domainId: domainId);
+  @override
+  Future<List<TavernAuthoringRevisionSummary>> listAuthoringRevisions(String physicalResourceId) =>
+      _listAuthoringRevisions(physicalResourceId);
+  @override
+  Future<TavernAuthoringReceipt> restoreAuthoringRevision(
+    String physicalResourceId, {
+    required TavernAuthorityRevision revision,
+    required TavernAuthorityRevision expectedAuthorityRevision,
+    required String operationId,
+  }) => _restoreAuthoringRevision(
+    physicalResourceId,
+    revision: revision,
+    expectedAuthorityRevision: expectedAuthorityRevision,
+    operationId: operationId,
+  );
+
+  @override
+  TavernAuthoringRun startAuthoringRun(
+    TavernAuthoringRunRequest request, {
+    TavernAuthoringPromptHost? promptHost,
+    TavernAuthoringPreviewHost? renderHost,
+  }) => _startAuthoringRun(request, promptHost: promptHost, renderHost: renderHost);
+  @override
+  Future<TavernAuthoringRunSnapshot?> readAuthoringRun(String runId) => _readAuthoringRun(runId);
+  @override
+  Future<List<TavernAuthoringRunSummary>> listAuthoringRuns({String? draftId, int limit = 30, String? beforeRunId}) =>
+      _listAuthoringRuns(draftId: draftId, limit: limit, beforeRunId: beforeRunId);
+  @override
+  Future<TavernAuthoringToolReceipt?> readAuthoringToolReceipt(String runId, String receiptId) =>
+      _readAuthoringToolReceipt(runId, receiptId);
+  @override
+  Future<void> cancelAuthoringRun(String runId) => _cancelAuthoringRun(runId);
+  @override
+  Future<TavernAuthoringDraft> createAuthoringSeed(TavernAuthoringSeedInput input) => _createAuthoringSeed(input);
+  @override
+  Future<TavernAuthoringSaveAsReceipt> saveAuthoringAsNew(
+    String draftId, {
+    required int draftRevision,
+    required String physicalResourceId,
+    required List<String> changeIds,
+    required String operationId,
+    required TavernAuthoringMediaSelection media,
+    String? domainId,
+  }) => _saveAuthoringAsNew(
+    draftId,
+    draftRevision: draftRevision,
+    physicalResourceId: physicalResourceId,
+    changeIds: changeIds,
+    operationId: operationId,
+    media: media,
+    domainId: domainId,
+  );
+
+  @override
+  TavernAuthoringTask<TavernAuthoringPromptPreview> previewAuthoringPrompt(
+    TavernAuthoringPromptRequest request, {
+    TavernAuthoringPromptHost? host,
+  }) => _previewAuthoringPrompt(request, host: host);
+
+  @override
+  TavernAuthoringTask<TavernAuthoringRenderResult> renderAuthoringDraft(
+    TavernAuthoringRenderRequest request, {
+    required TavernAuthoringPreviewHost host,
+  }) => _renderAuthoringDraft(request, host);
+
+  @override
+  TavernAuthoringSimulationTask simulateAuthoringDraft(TavernAuthoringSimulationRequest request) =>
+      _simulateAuthoringDraft(request);
+
+  @override
+  Future<TavernPackImportResult> importGameplayPack(Uint8List bytes) => _importGameplayPack(bytes);
+
+  @override
+  Future<List<TavernPackVersion>> listGameplayPacks({bool includeRemoved = false}) =>
+      _listGameplayPacks(includeRemoved: includeRemoved);
+
+  @override
+  Future<TavernPackVersion?> readGameplayPack(TavernPackVersionRef ref) => _readGameplayPack(ref);
+
+  @override
+  Future<TavernPackResource?> readGameplayPackResource(TavernPackVersionRef ref, String localId) =>
+      _readGameplayPackResource(ref, localId);
+
+  @override
+  Future<Uint8List> exportInstalledGameplayPack(TavernPackVersionRef ref) => _exportInstalledGameplayPack(ref);
+
+  @override
+  Future<TavernPackRemovalReceipt> removeGameplayPackVersion(
+    TavernPackVersionRef ref, {
+    required TavernGameplayRevision expected,
+    required String operationId,
+  }) => _removeGameplayPackVersion(ref, expected: expected, operationId: operationId);
+
+  @override
+  Future<TavernPackScopeSnapshot> readGameplayBindings(TavernPackScopeTarget scope) => _readGameplayBindings(scope);
+
+  @override
+  Future<TavernPackBindingReceipt> updateGameplayBindings(
+    TavernPackScopeTarget scope, {
+    required TavernGameplayRevision expected,
+    required String operationId,
+    required List<TavernPackBindingEdit> edits,
+  }) => _updateGameplayBindings(scope, expected: expected, operationId: operationId, edits: edits);
+
+  @override
+  Future<TavernGameplayResolution> resolveGameplayConfig(
+    TavernGameplayContext context, {
+    List<TavernPackScopePreview> proposedScopes = const [],
+    bool validateCurrentState = false,
+  }) => _resolveGameplayConfig(context, proposedScopes: proposedScopes, validateCurrentState: validateCurrentState);
+
+  @override
+  Future<TavernCastImportResult> importDshgoCastMember(
+    TavernCastSource source,
+    String localCastId, {
+    required String operationId,
+    String? domainId,
+  }) => _importDshgoCastMember(source, localCastId, operationId: operationId, domainId: domainId);
+
+  @override
+  Future<TavernCastImportResult?> readDshgoCastImport(String domainId, String operationId) =>
+      _readDshgoCastImport(domainId, operationId);
+
+  @override
+  Future<TavernGameplayExportPreview> previewGameplayExport(TavernGameplayExportRequest request) =>
+      _previewGameplayExport(request);
+
+  @override
+  Future<Uint8List> exportCharacterWithPacks(
+    TavernGameplayExportRequest request, {
+    required String expectedPreviewId,
+  }) => _exportCharacterWithPacks(request, expectedPreviewId);
+
+  @override
+  Future<Uint8List> exportGameplayPackFromDraft(
+    TavernGameplayExportRequest request, {
+    required String expectedPreviewId,
+  }) => _exportGameplayPackFromDraft(request, expectedPreviewId);
+
   // Acquire this queue before chat barriers for bind/delete. Taking them in
   // the reverse order could leave a binder waiting behind a deletion that is
   // itself waiting for the binder's chat barrier.
@@ -393,6 +806,28 @@ class TavernEngine implements Tavern {
     if (_characterDetails.length > _detailCacheCapacity) _characterDetails.remove(_characterDetails.keys.first);
   }
 
+  void _cacheCharacterRecord(String id, StoredCharacter stored) =>
+      _cacheCharacterDetail(id, Future.value(_detailCopy(stored)));
+
+  /// [record] as the detail cache keeps it: nothing reads the original
+  /// container from there (exports and edits read their own), so no copy of it.
+  static StoredCharacter _detailCopy(StoredCharacter record) {
+    final card = record.card;
+    return StoredCharacter(
+      id: record.id,
+      card: TavernCard(
+        json: card.json,
+        assets: card.assets,
+        png: card.png,
+        avatar: card.avatar,
+        sourceFormat: card.sourceFormat,
+      ),
+      importedAt: record.importedAt,
+      avatarPath: record.avatarPath,
+      directoryPath: record.directoryPath,
+    );
+  }
+
   Future<StoredCharacter?> _record(String id) {
     if (!CharacterLibrary.isValidId(id)) return Future.value(null);
     final cached = _characterDetails.remove(id);
@@ -403,8 +838,11 @@ class TavernEngine implements Tavern {
     late final Future<StoredCharacter?> result;
     result = Future<StoredCharacter?>.sync(() => _library.read(id)).then(
       (record) {
-        if (record == null && identical(_characterDetails[id], result)) _characterDetails.remove(id);
-        return record;
+        if (record == null) {
+          if (identical(_characterDetails[id], result)) _characterDetails.remove(id);
+          return null;
+        }
+        return _detailCopy(record);
       },
       onError: (Object error, StackTrace stack) {
         if (identical(_characterDetails[id], result)) _characterDetails.remove(id);
@@ -415,6 +853,24 @@ class TavernEngine implements Tavern {
     return result;
   }
 
+  String? _chatPreview(String chatId, String? raw) {
+    final previous = _chatPreviews.remove(chatId);
+    if (previous != null) _chatPreviewUnits -= previous.raw.length + previous.plain.length;
+    if (raw == null) return null;
+    // Compare what SQLite just returned, including edits made by another connection.
+    final plain = previous != null && previous.raw == raw ? previous.plain : _plainText(raw);
+    final units = raw.length + plain.length;
+    if (units <= _chatPreviewCapacity) {
+      while (_chatPreviews.length >= _chatPreviewEntries || _chatPreviewUnits + units > _chatPreviewCapacity) {
+        final oldest = _chatPreviews.remove(_chatPreviews.keys.first)!;
+        _chatPreviewUnits -= oldest.raw.length + oldest.plain.length;
+      }
+      _chatPreviews[chatId] = (raw: raw, plain: plain);
+      _chatPreviewUnits += units;
+    }
+    return plain;
+  }
+
   List<TavernChatSummary> _chatSummaries({String? characterId}) => [
     for (final chat in _store.listChats(characterId: characterId))
       TavernChatSummary(
@@ -422,7 +878,7 @@ class TavernEngine implements Tavern {
         characterId: chat.characterId,
         title: chat.title,
         updatedAt: chat.updatedAt,
-        lastText: chat.lastText == null ? null : _plainText(chat.lastText!),
+        lastText: _chatPreview(chat.id, chat.lastText),
         messageCount: chat.messageCount,
         kind: chat.kind,
         memberCharacterIds: chat.memberCharacterIds,
@@ -448,9 +904,9 @@ class TavernEngine implements Tavern {
     return result;
   }
 
-  void _notifyLists() {
+  void _notifyLists({bool resourcesChanged = true}) {
     if (_closed || _closing) return;
-    _scripts.resourcesChanged();
+    if (resourcesChanged) _scripts.resourcesChanged();
     _charactersChanged.add(null);
     _chatsChanged.add(null);
   }
@@ -493,8 +949,7 @@ class TavernEngine implements Tavern {
     return _libraryOperation(() async {
       final stored = await _library.updateFields(characterId, patch);
       _characterCache = null;
-      _cacheCharacterDetail(characterId, Future.value(stored));
-      _directors.characterChanged(characterId);
+      _cacheCharacterRecord(characterId, stored);
       _notifyLists();
       final stats = _store.characterChatStats()[characterId];
       return stored.toCharacter(chatCount: stats?.count ?? 0, lastChatAt: stats?.lastAt);
@@ -533,8 +988,7 @@ class TavernEngine implements Tavern {
     return _libraryOperation(() async {
       final stored = await save();
       _characterCache = null;
-      _cacheCharacterDetail(characterId, Future.value(stored));
-      _directors.characterChanged(characterId);
+      _cacheCharacterRecord(characterId, stored);
       _notifyLists();
       final stats = _store.characterChatStats()[characterId];
       return stored.toCharacter(chatCount: stats?.count ?? 0, lastChatAt: stats?.lastAt);
@@ -560,7 +1014,7 @@ class TavernEngine implements Tavern {
             (chat == null ? null : _map(_map(chat.metadata['dshgo'])['chatJsonl'])['rootFile']);
         final sourceFile = provenance is String ? provenance : null;
         final selection = _personas.resolve(personaId: chat?.personaId);
-        final settings = _personaSettings(_effectiveSettings(chat, metadata), selection);
+        final settings = _personaSettings(_effectiveReadSettings(chat, metadata), selection);
         final cached = chat == null ? null : _liveVariables[chat.id];
         final local = cached != null && cached.leaf == leaf
             ? _runtimeCopy(cached.values)
@@ -578,6 +1032,13 @@ class TavernEngine implements Tavern {
         final identity = chat == null
             ? 'preview:$characterId'
             : _macroChatIdentity(chat, state, metadata, sourceFile, node: history.lastOrNull);
+        final gameplayCapture = _captureGameplayResources(
+          this,
+          characterId: characterId,
+          chatId: chatId,
+          kinds: const {'regex'},
+          deferResourceErrors: true,
+        );
         // All mutable runtime inputs above were captured before the file read.
         // This query never owns a turn and never publishes its computed state.
         final record = await _record(characterId);
@@ -588,8 +1049,15 @@ class TavernEngine implements Tavern {
         final rawPreset = _map(settings['preset']);
         final preset = ChatPreset({
           ...(rawPreset.isEmpty ? ChatPreset.stDefault().raw : rawPreset),
-          'show_thoughts': config.thinking,
+          if (!rawPreset.containsKey('show_thoughts')) 'show_thoughts': !config.deepseek || config.thinking,
         });
+        void checkGameplay() {
+          if (!_gameplayResourcesCurrent(this, gameplayCapture)) {
+            _gameplayCaptureConflict();
+          }
+        }
+
+        checkGameplay();
         final environment = _MacroEnvironment(
           data,
           settings,
@@ -606,6 +1074,14 @@ class TavernEngine implements Tavern {
           pickRerollSeed: metadata['pick_reroll_seed'],
           characterId: characterId,
           preset: preset,
+          messageVariables: state['messageVariables'],
+          messageVariablesExists: state.containsKey('messageVariables'),
+          packRegex: _resolveGameplayResources(
+            gameplayCapture,
+            settings,
+            actorId: characterId,
+            kinds: const {'regex'},
+          ).regex,
         );
         if (text.isNotEmpty) {
           final regexed = environment.regex.apply(
@@ -693,6 +1169,7 @@ class TavernEngine implements Tavern {
             ),
           ),
         );
+        checkGameplay();
         return {
           'scope': 'character-book',
           'stage': 'world-info',
@@ -704,29 +1181,32 @@ class TavernEngine implements Tavern {
       });
 
   @override
-  Future<TavernCharacter> importCard(Uint8List bytes, {String? fileName}) => _operation(
-    () => _libraryOperation(() async {
-      var diagnostics = <TavernRegexDiagnostic>[];
-      final stored = await _library.importCard(
-        bytes,
-        fileName: fileName,
-        inspect: (card) async {
-          diagnostics = await _checkCardRegex(card.data);
-          return assessImport(
-            kind: TavernImportKind.character,
-            document: card.json,
-            embeddedAssetPaths: card.assets.keys,
-            regexDiagnostics: diagnostics,
-            checkedAt: _clock().toUtc(),
-          );
-        },
-      );
-      _characterCache = null;
-      _cacheCharacterDetail(stored.id, Future.value(stored));
-      _notifyLists();
-      return stored.toCharacter(regexDiagnostics: diagnostics);
-    }),
-  );
+  Future<TavernCharacter> importCard(Uint8List bytes, {String? fileName}) =>
+      _operation(() => _importCard(bytes, fileName: fileName));
+
+  /// [importCard] for an operation already admitted: one that began before a
+  /// backup closed admission still takes its cards in.
+  Future<TavernCharacter> _importCard(Uint8List bytes, {String? fileName}) => _libraryOperation(() async {
+    var diagnostics = <TavernRegexDiagnostic>[];
+    final stored = await _library.importCard(
+      bytes,
+      fileName: fileName,
+      inspect: (card) async {
+        diagnostics = await _checkCardRegex(card.data);
+        return assessImportAsync(
+          kind: TavernImportKind.character,
+          document: card.json,
+          embeddedAssetPaths: card.assets.keys,
+          regexDiagnostics: diagnostics,
+          checkedAt: _clock().toUtc(),
+        );
+      },
+    );
+    _characterCache = null;
+    _cacheCharacterRecord(stored.id, stored);
+    _notifyLists();
+    return stored.toCharacter(regexDiagnostics: diagnostics);
+  });
 
   @override
   Future<Uint8List> exportCard(String characterId, {TavernCardFormat format = TavernCardFormat.png}) =>
@@ -765,6 +1245,7 @@ class TavernEngine implements Tavern {
             _inspections.remove(id);
             _latestInspections.remove(id);
             _liveVariables.remove(id);
+            _promptCacheWindows.remove(id);
           }
           _characterCache = null;
           _notifyLists();
@@ -873,6 +1354,7 @@ class TavernEngine implements Tavern {
   Future<String> createChat(String characterId, {int greeting = 0}) => _operation(
     () => _libraryOperation(() async {
       if (_deletingCharacters.contains(characterId)) throw StateError('Character deletion is running.');
+      final gameplayAdmission = _captureGameplayAdmission(this, characterId: characterId, settings: const {});
       final record = await _record(characterId);
       if (record == null) throw const TavernImportError('角色不存在。');
       if (_deletingCharacters.contains(characterId)) throw StateError('Character deletion is running.');
@@ -884,7 +1366,28 @@ class TavernEngine implements Tavern {
       RangeError.checkValidIndex(greeting, greetings, 'greeting');
       final selection = _personas.resolve();
       if (_deletingPersonas.contains(selection.persona?.id)) throw StateError('Persona deletion is running.');
-      final settings = _personaSettings(_effectiveSettings(), selection);
+      final settings = _personaSettings(_effectiveReadSettings(), selection);
+      final gameplay = gameplayAdmission.hasActivePacks
+          ? await _prepareGameplayRuntime(this, gameplayAdmission, hostData: record.card.data, settings: settings)
+          : null;
+      if (gameplayAdmission.hasActivePacks) {
+        // The pack source read adds an await after the original settings gate.
+        if (_deletingCharacters.contains(characterId)) {
+          throw StateError('Character deletion is running.');
+        }
+        if (_globalPresetUpdate || _deletingPresets.contains(_resolvePreset().selection.effectivePresetId)) {
+          throw StateError('Preset selection is changing.');
+        }
+        if (_deletingPersonas.contains(selection.persona?.id)) {
+          throw StateError('Persona deletion is running.');
+        }
+      }
+      final gameplayResources = _resolveGameplayResources(
+        _GameplayResourceCapture.fromAdmission(gameplayAdmission),
+        settings,
+        actorId: characterId,
+        kinds: const {'regex'},
+      );
       final variables = <String, Object?>{};
       final beforeGlobals = _globalVariables.revision;
       late final String id;
@@ -904,6 +1407,7 @@ class TavernEngine implements Tavern {
             '',
             'normal',
             characterId: characterId,
+            packRegex: gameplayResources.regex,
           );
           final regexed = context.regex.apply(
             greetings[greeting],
@@ -919,7 +1423,18 @@ class TavernEngine implements Tavern {
             'stChatId': id,
             'stChatIdHash': context.chatIdHash,
           };
-          _initializeDshState(_stateDefinition(data), state, settings['stateEnabled'] != false);
+          if (!_gameplayAdmissionCurrent(this, gameplayAdmission)) {
+            _gameplayCaptureConflict();
+          }
+          _initializeDshState(
+            gameplay?.state ?? _stateDefinition(data),
+            state,
+            settings['stateEnabled'] != false,
+            gameplay: gameplay,
+          );
+          if (gameplay != null && state['dshgoPackDefinitionConfigId'] == gameplay.effectiveConfigId) {
+            _ensureGameplayConfig(this, gameplay);
+          }
           _store.append(
             id,
             parentId: null,
@@ -932,6 +1447,7 @@ class TavernEngine implements Tavern {
           _store.updateChat(
             id,
             variables: _copy(variables),
+            settings: {if (_mvuDeclared(data)) 'mvuEnabled': true},
             metadata: _runtimeMetadata(_store.chat(id).metadata, state),
           );
           return id;
@@ -1058,21 +1574,23 @@ class TavernEngine implements Tavern {
     List<TavernChatFile> files, {
     Map<String, String> lorebookIds = const {},
   }) => _operation(() {
-    final documents = [
-      for (final file in List<TavernChatFile>.of(files)) StChatDocument.decode(file.fileName, file.bytes),
-    ];
+    final capturedFiles = List<TavernChatFile>.of(files);
     final mapping = Map<String, String>.of(lorebookIds);
-    for (final entry in mapping.entries) {
-      if (entry.key.isEmpty) throw ArgumentError.value(entry.key, 'lorebookIds', 'ST names must not be empty.');
-      _requireBookId(entry.value);
-    }
+    final profile = _TurnProfile.start();
+    // Reserve the original library queue before decode can yield, preserving
+    // call order even when a later small batch prepares faster than this one.
     return _libraryOperation(() async {
-      if (_deletingCharacters.contains(characterId)) throw StateError('Character deletion is running.');
-      if (await _record(characterId) == null) throw const TavernImportError('角色不存在。');
-      for (final id in mapping.values.toSet()) {
-        if (await _readBook(id) == null) throw const TavernImportError('映射的世界书不存在。');
+      profile?.mark('queue');
+      final documents = await ChatJsonlCodec.decodeFiles(capturedFiles);
+      profile?.mark('decode');
+      for (final entry in mapping.entries) {
+        if (entry.key.isEmpty) throw ArgumentError.value(entry.key, 'lorebookIds', 'ST names must not be empty.');
+        _requireBookId(entry.value);
       }
       if (_deletingCharacters.contains(characterId)) throw StateError('Character deletion is running.');
+      if (await _record(characterId) == null) throw const TavernImportError('角色不存在。');
+      if (_deletingCharacters.contains(characterId)) throw StateError('Character deletion is running.');
+      profile?.mark('resources');
       final extraNotices = <String>[];
       for (final document in documents) {
         final metadata = _map(document.header['chat_metadata']);
@@ -1081,40 +1599,74 @@ class TavernEngine implements Tavern {
           extraNotices.add('${document.fileName}:${document.headerLineNumber}: 世界书“$name”没有本地映射；保留名称，暂不执行该绑定。');
         }
       }
-      final imported = _store.transaction(() {
-        final result = _chatCodec.importBatch(_store, characterId: characterId, documents: documents);
-        if (mapping.isNotEmpty) {
-          for (final chatId in result.chatIds) {
-            _store.updateChat(chatId, settings: {'stLorebookIds': mapping});
+      final plan = await _chatCodec.prepareBatchAsync(documents);
+      profile?.mark('prepare');
+      ChatJsonlImportResult commit() {
+        if (_deletingCharacters.contains(characterId)) throw StateError('Character deletion is running.');
+        final commitStarted = profile?.now;
+        final imported = _store.transaction(() {
+          final result = _chatCodec.commitBatch(_store, characterId: characterId, plan: plan);
+          if (mapping.isNotEmpty) {
+            for (final chatId in result.chatIds) {
+              _store.updateChat(chatId, settings: {'stLorebookIds': mapping});
+            }
           }
-        }
-        return result;
-      });
+          return result;
+        });
+        profile?.record('chat_import_commit', commitStarted!);
+        return imported;
+      }
+
+      final imported = mapping.isEmpty
+          ? commit()
+          : await _bookOperation(() async {
+              for (final id in mapping.values.toSet()) {
+                if (await _readBookNow(id) == null) throw const TavernImportError('映射的世界书不存在。');
+              }
+              return commit();
+            });
+      profile?.mark('commit');
       _notifyLists();
+      profile?.mark('publish');
       return TavernChatImportResult(
         chatIds: imported.chatIds,
         chatsByFile: imported.chatsByFile,
         notices: [...imported.notices, ...extraNotices],
       );
+    }).whenComplete(() {
+      profile?.finish('chat_import');
     });
   });
 
   @override
-  Future<List<TavernChatFile>> exportChat(String chatId, {String? fileName}) => _operation(
-    () => List<TavernChatFile>.unmodifiable([
-      for (final document in _chatCodec.exportChat(_store, chatId, fileName: fileName))
+  Future<List<TavernDeepSeekSession>> inspectDeepSeekExport(String zipPath) => _inspectDeepSeekExport(zipPath);
+  @override
+  Future<List<TavernDeepSeekImported>> importDeepSeekSessions(String zipPath, List<String> sessionIds) =>
+      _importDeepSeekSessions(zipPath, sessionIds);
+
+  @override
+  Future<List<TavernChatFile>> exportChat(String chatId, {String? fileName}) => _operation(() {
+    final active = _turns[chatId];
+    final usageOverrides = <String, TavernUsage?>{
+      if (active != null && active.reply != null && active.toolRequests.length > 1)
+        active.reply!.nodeId: active.inspection.reportedUsage,
+    };
+    return List<TavernChatFile>.unmodifiable([
+      for (final document in _chatCodec.exportChat(_store, chatId, fileName: fileName, usageOverrides: usageOverrides))
         TavernChatFile(fileName: document.fileName, bytes: document.encode()),
-    ]),
-  );
+    ]);
+  });
 
   @override
   Future<void> deleteChat(String chatId) => _operation(
     () => _withMutation(chatId, () async {
       await _directors.cancelChat(chatId);
       _store.deleteChat(chatId);
+      _scriptCatalogChanged.add(null);
       _inspections.remove(chatId);
       _latestInspections.remove(chatId);
       _liveVariables.remove(chatId);
+      _promptCacheWindows.remove(chatId);
     }),
   );
 
@@ -1126,11 +1678,19 @@ class TavernEngine implements Tavern {
     return [
       for (final message in messages)
         if (message.nodeId == active.reply!.nodeId)
-          _withReportedUsage(message, active.inspection.reportedUsage)
+          _withReportedUsage(message, active.inspection.reportedUsage, replaceUsage: active.toolRequests.length > 1)
         else
           message,
     ];
   });
+
+  @override
+  Future<List<TavernPathUsage>> pathUsage(String chatId) =>
+      _operation(() => _store.pathUsage(chatId, excludeNodeId: _turns[chatId]?.reply?.nodeId));
+
+  @override
+  Future<List<TavernToolTurnSummary>> recentToolTurns(String chatId, {int limit = 20}) =>
+      _operation(() => _store.recentToolTurns(chatId, limit: limit));
 
   @override
   Future<List<TavernTreeNode>> tree(String chatId) => _operation(() {
@@ -1182,6 +1742,48 @@ class TavernEngine implements Tavern {
 
   @override
   Future<TavernStateSnapshot> readState(String chatId) => _operation(() => _readSavedState(this, chatId));
+
+  @override
+  Future<TavernToolTurnSnapshot?> readToolTurn(String logicalTurnId) => _readToolTurnApi(this, logicalTurnId);
+  @override
+  Future<TavernToolReceipt?> readToolReceipt(String executionId) => _readToolReceiptApi(this, executionId);
+  @override
+  Future<TavernToolReceipt> rollDice(
+    String chatId, {
+    required String actionId,
+    required String dice,
+    String? label,
+    int? target,
+    String? expectedNodeId,
+  }) => _rollDiceApi(
+    this,
+    chatId,
+    actionId: actionId,
+    dice: dice,
+    label: label,
+    target: target,
+    expectedNodeId: expectedNodeId,
+  );
+  @override
+  Future<TavernMemoryDecisionReceipt> resolveMemoryProposal(
+    String proposalId, {
+    required String decisionId,
+    required int expectedVersion,
+    required TavernMemoryDecision decision,
+    required TavernToolContextAnchor expectedContextAnchor,
+  }) => _resolveMemoryProposalApi(
+    this,
+    proposalId,
+    decisionId: decisionId,
+    expectedVersion: expectedVersion,
+    decision: decision,
+    expectedContextAnchor: expectedContextAnchor,
+  );
+  @override
+  Future<TavernToolPolicySnapshot> readToolPolicy({String? chatId}) => _readToolPolicyApi(this, chatId: chatId);
+  @override
+  Future<TavernToolPolicyWriteResult> setToolPolicy(Map<String, Object?> patch, {String? chatId}) =>
+      _setToolPolicyApi(this, patch, chatId: chatId);
 
   @override
   Future<TavernStateEditResult> setStateValue(String chatId, String path, Object? value, {String? expectedNodeId}) =>
@@ -1266,24 +1868,42 @@ class TavernEngine implements Tavern {
   @override
   Future<TavernPresetImportResult> importPreset(String text, {String? fileName}) => _operation(() async {
     final decoded = _presetCodec.decode(text, fileName: fileName);
-    final diagnostics = await inspectRegexScripts(_map(decoded.raw['extensions'])['regex_scripts'], _regexWorker);
-    final report = assessImport(
-      kind: TavernImportKind.preset,
-      document: decoded.raw,
-      envelope: decoded.envelope,
-      regexDiagnostics: diagnostics,
-      presetIssues: decoded.issues,
-      checkedAt: _clock().toUtc(),
-    );
-    return _presetOperation(() {
+    final importedRaw = decoded.raw;
+    final fixedName = spresetSanitizedPresetName(spresetFixedPresetName(importedRaw));
+    final diagnostics = await inspectRegexScripts(_map(importedRaw['extensions'])['regex_scripts'], _regexWorker);
+    return _presetOperation(() async {
+      // Name resolution and publication share the preset mutation queue.
+      // Regex inspection above may await while another import claims the name.
+      final conflict =
+          fixedName.isNotEmpty &&
+          _store.listPresets().any((preset) => _slashNamesEqualIgnoreCaseAndAccents(preset.name, fixedName));
+      final issues = [
+        ...decoded.issues,
+        if (conflict)
+          TavernPresetIssue(
+            path: r'$.extensions.SPreset.FixedPresetName',
+            code: 'spreset-fixed-name-conflict',
+            message:
+                'A preset named "$fixedName" already exists. Imported under its source name; the fixed-name marker was kept.',
+          ),
+      ];
+      if (fixedName.isNotEmpty && !conflict) clearSPresetFixedPresetName(importedRaw);
+      final report = await assessImportAsync(
+        kind: TavernImportKind.preset,
+        document: importedRaw,
+        envelope: decoded.envelope,
+        regexDiagnostics: diagnostics,
+        presetIssues: issues,
+        checkedAt: _clock().toUtc(),
+      );
       final value = _store.createPreset(
-        name: decoded.name,
+        name: fixedName.isEmpty || conflict ? decoded.name : fixedName,
         sourceText: text,
-        raw: decoded.raw,
+        raw: importedRaw,
         envelope: decoded.envelope,
         importReport: report,
       );
-      return TavernPresetImportResult(_presetView(value), decoded.issues, regexDiagnostics: diagnostics);
+      return TavernPresetImportResult(_presetView(value), issues, regexDiagnostics: diagnostics);
     });
   });
 
@@ -1306,11 +1926,55 @@ class TavernEngine implements Tavern {
         final captured = _copy(patch);
         return _presetOperation(() {
           final original = _requirePreset(presetId);
-          final raw = _merge(original.raw, captured);
+          final raw = _mergeReadMaps(original.raw, captured);
           _guardPresetCarrier(original.raw, raw);
           return _savePresetEdit(original, raw, name: name);
         });
       });
+
+  @override
+  Future<Map<String, Object?>> exportSPresetLogs(
+    String chatId, {
+    Map<String, Object?>? tavernHelper,
+    Map<String, Object?>? browserConsole,
+  }) {
+    final helper = tavernHelper == null ? null : _copy(tavernHelper);
+    final console = browserConsole == null ? null : _copy(browserConsole);
+    return _operation(() async {
+      final chat = _store.chat(chatId);
+      final settings = _effectiveReadSettings(chat);
+      final preset = _readMap(settings['preset']);
+      final selected = _resolvePreset(chat);
+      final name = selected.preset?.name ?? _spString(preset['preset_settings_openai'], 'current');
+      await _loadSPresetLogs();
+      return _spresetLogs.report(presetName: name, at: _clock(), tavernHelper: helper, browserConsole: console);
+    });
+  }
+
+  @override
+  Future<Map<String, Object?>> uploadSPresetLogs(
+    String chatId, {
+    String? address,
+    String? bearerToken,
+    Map<String, Object?>? tavernHelper,
+    Map<String, Object?>? browserConsole,
+  }) {
+    final helper = tavernHelper == null ? null : _copy(tavernHelper);
+    final console = browserConsole == null ? null : _copy(browserConsole);
+    return _operation(() async {
+      final chat = _store.chat(chatId);
+      final settings = _effectiveReadSettings(chat);
+      final preset = _readMap(settings['preset']);
+      final selected = _resolvePreset(chat);
+      final name = selected.preset?.name ?? _spString(preset['preset_settings_openai'], 'current');
+      final config = SPresetConfig.fromPreset(preset);
+      final target = address ?? _spString(config.module('LogUpload')['url']);
+      await _loadSPresetLogs();
+      final report = _spresetLogs.report(presetName: name, at: _clock(), tavernHelper: helper, browserConsole: console);
+      final enabled = _readMap(_document['settings'])['spresetLogUploadEnabled'] == true;
+      return uploadSPresetLogReport(Uri.parse(target), report, enabled: enabled, bearerToken: bearerToken);
+    });
+  }
 
   @override
   Future<String> exportPreset(String presetId) => _operation(() {
@@ -1451,6 +2115,15 @@ class TavernEngine implements Tavern {
         }),
       );
 
+  StoredPreset? _executionPreset(String id) {
+    final version = _store.presetVersion;
+    if (!identical(_executionPresetVersion, version)) {
+      _executionPresets.clear();
+      _executionPresetVersion = version;
+    }
+    return _executionPresets.putIfAbsent(id, () => _store.preset(id));
+  }
+
   ({StoredPreset? preset, TavernPresetSelection selection}) _resolvePreset([StoredChat? chat]) {
     final bound = chat?.presetId;
     final defaultId = _store.defaultPresetId;
@@ -1469,17 +2142,17 @@ class TavernEngine implements Tavern {
       ),
     );
     if (bound != null) {
-      final value = _store.preset(bound);
+      final value = _executionPreset(bound);
       if (value != null) return result(PresetSelectionSource.chat, value);
       missing.add(bound);
     }
     if (chat != null && chat.settings.containsKey('preset')) return result(PresetSelectionSource.chatInline);
     if (defaultId != null) {
-      final value = _store.preset(defaultId);
+      final value = _executionPreset(defaultId);
       if (value != null) return result(PresetSelectionSource.globalDefault, value);
       missing.add(defaultId);
     }
-    if (_map(_document['settings']).containsKey('preset')) return result(PresetSelectionSource.globalInline);
+    if (_readMap(_document['settings']).containsKey('preset')) return result(PresetSelectionSource.globalInline);
     return result(PresetSelectionSource.stDefault);
   }
 
@@ -1488,23 +2161,46 @@ class TavernEngine implements Tavern {
       _operation(() => _resolvePreset(chatId == null ? null : _store.chat(chatId)).selection);
 
   @override
-  Future<void> setDefaultPreset(String? presetId) =>
-      _operation(() => _presetOperation(() => _store.setDefaultPreset(presetId)));
+  Future<void> setDefaultPreset(String? presetId) => _operation(
+    () => _presetOperation(() {
+      late _PresetWorkingMutation working;
+      _store.transaction(
+        () {
+          _store.setDefaultPreset(presetId);
+          working = _preparePresetWorkingReset();
+        },
+        onCommitted: () {
+          _adoptPresetWorking(working);
+        },
+      );
+    }),
+  );
 
   @override
   Future<void> bindPreset(String chatId, String? presetId) => _operation(
     () => _presetOperation(() async {
       if (presetId != null) _requirePreset(presetId);
       final chat = _store.chat(chatId);
-      if (chat.presetId == presetId && !chat.settings.containsKey('preset')) return;
+      if (chat.presetId == presetId && !chat.settings.containsKey('preset')) {
+        _adoptPresetWorking(_preparePresetWorkingReset(chatId: chatId));
+        _notifyPresetWorking();
+        return;
+      }
+      late _PresetWorkingMutation working;
       await _withMutation(
         chatId,
-        () => _store.transaction(() {
-          final settings = _store.chat(chatId).settings;
-          settings.remove('preset');
-          _store.updateChat(chatId, settings: settings);
-          _store.bindPreset(chatId, presetId);
-        }),
+        () => _store.transaction(
+          () {
+            final settings = _store.chat(chatId).settings;
+            settings.remove('preset');
+            _store.updateChat(chatId, settings: settings);
+            _store.bindPreset(chatId, presetId);
+            working = _preparePresetWorkingReset(chatId: chatId);
+          },
+          onCommitted: () {
+            _adoptPresetWorking(working);
+          },
+        ),
       );
     }),
   );
@@ -1537,6 +2233,7 @@ class TavernEngine implements Tavern {
   void configure(TavernModelConfig config) {
     _ensureOpen();
     _config = config;
+    _authoringConfigVersion = Object();
   }
 
   /// Settings are JSON data. Per-chat documents overlay global settings.
@@ -1612,6 +2309,9 @@ class TavernEngine implements Tavern {
   }
 
   Future<void> _setSettingsCaptured(Map<String, Object?> patch, {String? chatId, bool replacePreset = false}) async {
+    if (chatId != null && patch.containsKey('spresetLogUploadEnabled')) {
+      throw ArgumentError('spresetLogUploadEnabled is an App global setting; chat-level writes are not allowed.');
+    }
     try {
       if (chatId == null) {
         final hasPreset = patch.containsKey('preset');
@@ -1630,43 +2330,57 @@ class TavernEngine implements Tavern {
           // This legacy mixed API has no transaction spanning a file and SQL.
           // Keep its established in-memory/file behavior, then commit selection.
           _document['settings'] = settings;
+          _adoptPresetWorking(_preparePresetSettingsAdoption(patch));
+          _notifyPresetWorking();
           await _saveDocument(writeGlobals: false);
           if (hasPreset) {
+            late _PresetWorkingMutation working;
             _store.transaction(
-              () => _selectLegacyPreset(
-                settings['preset'],
-                envelope: inherited?.envelope,
-                inheritedName: inherited?.name,
-              ),
+              () {
+                _selectLegacyPreset(settings['preset'], envelope: inherited?.envelope, inheritedName: inherited?.name);
+                working = _preparePresetWorkingReset();
+              },
+              onCommitted: () {
+                _adoptPresetWorking(working);
+              },
             );
           }
         } finally {
           _globalPresetUpdate = false;
         }
       } else {
+        late _PresetWorkingMutation working;
         await _withMutation(
           chatId,
-          () => _store.transaction(() {
-            final chat = _store.chat(chatId);
-            final inherited = !replacePreset && patch['preset'] is Map<String, Object?> && chat.presetId != null
-                ? _store.preset(chat.presetId!)
-                : null;
-            final settings = _mergeSettingsPatch(
-              chat.settings,
-              patch,
-              scopePresetId: chat.presetId,
-              replacePreset: replacePreset,
-            );
-            _store.updateChat(chatId, settings: settings);
-            if (patch.containsKey('preset')) {
-              _selectLegacyPreset(
-                settings['preset'],
-                chatId: chatId,
-                envelope: inherited?.envelope,
-                inheritedName: inherited?.name,
+          () => _store.transaction(
+            () {
+              final chat = _store.chat(chatId);
+              final inherited = !replacePreset && patch['preset'] is Map<String, Object?> && chat.presetId != null
+                  ? _store.preset(chat.presetId!)
+                  : null;
+              final settings = _mergeSettingsPatch(
+                chat.settings,
+                patch,
+                scopePresetId: chat.presetId,
+                replacePreset: replacePreset,
               );
-            }
-          }),
+              _store.updateChat(chatId, settings: settings);
+              if (patch.containsKey('preset')) {
+                _selectLegacyPreset(
+                  settings['preset'],
+                  chatId: chatId,
+                  envelope: inherited?.envelope,
+                  inheritedName: inherited?.name,
+                );
+                working = _preparePresetWorkingReset(chatId: chatId);
+              } else {
+                working = _preparePresetSettingsAdoption(patch, chatId: chatId);
+              }
+            },
+            onCommitted: () {
+              _adoptPresetWorking(working);
+            },
+          ),
         );
       }
     } catch (error, stack) {
@@ -1730,35 +2444,79 @@ class TavernEngine implements Tavern {
     num? depth,
     bool reasoning = false,
   }) => _operation(() {
-    _store.chat(chatId);
-    if (nodeId == null && text == null) throw ArgumentError('Supply a stored node or original text.');
-    if (depth != null && (!depth.isFinite || depth < 0)) throw ArgumentError.value(depth, 'depth');
-    final node = nodeId == null ? null : _store.node(chatId, nodeId);
-    final raw = text ?? (reasoning ? node!.message.reasoning ?? '' : node!.message.text);
-    final displayRole = role ?? node?.message.role ?? TavernRole.character;
-    final displaySpeaker =
-        speaker ?? node?.message.speaker ?? (displayRole == TavernRole.system ? 'SillyTavern System' : null);
-    final key = (chatId, nodeId, reasoning);
-    final queue = _displayQueues.putIfAbsent(key, _DisplayQueue.new);
-    final job = _DisplayJob(
-      ++queue.version,
-      chatId,
-      nodeId,
-      raw,
-      displayRole,
-      depth,
-      reasoning,
-      displaySpeaker,
-      (role == TavernRole.system || (node != null && (node.message.hidden || _systemMessage(node)))) &&
-          displaySpeaker == 'SillyTavern System',
+    final profile = _TurnProfile.start();
+    try {
+      final view = _displayView(chatId);
+      if (nodeId == null && text == null) throw ArgumentError('Supply a stored node or original text.');
+      if (depth != null && (!depth.isFinite || depth < 0)) throw ArgumentError.value(depth, 'depth');
+      final node = nodeId == null ? null : view.node(_store, nodeId);
+      final raw = text ?? (reasoning ? node!.message.reasoning ?? '' : node!.message.text);
+      final displayRole = role ?? node?.message.role ?? TavernRole.character;
+      final displaySpeaker =
+          speaker ?? node?.message.speaker ?? (displayRole == TavernRole.system ? 'SillyTavern System' : null);
+      final key = (chatId, nodeId, reasoning);
+      final queue = _displayQueues.putIfAbsent(key, _DisplayQueue.new);
+      final job = _DisplayJob(
+        ++queue.version,
+        chatId,
+        nodeId,
+        raw,
+        displayRole,
+        depth,
+        reasoning,
+        displaySpeaker,
+        (role == TavernRole.system || (node != null && (node.message.hidden || _systemMessage(node)))) &&
+            displaySpeaker == 'SillyTavern System',
+        profile,
+      );
+      profile?.mark('read_view');
+      // Advance before replacing pending work, so an already active job also
+      // becomes stale at its next rule/await boundary.
+      final previous = queue.pending;
+      if (previous != null) {
+        previous.profile?.mark('queued');
+        previous.profile?.finish('display');
+        previous.result.complete(TavernDisplayResult(text: previous.text, superseded: true));
+      }
+      queue.pending = job;
+      if (!queue.running) unawaited(_drainDisplay(key, queue));
+      return job.result.future;
+    } catch (_) {
+      profile?.finish('display');
+      rethrow;
+    }
+  });
+
+  _DisplayChatView _displayView(String chatId) {
+    final version = _store.displayVersion(chatId);
+    final previous = _displayChats.remove(chatId);
+    final view = previous != null && identical(previous.version, version)
+        ? previous
+        : _DisplayChatView(version, _store.chat(chatId));
+    _displayChats[chatId] = view;
+    if (_displayChats.length > 8) _displayChats.remove(_displayChats.keys.first);
+    return view;
+  }
+
+  _DisplayContext _displayContext(_DisplayChatView view, String? leaf) => view.contexts.putIfAbsent(leaf, () {
+    final chat = view.chat;
+    final node = leaf == null ? null : view.node(_store, leaf);
+    final override = node == null ? null : _map(node.extra['dshgo'])['tavernState'];
+    final state = node == null
+        ? _store.groupInitialState(chat.id)
+        : override is Map<String, Object?>
+        ? _copy(override)
+        : _store.nodeState(chat.id, leaf!);
+    if (node != null && !state.containsKey('stChatIdHash')) _withStateHash(chat, state);
+    final metadata = leaf == null
+        ? {..._copy(chat.metadata), 'variables': _copy(chat.variables)}
+        : _chatCodec.metadataForState(chat, state);
+    return _DisplayContext(
+      state,
+      metadata,
+      _store.displayHistory(chat.id, leaf),
+      _macroChatIdentity(chat, state, metadata, state['chatJsonlSourceFile'] as String?, node: node),
     );
-    // Advance before replacing pending work, so an already active job also
-    // becomes stale at its next rule/await boundary.
-    final previous = queue.pending;
-    if (previous != null) previous.result.complete(TavernDisplayResult(text: previous.text, superseded: true));
-    queue.pending = job;
-    if (!queue.running) unawaited(_drainDisplay(key, queue));
-    return job.result.future;
   });
 
   Future<void> _drainDisplay((String, String?, bool) key, _DisplayQueue queue) async {
@@ -1767,6 +2525,7 @@ class TavernEngine implements Tavern {
       while (queue.pending != null) {
         final job = queue.pending!;
         queue.pending = null;
+        job.profile?.mark('queued');
         bool current() => !_closing && !_closed && queue.version == job.version;
         try {
           final result = current()
@@ -1786,6 +2545,8 @@ class TavernEngine implements Tavern {
           } else {
             job.result.complete(TavernDisplayResult(text: job.text, superseded: true));
           }
+        } finally {
+          job.profile?.finish('display');
         }
       }
     } finally {
@@ -1798,16 +2559,23 @@ class TavernEngine implements Tavern {
     // Fixed ST messageFormatting first reclassifies hidden/comment messages
     // as displayable; only is_system with its actual system speaker bypasses.
     if (job.isSystem) return TavernDisplayResult(text: job.text);
-    final chat = _store.chat(job.chatId);
-    final path = _historyTo(job.chatId, chat.currentLeafId);
-    final targetIndex = job.nodeId == null ? -1 : path.indexWhere((node) => node.message.nodeId == job.nodeId);
-    final history = job.nodeId != null && targetIndex < 0 ? _historyTo(job.chatId, job.nodeId) : path;
-    final leaf = history.lastOrNull?.message.nodeId;
-    final state = _stateAt(job.chatId, leaf);
-    final metadata = _chatCodec.metadataForNode(_store, job.chatId, nodeId: leaf);
+    final view = _displayView(job.chatId);
+    final chat = view.chat;
+    final displayNode = job.nodeId == null ? null : view.node(_store, job.nodeId!);
+    final position = displayNode == null
+        ? (onCurrentPath: true, depth: null)
+        : view.positions.putIfAbsent(
+            job.nodeId!,
+            () => _store.displayPosition(chat.id, displayNode, chat.currentLeafId),
+          );
+    final onCurrentPath = position.onCurrentPath;
+    final leaf = onCurrentPath ? chat.currentLeafId : job.nodeId;
+    final context = _displayContext(view, leaf);
+    final state = context.state;
+    final messageState = job.nodeId == null ? state : _displayContext(view, job.nodeId).state;
+    final metadata = context.metadata;
     final live = _liveVariables[job.chatId];
     final active = _turns[job.chatId];
-    final onCurrentPath = job.nodeId == null || targetIndex >= 0;
     final activeVariables = onCurrentPath && active?.environment != null ? active!.variables : null;
     final local = _runtimeCopy(
       activeVariables ??
@@ -1818,42 +2586,59 @@ class TavernEngine implements Tavern {
               : _map(state['variables'])),
     );
     final global = _runtimeCopy(_globalVariables);
-    final settings = _personaSettings(_effectiveSettings(chat, metadata), _personas.resolve(personaId: chat.personaId));
+    final settings = _personaSettings(
+      _effectiveReadSettings(chat, metadata),
+      _personas.resolve(personaId: chat.personaId),
+    );
     final config = _config;
     final now = _clock();
+    job.profile?.mark('context');
     final group = _store.groupChat(chat.id);
-    final displayNode = job.nodeId == null ? null : _store.node(chat.id, job.nodeId!);
     final actorId = group != null && displayNode?.message.role == TavernRole.character
         ? displayNode!.message.speakerCharacterId
         : active?.actorId ?? chat.characterId;
+    final gameplayCapture = _captureGameplayResources(
+      this,
+      characterId: actorId,
+      chatId: job.chatId,
+      kinds: const {'regex'},
+      deferResourceErrors: true,
+    );
     final record = actorId == null ? null : await _record(actorId);
-    final groupView = group == null ? null : await _groups.capture(group);
+    final groupNames = group == null ? null : await _groups.captureNames(group);
+    job.profile?.mark('resources');
     if (!current()) return TavernDisplayResult(text: job.text, superseded: true);
     if (record == null && group == null) throw const TavernImportError('角色不存在。');
+    if (!_gameplayResourcesCurrent(this, gameplayCapture)) {
+      return TavernDisplayResult(text: job.text, superseded: true);
+    }
     final data = record?.card.data ?? <String, Object?>{'name': displayNode?.message.speaker ?? ''};
     final contextTarget = job.nodeId ?? active?.reply?.nodeId;
-    if (!job.reasoning && contextTarget != null) {
-      final index = history.indexWhere((node) => node.message.nodeId == contextTarget);
-      if (index >= 0) history[index] = _nodeWithText(history[index], job.text);
-    }
     final random = Random(_displaySeed('${job.chatId}\u0000${job.nodeId ?? ''}\u0000${job.reasoning}'));
     final environment = _MacroEnvironment(
       _effectiveCard(data, settings),
       settings,
       local,
       global,
-      history,
+      const [],
       config,
       now,
       random.nextDouble,
-      _macroChatIdentity(chat, state, metadata, state['chatJsonlSourceFile'] as String?, node: history.lastOrNull),
+      context.chatIdentity,
       '',
       active?.generationType ?? 'normal',
       chatIdHash: _finiteNumber(metadata['chat_id_hash']),
       pickRerollSeed: metadata['pick_reroll_seed'],
       characterId: actorId ?? '',
-      groupNames: groupView?.names,
-      groupNotMuted: groupView?.enabledNames,
+      groupNames: groupNames?.names,
+      groupNotMuted: groupNames?.enabledNames,
+      messageVariables: messageState['messageVariables'],
+      messageVariablesExists: messageState.containsKey('messageVariables'),
+      macroHistorySnapshot: context.historySnapshot(
+        overlayNodeId: job.reasoning ? null : contextTarget,
+        text: job.text,
+      ),
+      packRegex: _resolveGameplayResources(gameplayCapture, settings, actorId: actorId, kinds: const {'regex'}).regex,
     );
     final placement = job.reasoning
         ? RegexPlacement.reasoning
@@ -1862,37 +2647,75 @@ class TavernEngine implements Tavern {
             TavernRole.narrator => RegexPlacement.slashCommand,
             _ => RegexPlacement.aiOutput,
           };
-    num? depth = job.depth;
-    if (depth == null && job.nodeId != null) {
-      final usable = history.where((node) => !node.message.hidden && !_systemMessage(node)).toList();
-      final index = usable.indexWhere((node) => node.message.nodeId == job.nodeId);
-      if (index >= 0) depth = usable.length - index - 1;
+    var resourceConflict = false;
+    ({Object error, StackTrace stackTrace})? resourceFailure;
+    (int, int)? resourceStamp;
+    bool cancelled() {
+      if (!current()) {
+        return true;
+      }
+      if (resourceConflict || resourceFailure != null) {
+        return true;
+      }
+      // Rule-level display catches must not swallow an actual store error.
+      // Keep the original worker Future owned until it has really drained.
+      final checkStarted = job.profile?.now;
+      try {
+        // Read the stamp before the facts: a concurrent commit may cause an
+        // extra miss, but cannot label an older result with a newer stamp.
+        final stamp = _store.readGameplayBindingStamp();
+        if (stamp != null && stamp == resourceStamp) return false;
+        final factsStarted = job.profile?.now;
+        try {
+          resourceConflict = !_gameplayResourcesCurrent(this, gameplayCapture);
+          if (!resourceConflict && stamp != null) resourceStamp = stamp;
+        } finally {
+          job.profile?.record('display_current_facts', factsStarted!);
+        }
+      } catch (error, stackTrace) {
+        resourceFailure = (error: error, stackTrace: stackTrace);
+      } finally {
+        job.profile?.record('display_current_check', checkStarted!);
+      }
+      return resourceConflict || resourceFailure != null;
     }
-    final rendered = await environment.regex.applyDisplay(
-      job.text,
-      placement: placement,
-      worker: _regexWorker,
-      depth: depth,
-      characterOverride: job.characterOverride ?? (job.role == TavernRole.user ? environment.userName : null),
-      expand: environment.regexExpand,
-      isCancelled: () => !current(),
-    );
-    return TavernDisplayResult(
-      text: rendered.text,
-      warnings: [
-        ...rendered.warnings,
-        if (group != null && record == null)
-          const RegexDisplayWarning(
-            ruleId: '',
-            ruleName: '',
-            ruleIndex: -1,
-            reason: 'group_speaker_unavailable',
-            message: 'The historical speaker identity is unavailable; character regex was omitted.',
-          ),
-      ],
-      replacements: rendered.replacements,
-      superseded: rendered.cancelled || !current(),
-    );
+
+    final regex = environment.regex;
+    job.profile?.mark('regex_setup');
+    try {
+      final rendered = await regex.applyDisplay(
+        job.text,
+        placement: placement,
+        worker: _regexWorker,
+        depth: job.depth ?? position.depth,
+        characterOverride: job.characterOverride ?? (job.role == TavernRole.user ? environment.userName : null),
+        expand: environment.regexExpand,
+        isCancelled: cancelled,
+      );
+      cancelled();
+      final failure = resourceFailure;
+      if (failure != null) {
+        Error.throwWithStackTrace(failure.error, failure.stackTrace);
+      }
+      return TavernDisplayResult(
+        text: rendered.text,
+        warnings: [
+          ...rendered.warnings,
+          if (group != null && record == null)
+            const RegexDisplayWarning(
+              ruleId: '',
+              ruleName: '',
+              ruleIndex: -1,
+              reason: 'group_speaker_unavailable',
+              message: 'The historical speaker card is unavailable; card regex was omitted.',
+            ),
+        ],
+        replacements: rendered.replacements,
+        superseded: rendered.cancelled || resourceConflict || !current(),
+      );
+    } finally {
+      job.profile?.mark('regex');
+    }
   }
 
   StoredNode? _inspectionNode(String chatId, String nodeId) {
@@ -1927,8 +2750,9 @@ class TavernEngine implements Tavern {
   }
 
   void _setInspection(_Turn turn, TavernTurnInspection value) {
-    turn.inspection = value;
-    _latestInspections[turn.chat.id] = value;
+    final captured = _gameplayInspection(value, turn.gameplay);
+    turn.inspection = captured;
+    _latestInspections[turn.chat.id] = captured;
   }
 
   Map<String, Object?> _inspectionExtra(Map<String, Object?> extra, TavernTurnInspection value) => {
@@ -1962,11 +2786,14 @@ class TavernEngine implements Tavern {
   }
 
   void _captureAssembly(_Turn turn, PromptAssembly assembly) {
+    final started = turn.profile?.now;
     try {
       _setInspection(turn, turn.inspection.copyWith(prompt: assembly, status: TavernInspectionStatus.ready));
     } on FormatException {
       // An internal recording error is not a malformed character card.
       throw StateError('Invalid assembled inspection data.');
+    } finally {
+      turn.profile?.record('inspection_capture', started!);
     }
   }
 
@@ -2011,7 +2838,7 @@ class TavernEngine implements Tavern {
             issues = error.issues;
           }
           final diagnostics = await inspectRegexScripts(_map(raw['extensions'])['regex_scripts'], _regexWorker);
-          final report = assessImport(
+          final report = await assessImportAsync(
             kind: kind,
             document: raw,
             envelope: envelope,
@@ -2024,11 +2851,12 @@ class TavernEngine implements Tavern {
         });
       case TavernImportKind.lorebook:
         return _bookOperation(() async {
+          _authoringAuthority.checkWritable('lorebook:$assetId');
           final raw = await _readBookNow(assetId);
           if (raw == null) throw const TavernImportError('世界书不存在。');
           final book = WorldInfoBook.fromJson(id: assetId, source: WorldInfoSource.global, json: raw);
           final diagnostics = await _checkWorldBookRegex(book);
-          final report = assessImport(
+          final report = await assessImportAsync(
             kind: kind,
             document: raw,
             regexDiagnostics: diagnostics,
@@ -2044,7 +2872,7 @@ class TavernEngine implements Tavern {
 
   Future<TavernImportReport> _inspectCardReport(TavernCard card) async {
     final diagnostics = await _checkCardRegex(card.data);
-    return assessImport(
+    return assessImportAsync(
       kind: TavernImportKind.character,
       document: card.json,
       embeddedAssetPaths: card.assets.keys,
@@ -2062,6 +2890,37 @@ class TavernEngine implements Tavern {
     if (report == null) return null;
     if (report.kind != kind) throw const FormatException('Import report does not match its asset kind.');
     return report.withStale(report.fingerprint != importFingerprint(kind, raw, envelope: envelope));
+  }
+
+  @override
+  Future<List<TavernScriptLibraryEntry>> listGlobalScripts() => _operation(() => _globalScriptViews(_document));
+  @override
+  Stream<List<TavernScriptLibraryEntry>> watchGlobalScripts() {
+    _ensureOpen();
+    return _watch(_globalScriptsChanged.stream, () => _globalScriptViews(_document));
+  }
+
+  @override
+  Future<List<TavernScriptLibraryEntry>> importGlobalScripts(String text) =>
+      _operation(() => _importGlobalScripts(text));
+  @override
+  Future<TavernScriptLibraryEntry> setGlobalScriptEnabled(String id, bool enabled) =>
+      _operation(() => _setGlobalScriptEnabled(id, enabled));
+  @override
+  Future<void> setGlobalScriptOrder(List<String> ids, {String? folderId}) =>
+      _operation(() => _setGlobalScriptOrder(ids, folderId));
+  @override
+  Future<void> deleteGlobalScript(String id) => _operation(() => _deleteGlobalScript(id));
+  @override
+  Future<String> exportGlobalScripts({String? id}) =>
+      _operation(() => const JsonEncoder.withIndent('  ').convert(_globalScriptExportRaw(_document, id)));
+  @override
+  Future<TavernChatScripts> chatScripts(String chatId, {String? characterId}) =>
+      _operation(() => _readChatScripts(chatId, characterId: characterId));
+  @override
+  Stream<TavernChatScripts> watchChatScripts(String chatId, {String? characterId}) {
+    _ensureOpen();
+    return _watch(_scriptCatalogChanged.stream, () => _readChatScripts(chatId, characterId: characterId));
   }
 
   @override
@@ -2190,7 +3049,7 @@ class TavernEngine implements Tavern {
       throw const TavernImportError('世界书只能包含合法JSON数值。');
     }
     final diagnostics = await _checkWorldBookRegex(parsed);
-    final report = assessImport(
+    final report = await assessImportAsync(
       kind: TavernImportKind.lorebook,
       document: parsed.raw,
       regexDiagnostics: diagnostics,
@@ -2223,46 +3082,173 @@ class TavernEngine implements Tavern {
     _requireBookId(id);
     final book = WorldInfoBook.fromJson(id: id, source: WorldInfoSource.global, json: json);
     return _bookOperation(() async {
+      _authoringAuthority.checkWritable('lorebook:$id');
       await _readBookNow(id);
       await _writeBookNow(id, book.raw);
     });
   });
 
-  Future<void> _writeBookNow(
+  Future<TavernAuthoringReceipt> _writeBookNow(
     String id,
-    Map<String, Object?> raw, {
+    Map<String, Object?>? raw, {
     String? stWorldName,
     TavernImportReport? importReport,
     Map<String, Object?>? preservedEnvelope,
     void Function()? check,
     void Function()? onStarted,
     void Function()? onRenamed,
-  }) async {
-    final sourceName = stWorldName ?? _bookSourceNames[id];
-    final report = importReport ?? _bookImportReports[id];
-    // Source identity and raw data share one atomic file publication. Valid
-    // legacy books have entries at the root; this local envelope does not.
-    await _writeJson(
-      File('${directory.path}/lorebooks/$id.json'),
-      sourceName == null && report == null && preservedEnvelope == null
-          ? raw
-          : {
-              ...?preservedEnvelope,
-              'format': 'dshgo-lorebook',
-              'version': 1,
-              'stWorldName': ?sourceName,
-              if (report != null) 'importReport': report.toJson(),
-              'book': raw,
-            },
-      check: check,
-      onStarted: onStarted,
-      onRenamed: onRenamed,
-    );
+    String? exactText,
+    AuthoringWriteRequest? request,
+    AuthoringExpectation? expected,
+    bool requireMissing = false,
+  }) {
+    final result = _fileQueue.then((_) async {
+      final owner = _authoringAuthority;
+      if (request != null) {
+        final replayed = owner.replay(request);
+        if (replayed != null) return replayed;
+      }
+      owner.checkWritable('lorebook:$id');
+      final Map<String, Object?> document;
+      final Map<String, Object?> actualRaw;
+      final String? sourceName;
+      final TavernImportReport? report;
+      if (exactText != null) {
+        try {
+          document = _decodeObject(decodeAuthoringText(utf8.encode(exactText)).text, 'Lorebook');
+          actualRaw = _authoringBook(document);
+          WorldInfoBook.fromJson(id: id, source: WorldInfoSource.global, json: actualRaw);
+          final enveloped = !document.containsKey('entries') && document['format'] == 'dshgo-lorebook';
+          sourceName = enveloped ? document['stWorldName'] as String? : null;
+          report = enveloped && document['importReport'] != null
+              ? TavernImportReport.fromJson(document['importReport']! as Map<String, Object?>)
+              : null;
+        } on FormatException {
+          throw TavernAuthoringException(
+            'invalid_change',
+            'The candidate lorebook envelope is invalid.',
+            physicalResourceId: 'lorebook:$id',
+          );
+        } on TavernImportError {
+          throw TavernAuthoringException(
+            'invalid_change',
+            'The candidate lorebook envelope is invalid.',
+            physicalResourceId: 'lorebook:$id',
+          );
+        } on TypeError {
+          throw TavernAuthoringException(
+            'invalid_change',
+            'The candidate lorebook envelope is invalid.',
+            physicalResourceId: 'lorebook:$id',
+          );
+        } on ArgumentError {
+          throw TavernAuthoringException(
+            'invalid_change',
+            'The candidate lorebook envelope is invalid.',
+            physicalResourceId: 'lorebook:$id',
+          );
+        }
+      } else {
+        actualRaw = raw!;
+        sourceName = stWorldName ?? _bookSourceNames[id];
+        report = importReport ?? _bookImportReports[id];
+        // Final envelope selection happens at the real file queue position.
+        document = sourceName == null && report == null && preservedEnvelope == null
+            ? actualRaw
+            : {
+                ...?preservedEnvelope,
+                'format': 'dshgo-lorebook',
+                'version': 1,
+                'stWorldName': ?sourceName,
+                if (report != null) 'importReport': report.toJson(),
+                'book': actualRaw,
+              };
+      }
+      final text = exactText ?? jsonEncode(document);
+      final file = File('${directory.path}/lorebooks/$id.json');
+      final before = await _readBookResource(file);
+      if (requireMissing && before.present) {
+        _authoringAuthorityConflict('lorebook:$id');
+      }
+      final after = AuthoringResourceSnapshot(present: true, rawText: text);
+      final ticket = AuthoringWriteTicket(
+        request: request ?? owner.newRequest('lorebook:$id', {'method': 'writeLorebook', 'after': after.toJson()}),
+        before: before,
+        after: after,
+      );
+      try {
+        if (expected != null && before.sameAs(after)) {
+          return owner.notAdopted(ticket, noChange: true, expected: expected, check: check);
+        }
+        final replayed = owner.prepare(ticket, expected: expected, check: check);
+        if (replayed != null) return replayed;
+        onStarted?.call();
+        await file.parent.create(recursive: true);
+        final temporary = File('${file.path}.writing');
+        await temporary.writeAsString(text, flush: true);
+        if (request == null) check?.call();
+        ticket.enteredEffect = true;
+        await temporary.rename(file.path);
+        ticket.knownAdopted = true;
+        try {
+          _adoptBookCache(id, actualRaw, sourceName, report);
+        } finally {
+          onRenamed?.call();
+        }
+        // fail() preserves the return and completes this marker on callback errors.
+        owner.adopted(ticket);
+        return owner.publish(ticket);
+      } catch (error, stack) {
+        owner.fail(ticket, error, stack);
+      }
+    });
+    _fileQueue = result.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    return result;
+  }
+
+  Future<TavernAuthoringReceipt> _writeAuthoringBook(
+    String id,
+    String rawText, {
+    required AuthoringWriteRequest request,
+    required AuthoringExpectation expected,
+    void Function()? check,
+  }) => _bookOperation(
+    () => _writeBookNow(id, null, exactText: rawText, request: request, expected: expected, check: check),
+  );
+
+  Future<AuthoringResourceSnapshot> _readBookResource(File file) async {
+    try {
+      final text = await readAuthoringText(file);
+      return AuthoringResourceSnapshot(present: true, rawText: text.rawText);
+    } on PathNotFoundException catch (error) {
+      final code = error.osError?.errorCode;
+      if (code != 2 && (!Platform.isWindows || code != 3)) rethrow;
+      return const AuthoringResourceSnapshot(present: false);
+    }
+  }
+
+  void _adoptBookCache(String id, Map<String, Object?> raw, String? sourceName, TavernImportReport? report) {
     _bookRevisions.update(id, (revision) => revision + 1, ifAbsent: () => 1);
     _books[id] = _copy(raw);
-    if (sourceName != null) _bookSourceNames[id] = sourceName;
-    if (report != null) _bookImportReports[id] = report;
+    if (sourceName == null) {
+      _bookSourceNames.remove(id);
+    } else {
+      _bookSourceNames[id] = sourceName;
+    }
+    if (report == null) {
+      _bookImportReports.remove(id);
+    } else {
+      _bookImportReports[id] = report;
+    }
     _scripts.scriptResourceBookCommitted(id, raw);
+  }
+
+  void _forgetBook(String id) {
+    _bookRevisions.update(id, (revision) => revision + 1, ifAbsent: () => 1);
+    _books.remove(id);
+    _bookSourceNames.remove(id);
+    _bookImportReports.remove(id);
+    _scripts.scriptResourceBookCommitted(id, null);
   }
 
   @override
@@ -2282,42 +3268,75 @@ class TavernEngine implements Tavern {
   @override
   Future<void> deleteLorebook(String id) => _operation(() {
     _requireBookId(id);
-    return _bookOperation(() async {
-      final file = File('${directory.path}/lorebooks/$id.json');
-      if (await file.exists()) {
-        await file.delete();
-      } else {
-        // exists can hide lookup errors. Preserve its link-following and
-        // known non-file behavior, but do not acknowledge uncertain absence.
-        final type = await FileSystemEntity.type(file.path, followLinks: true);
-        if (type == FileSystemEntityType.file ||
-            type == FileSystemEntityType.pipe ||
-            type == FileSystemEntityType.unixDomainSock) {
-          await file.delete();
-        } else if (type == FileSystemEntityType.notFound) {
-          // Linux delete can fold a lookup error into ENOENT. A read-only
-          // open preserves that error without reading or creating the book.
-          RandomAccessFile? probe;
-          try {
-            probe = await file.open(mode: FileMode.read);
-          } on PathNotFoundException catch (error) {
-            final code = error.osError?.errorCode;
-            if (code != 2 && (!Platform.isWindows || code != 3)) rethrow;
-          }
-          if (probe != null) {
-            // Neither close nor delete errors authorize the cache cleanup.
-            await probe.close();
-            await file.delete();
+    return _bookOperation(() => _deleteBookNow(id));
+  });
+
+  Future<void> _deleteBookNow(String id, {void Function()? check, void Function()? onDeleted}) async {
+    check?.call();
+    _authoringAuthority.checkWritable('lorebook:$id');
+    final file = File('${directory.path}/lorebooks/$id.json');
+    var remove = false;
+    if (await file.exists()) {
+      remove = true;
+    } else {
+      // exists can hide lookup errors. Preserve its link-following and
+      // known non-file behavior, but do not acknowledge uncertain absence.
+      final type = await FileSystemEntity.type(file.path, followLinks: true);
+      if (type == FileSystemEntityType.file ||
+          type == FileSystemEntityType.pipe ||
+          type == FileSystemEntityType.unixDomainSock) {
+        remove = true;
+      } else if (type == FileSystemEntityType.notFound) {
+        // Linux delete can fold a lookup error into ENOENT. A read-only
+        // open preserves that error without reading or creating the book.
+        RandomAccessFile? probe;
+        try {
+          probe = await file.open(mode: FileMode.read);
+        } on PathNotFoundException catch (error) {
+          final code = error.osError?.errorCode;
+          if (code != 2 && (!Platform.isWindows || code != 3)) {
+            rethrow;
           }
         }
+        if (probe != null) {
+          // Neither close nor delete errors authorize the cache cleanup.
+          await probe.close();
+          remove = true;
+        }
       }
-      _bookRevisions.update(id, (revision) => revision + 1, ifAbsent: () => 1);
-      _books.remove(id);
-      _bookSourceNames.remove(id);
-      _bookImportReports.remove(id);
-      _scripts.scriptResourceBookCommitted(id, null);
-    });
-  });
+    }
+    final before = remove
+        ? AuthoringResourceSnapshot(present: true, rawText: (await readAuthoringText(file)).rawText)
+        : const AuthoringResourceSnapshot(present: false);
+    final owner = _authoringAuthority;
+    final ticket = AuthoringWriteTicket(
+      request: owner.newRequest('lorebook:$id', {'method': 'deleteLorebook'}),
+      before: before,
+      after: const AuthoringResourceSnapshot(present: false),
+    );
+    try {
+      if (!remove) {
+        owner.notAdopted(ticket, noChange: true, check: check);
+        _forgetBook(id);
+        return;
+      }
+      if (owner.prepare(ticket, check: check) != null) {
+        return;
+      }
+      ticket.enteredEffect = true;
+      await file.delete();
+      ticket.knownAdopted = true;
+      try {
+        _forgetBook(id);
+      } finally {
+        onDeleted?.call();
+      }
+      owner.adopted(ticket);
+      owner.publish(ticket);
+    } catch (error, stack) {
+      owner.fail(ticket, error, stack);
+    }
+  }
 
   /// A global binding applies to all chats; a chat binding overrides that
   /// source's global list. Character-specific bindings may be set globally via
@@ -2382,15 +3401,21 @@ class TavernEngine implements Tavern {
         },
       });
 
-  Map<String, Object?> _effectiveSettings([StoredChat? chat, Map<String, Object?>? metadata]) {
-    var result = _map(_document['settings']);
+  Map<String, Object?> _effectiveSettings([StoredChat? chat, Map<String, Object?>? metadata]) =>
+      _copy(_effectiveReadSettings(chat, metadata));
+
+  // Internal read projection. Only merged containers are new; source payloads
+  // stay owned by their revision, while the public settings() result is copied.
+  Map<String, Object?> _effectiveReadSettings([StoredChat? chat, Map<String, Object?>? metadata]) {
+    final global = _readMap(_document['settings']);
+    var result = Map<String, Object?>.of(global);
     if (chat != null) {
       final source = metadata ?? _chatCodec.metadataForNode(_store, chat.id);
-      result = _merge(
+      result = _mergeReadMaps(
         result,
         _chatMetadataSettings(source, _map(chat.settings['stLorebookIds']), _map(result['authorNote'])),
       );
-      result = _merge(result, chat.settings);
+      result = _mergeReadMaps(result, chat.settings);
     }
     // A selected preset is one complete preset, not a field-by-field mixture
     // with whichever global preset happened to be selected previously.
@@ -2398,25 +3423,30 @@ class TavernEngine implements Tavern {
     if (selection.preset != null) {
       result['preset'] = selection.preset!.raw;
     } else if (chat != null && chat.settings.containsKey('preset')) {
-      result['preset'] = _map(chat.settings['preset']);
+      result['preset'] = _readMap(chat.settings['preset']);
     }
-    final overrides = _map(result['presetOverrides']);
-    final sampling = <String, Object?>{
-      for (final key in const [
-        'temperature',
-        'top_p',
-        'presence_penalty',
-        'frequency_penalty',
-        'openai_max_tokens',
-        'openai_max_context',
-      ])
-        if (overrides.containsKey(key)) key: overrides[key],
-    };
-    if (sampling.isNotEmpty) result['preset'] = {..._map(result['preset']), ...sampling};
+    if (_presetWorkingSlots.isNotEmpty ||
+        _readMap(global['presetOverrides']).isNotEmpty ||
+        _readMap(chat?.settings['presetOverrides']).isNotEmpty) {
+      result = _applyPresetWorkingSettings(
+        result,
+        global: global,
+        chat: chat,
+        selectedSource: selection.selection.source,
+        selectedPresetId: selection.selection.effectivePresetId,
+        working: _presetWorkingSlots.isEmpty ? null : _currentPresetData(chat?.id, capturedChat: chat).working,
+      );
+    }
     // Project only after every global/source/chat merge. A read->set roundtrip
     // cannot duplicate the collection or replace it with a supplied snapshot.
     result.remove('managedRegexScripts');
-    final managed = _regexLibrary.executionScripts;
+    // Imported/legacy chat settings must not grant or revoke the App opt-in.
+    if (global.containsKey('spresetLogUploadEnabled')) {
+      result['spresetLogUploadEnabled'] = global['spresetLogUploadEnabled'];
+    } else {
+      result.remove('spresetLogUploadEnabled');
+    }
+    final managed = _managedRegexView ??= _regexLibrary.executionScripts;
     if (managed.isNotEmpty) result['managedRegexScripts'] = managed;
     return result;
   }
@@ -2424,8 +3454,12 @@ class TavernEngine implements Tavern {
   Future<Map<String, Object?>?> _readBook(String id) => _bookOperation(() => _readBookNow(id));
 
   Future<({Map<String, Object?> raw, String? stWorldName})?> _readBookSnapshot(String id) => _bookOperation(() async {
+    // Bound standalone books share the directory's admission rules. Keep raw
+    // reads separate so an unreadable entries field can still be repaired.
+    if (_scripts.scriptResources.directory.standalone[id]?.readable == false) return null;
     final raw = await _readBookNow(id);
-    return raw == null ? null : (raw: raw, stWorldName: _bookSourceNames[id]);
+    if (raw == null || _scripts._bookDirectoryEntriesFailure(raw) != null) return null;
+    return (raw: raw, stWorldName: _bookSourceNames[id]);
   });
 
   Future<Map<String, Object?>?> _readBookNow(String id) async {
@@ -2467,7 +3501,7 @@ class TavernEngine implements Tavern {
     return value;
   }
 
-  Future<void> _saveDocument({bool writeGlobals = true}) {
+  Future<void> _saveDocument({bool writeGlobals = true, void Function()? onGlobalsAdopted}) {
     final through = _globalVariables.revision;
     return _settingsDocument((document) async {
       if (!writeGlobals) {
@@ -2477,16 +3511,22 @@ class TavernEngine implements Tavern {
       // Claim only still-uncommitted native intent at this real queue position.
       // An earlier flush may already have saved the same prefix.
       if (!_globalVariables.hasThrough(through)) {
+        onGlobalsAdopted?.call();
         return;
       }
       final runtime = _globalVariables.project(through);
       final persisted = _copy(runtime);
       if (_jsonString({'value': document['globalVariables']}) == _jsonString({'value': persisted})) {
         _adoptGlobals(runtime, through);
+        onGlobalsAdopted?.call();
         return;
       }
       document['globalVariables'] = persisted;
-      await _commitSettingsDocument(document, globals: (runtime: runtime, through: through));
+      await _commitSettingsDocument(
+        document,
+        globals: (runtime: runtime, through: through),
+        onCommitted: onGlobalsAdopted,
+      );
     });
   }
 
@@ -2507,12 +3547,14 @@ class TavernEngine implements Tavern {
   Future<void> _commitSettingsDocument(
     Map<String, Object?> document, {
     ({Map<String, Object?> runtime, int through})? globals,
+    void Function()? check,
     void Function()? onCommitted,
   }) async {
     final file = File('${directory.path}/settings.json');
     await file.parent.create(recursive: true);
     final temporary = File('${file.path}.writing');
     await temporary.writeAsString(jsonEncode(document), flush: true);
+    check?.call();
     await temporary.rename(file.path);
     if (globals != null) {
       _adoptGlobals(globals.runtime, globals.through);
@@ -2522,27 +3564,6 @@ class TavernEngine implements Tavern {
     if (globals != null) {
       _scripts.resourcesChanged();
     }
-  }
-
-  Future<void> _writeJson(
-    File file,
-    Map<String, Object?> json, {
-    void Function()? check,
-    void Function()? onStarted,
-    void Function()? onRenamed,
-  }) {
-    final text = jsonEncode(json);
-    final result = _fileQueue.then((_) async {
-      check?.call();
-      onStarted?.call();
-      await file.parent.create(recursive: true);
-      final temporary = File('${file.path}.writing');
-      await temporary.writeAsString(text, flush: true);
-      await temporary.rename(file.path);
-      onRenamed?.call();
-    });
-    _fileQueue = result.then<void>((_) {}, onError: (Object _, StackTrace _) {});
-    return result;
   }
 
   Future<T> _withMutation<T>(String chatId, FutureOr<T> Function() action) => _withMutations([chatId], action);
@@ -2559,10 +3580,16 @@ class TavernEngine implements Tavern {
       _scripts.cancelChat(id);
       _groups.cancel(id);
       _turns[id]?.cancellation.cancel();
+      _manualTools[id]?.cancellation.cancel();
     }
     return () async {
       try {
         await Future.wait(previous);
+        final manual = [for (final id in ids) ?_manualTools[id]];
+        for (final action in manual) {
+          action.cancellation.cancel();
+        }
+        await Future.wait([for (final action in manual) action.done.future]);
         final groups = [for (final id in ids) ?_groups.rounds[id]];
         for (final group in groups) {
           group.cancel();
@@ -2656,13 +3683,21 @@ class TavernEngine implements Tavern {
     () => _withMutation(chatId, () async {
       final chat = _store.chat(chatId);
       final target = _store.node(chatId, nodeId);
+      final messageState = _stateFromNode(chatId, target, chat: chat);
       final group = _store.groupChat(chatId);
       final actorId = group != null && target.message.role == TavernRole.character
           ? target.message.speakerCharacterId
           : chat.characterId;
+      final gameplayCapture = _captureGameplayResources(
+        this,
+        characterId: actorId,
+        chatId: chatId,
+        kinds: const {'regex'},
+        deferResourceErrors: true,
+      );
       final record = actorId == null ? null : await _record(actorId);
       if (record == null && group == null) throw const TavernImportError('角色不存在。');
-      final groupView = group == null ? null : await _groups.capture(group);
+      final groupNames = group == null ? null : await _groups.captureNames(group);
       final data = record?.card.data ?? <String, Object?>{'name': target.message.speaker};
       final current = _historyTo(chatId, chat.currentLeafId).any((node) => node.message.nodeId == nodeId);
       var terminal = current ? _store.node(chatId, chat.currentLeafId!) : target;
@@ -2677,9 +3712,16 @@ class TavernEngine implements Tavern {
           : _map(state['variables']);
       final metadata = _chatCodec.metadataForNode(_store, chatId, nodeId: leaf);
       final settings = _personaSettings(
-        _effectiveSettings(chat, metadata),
+        _effectiveReadSettings(chat, metadata),
         _personas.resolve(personaId: chat.personaId),
       );
+      void checkGameplay() {
+        if (!_gameplayResourcesCurrent(this, gameplayCapture)) {
+          _gameplayCaptureConflict();
+        }
+      }
+
+      checkGameplay();
       final environment = _MacroEnvironment(
         _effectiveCard(data, settings),
         settings,
@@ -2695,8 +3737,11 @@ class TavernEngine implements Tavern {
         chatIdHash: _finiteNumber(metadata['chat_id_hash']),
         pickRerollSeed: metadata['pick_reroll_seed'],
         characterId: actorId ?? '',
-        groupNames: groupView?.names,
-        groupNotMuted: groupView?.enabledNames,
+        groupNames: groupNames?.names,
+        groupNotMuted: groupNames?.enabledNames,
+        messageVariables: messageState['messageVariables'],
+        messageVariablesExists: messageState.containsKey('messageVariables'),
+        packRegex: _resolveGameplayResources(gameplayCapture, settings, actorId: actorId, kinds: const {'regex'}).regex,
       );
       final globals = _globalVariables.checkpoint();
       try {
@@ -2720,6 +3765,7 @@ class TavernEngine implements Tavern {
           'stChatIdHash': environment.chatIdHash,
         };
         _store.transaction(() {
+          checkGameplay();
           _store.edit(chatId, nodeId, expanded);
           _writeNodeState(chatId, leaf, nextState);
           if (current) {
@@ -2886,13 +3932,18 @@ class TavernEngine implements Tavern {
 
   Map<String, Object?> _stateAt(String chatId, String? nodeId) {
     if (nodeId == null) return _store.groupInitialState(chatId);
-    final node = _store.node(chatId, nodeId);
-    final override = _map(node.extra['dshgo'])['tavernState'];
-    final state = override is Map<String, Object?> ? _copy(override) : _store.nodeState(chatId, nodeId);
+    return _stateFromNode(chatId, _store.node(chatId, nodeId));
+  }
+
+  // Only full store.node snapshots belong here, never display/prompt views.
+  Map<String, Object?> _stateFromNode(String chatId, StoredNode node, {StoredChat? chat}) {
+    final own = node.extra['dshgo'];
+    final override = own is Map<String, Object?> ? own['tavernState'] : null;
+    final state = override is Map<String, Object?> ? _copy(override) : _store.nodeState(chatId, node.message.nodeId);
     // Older snapshots predate the explicit cache marker. Resolve their own
     // source header before a selection can replace the chat's current cache.
     if (!state.containsKey('stChatIdHash')) {
-      _withStateHash(_store.chat(chatId), state);
+      _withStateHash(chat ?? _store.chat(chatId), state);
     }
     return state;
   }
@@ -2939,19 +3990,28 @@ class TavernEngine implements Tavern {
     Map<String, Object?>? settingsOverride,
     TavernModelConfig? configOverride,
     ModelCancellation? cancellation,
+    _GameplayAdmission? gameplayAdmission,
+    _GameplayRuntime? gameplayOverride,
   }) async {
     final chat = _store.chat(chatId);
-    if (groupView == null) {
-      final group = _store.groupChat(chatId);
-      if (group != null) groupView = await _groups.capture(group);
-    }
-    final record = actor ?? groupView?.host ?? await _record(chat.characterId);
+    final admission =
+        gameplayAdmission ??
+        _captureGameplayAdmission(
+          this,
+          characterId: actor?.id ?? chat.characterId,
+          chatId: chatId,
+          settings: settingsOverride ?? const {},
+        );
+    final group = groupView?.group ?? _store.groupChat(chatId);
+    final host = groupView?.host ?? (group == null ? null : await _groups._card(group.hostCharacterId));
+    final names = groupView == null && group != null ? await _groups.captureNames(group) : null;
+    final record = actor ?? host ?? await _record(chat.characterId);
     if (record == null) {
       throw const TavernImportError('角色不存在。');
     }
     final leaf = chat.currentLeafId;
     final metadata = _chatCodec.metadataForNode(_store, chatId);
-    final state = leaf == null && groupView == null ? _emptyChatState(metadata) : _stateAt(chatId, leaf);
+    final state = leaf == null && group == null ? _emptyChatState(metadata) : _stateAt(chatId, leaf);
     final source = state['chatJsonlSourceFile'] ?? _map(_map(chat.metadata['dshgo'])['chatJsonl'])['rootFile'];
     final sourceFile = source is String ? source : null;
     if (sourceFile != null) {
@@ -2967,14 +4027,39 @@ class TavernEngine implements Tavern {
         : _copy(chat.variables);
     final settings =
         settingsOverride ??
-        _personaSettings(_effectiveSettings(chat, metadata), _personas.resolve(personaId: chat.personaId));
+        _personaSettings(_effectiveReadSettings(chat, metadata), _personas.resolve(personaId: chat.personaId));
     final config = configOverride ?? _config;
+    final previousGameplay = _gameplayHistoricalConfig(this, state).config;
+    final gameplay =
+        gameplayOverride ??
+        (admission.hasActivePacks || state.containsKey('dshgoPackDefinitionConfigId')
+            ? await _prepareGameplayRuntime(
+                this,
+                admission,
+                hostData: host?.card.data ?? record.card.data,
+                force: state.containsKey('dshgoPackDefinitionConfigId'),
+                settings: settings,
+                capturedCards: groupView == null
+                    ? null
+                    : {
+                        groupView.host.id: groupView.host.card.data,
+                        for (final member in groupView.group.members)
+                          member.characterId: groupView.cards[member.characterId]?.card.data,
+                      },
+              )
+            : null);
+    final gameplayIssues = _gameplayValueIssues(
+      gameplay,
+      state,
+      initializing: leaf == null,
+      previousConfig: previousGameplay,
+    );
     cancellation?.check();
     final history = _historyTo(chatId, leaf);
     final presetRaw = _map(settings['preset']);
     final preset = ChatPreset({
       ...(presetRaw.isEmpty ? ChatPreset.stDefault().raw : presetRaw),
-      'show_thoughts': config.thinking,
+      if (!presetRaw.containsKey('show_thoughts')) 'show_thoughts': !config.deepseek || config.thinking,
     });
     final environment = _MacroEnvironment(
       _effectiveCard(record.card.data, settings),
@@ -2992,8 +4077,19 @@ class TavernEngine implements Tavern {
       pickRerollSeed: metadata['pick_reroll_seed'],
       characterId: record.id,
       preset: preset,
-      groupNames: groupView?.names,
-      groupNotMuted: groupView?.enabledNames,
+      groupNames: groupView?.names ?? names?.names,
+      groupNotMuted: groupView?.enabledNames ?? names?.enabledNames,
+      messageVariables: state['messageVariables'],
+      messageVariablesExists: state.containsKey('messageVariables'),
+      // Narrator preparation never runs the user-input regex pipeline.
+      packRegex: narrator
+          ? const []
+          : _resolveGameplayResources(
+              _GameplayResourceCapture.fromAdmission(admission),
+              settings,
+              actorId: record.id,
+              kinds: const {'regex'},
+            ).regex,
     );
     final beforeGlobals = _globalVariables.revision;
     late final String expanded;
@@ -3004,10 +4100,9 @@ class TavernEngine implements Tavern {
       // public/scripts/slash-commands.js::sendNarratorMessage.
       // sendMessageAsUser applies USER_INPUT before substitution.
       // sendNarratorMessage instead substitutes text.trim(), without regex 3.
-      final prepared = narrator
-          ? trimJsWhitespace(text)
-          : environment.regex.apply(text, placement: RegexPlacement.userInput, expand: environment.regexExpand);
-      expanded = environment.expand(prepared, const {});
+      expanded = narrator
+          ? environment.expand(trimJsWhitespace(text), const {})
+          : _preparePromptUser(environment, text);
     } catch (prepareError, prepareStackTrace) {
       // Local state is detached, but preparation uses ST/T11's real globals.
       // Preserve both failures when those effects cannot be saved either.
@@ -3035,30 +4130,39 @@ class TavernEngine implements Tavern {
     if (_globalVariables.changedSince(beforeGlobals)) {
       await _saveDocument();
     }
-    final nextState = <String, Object?>{
-      ...state,
-      'variables': _copy(local),
-      'stChatId': environment.chatId,
-      'stChatIdHash': environment.chatIdHash,
-    };
-    _initializeDshState(
-      _stateDefinition(groupView?.host.card.data ?? record.card.data),
-      nextState,
-      settings['stateEnabled'] != false,
+    final nextState = _prepareAppendedMessageState(
+      state,
+      environment,
+      stateCardData: host?.card.data ?? record.card.data,
+      stateEnabled: settings['stateEnabled'] != false && (gameplay == null || leaf == null && gameplayIssues.isEmpty),
+      gameplay: gameplay,
     );
+    final initializedGameplay =
+        gameplay != null &&
+        !_map(state['messageVariables']).containsKey('dshgo') &&
+        _map(nextState['messageVariables']).containsKey('dshgo');
     final narratorName = metadata['narrator_name'];
     final name = narrator
         ? speaker ?? (narratorName is String && narratorName.isNotEmpty ? narratorName : 'System')
         : environment.userName;
     cancellation?.check();
     final message = _store.transaction(() {
+      if (!_gameplayAdmissionCurrent(this, admission)) {
+        _gameplayCaptureConflict();
+      }
+      if (initializedGameplay) {
+        _ensureGameplayConfig(this, gameplay);
+      }
       final message = _store.append(
         chatId,
         parentId: leaf,
         role: narrator ? TavernRole.narrator : TavernRole.user,
         speaker: name,
         text: expanded,
-        extra: narrator ? const {'type': 'narrator'} : const {},
+        extra: {
+          if (narrator) 'type': 'narrator',
+          if (gameplayIssues.isNotEmpty) 'dshgo': {'stateIssues': gameplayIssues},
+        },
         state: nextState,
       );
       _store.updateChat(
@@ -3108,6 +4212,7 @@ class TavernEngine implements Tavern {
               chatId: chatId,
               generationType: turn.generationType,
               startedAt: turn.at,
+              logicalTurnId: turn.toolAdmitted ? turn.toolLogicalId : null,
               message: turn.reply == null ? null : _buffered(turn),
             ),
           );
@@ -3128,6 +4233,7 @@ class TavernEngine implements Tavern {
     _scripts.cancelChat(chatId);
     _groups.cancel(chatId);
     _turns[chatId]?.cancellation.cancel();
+    _manualTools[chatId]?.cancellation.cancel();
   }
 
   Stream<TavernEvent> _streamTurn(
@@ -3143,6 +4249,7 @@ class TavernEngine implements Tavern {
       onListen: () {
         try {
           _ensureOpen();
+          final profile = _TurnProfile.start();
           if (_capturingBackup) {
             controller.add(TavernTurnFailed(TavernFailure.busy, detail: 'backup_capture_in_progress'));
             unawaited(controller.close());
@@ -3192,10 +4299,16 @@ class TavernEngine implements Tavern {
             unawaited(controller.close());
             return;
           }
-          final metadata = _chatCodec.metadataForNode(_store, chatId, nodeId: nodeId);
-          final sourceState = _stateAt(chatId, nodeId ?? chat.currentLeafId);
+          final contextStarted = profile?.now;
+          final sourceNodeId = nodeId ?? chat.currentLeafId;
+          final sourceNode = sourceNodeId == null ? null : _store.node(chatId, sourceNodeId);
+          final metadata = _chatCodec.metadataForCapturedNode(_store, chat, sourceNode);
+          final sourceState = sourceNode == null
+              ? _store.groupInitialState(chatId)
+              : _stateFromNode(chatId, sourceNode, chat: chat);
           final sourceFile =
               sourceState['chatJsonlSourceFile'] ?? _map(_map(chat.metadata['dshgo'])['chatJsonl'])['rootFile'];
+          profile?.record('admission_context', contextStarted!);
           final running = _Turn(
             chat,
             kind,
@@ -3203,13 +4316,20 @@ class TavernEngine implements Tavern {
             nodeId,
             controller,
             actorConfig,
-            _personaSettings(_effectiveSettings(chat, metadata), selection),
+            _personaSettings(_effectiveReadSettings(chat, metadata), selection),
             _clock(),
             selection,
             metadata,
             sourceFile is String ? sourceFile : null,
             presetSelection.effectivePresetId,
             actorId: actorId,
+            profile: profile,
+          );
+          running.gameplayAdmission = _captureGameplayAdmission(
+            this,
+            characterId: actorId,
+            chatId: chatId,
+            settings: running.settings,
           );
           turn = running;
           running.directorCaptured = _directors.latestSuccess(chatId);
@@ -3221,6 +4341,7 @@ class TavernEngine implements Tavern {
           _turns[chatId] = running;
           _setInspection(running, running.inspection);
           onAdmitted?.call(running);
+          running.profile?.mark('admission');
           unawaited(_run(running));
         } catch (error) {
           controller.add(TavernTurnFailed(TavernFailure.server, detail: _safeDetail(error)));
@@ -3238,28 +4359,50 @@ class TavernEngine implements Tavern {
 
   Future<void> _run(_Turn turn) async {
     final chatId = turn.chat.id;
+    final counter = turn.profile?.counter(_counter) ?? _counter;
     var beforeGlobals = _globalVariables.revision;
     try {
-      await _scripts.beforeTurn(turn);
+      turn.secretCardRevision ??= _directors._cardRevisions[turn.chat.characterId] ?? 0;
+      final toolAdmissionAt = turn.profile?.now;
+      try {
+        _beginOrdinaryToolTurn(this, turn);
+      } finally {
+        turn.profile?.record('prepare_tool_admission', toolAdmissionAt!);
+      }
+      final beforeHooksAt = turn.profile?.now;
+      try {
+        await _scripts.beforeTurn(turn);
+      } finally {
+        turn.profile?.recordElapsed('prepare_before_hooks', beforeHooksAt!);
+      }
+      await Future<void>.delayed(Duration.zero);
       turn.cancellation.check();
       // Preparation handlers may write locals or message variables. Capture
       // their committed state after their direct writes have drained. An
       // explicit regenerate/continue target still owns its source branch,
       // even while a different branch is selected in the chat.
-      turn.chat = _store.chat(chatId);
-      turn.metadata = _chatCodec.metadataForNode(_store, chatId, nodeId: turn.nodeId);
-      final savedSource =
-          _stateAt(chatId, turn.nodeId ?? turn.chat.currentLeafId)['chatJsonlSourceFile'] ??
-          _map(_map(turn.chat.metadata['dshgo'])['chatJsonl'])['rootFile'];
-      turn.sourceFile = savedSource is String ? savedSource : null;
-      beforeGlobals = _globalVariables.revision;
-      turn.originalVariables = _runtimeCopy(_liveVariables[chatId]?.values ?? turn.chat.variables);
-      // Only native preparation owns this rollback baseline. A cancelled
-      // prepare handler may already have committed independent bridge writes.
-      turn.nativePreparationStarted = true;
-      turn.secretCardRevision ??= _directors._cardRevisions[turn.chat.characterId] ?? 0;
+      if (turn.toolOwner != null) {
+        beforeGlobals = _sealOrdinaryToolPreparation(this, turn);
+        final policyAt = turn.profile?.now;
+        try {
+          await _completeOrdinaryToolPolicy(this, turn);
+        } finally {
+          turn.profile?.recordElapsed('prepare_policy', policyAt!);
+        }
+      } else {
+        turn.chat = _store.chat(chatId);
+        turn.metadata = _chatCodec.metadataForNode(_store, chatId, nodeId: turn.nodeId);
+        final savedSource =
+            _stateAt(chatId, turn.nodeId ?? turn.chat.currentLeafId)['chatJsonlSourceFile'] ??
+            _map(_map(turn.chat.metadata['dshgo'])['chatJsonl'])['rootFile'];
+        turn.sourceFile = savedSource is String ? savedSource : null;
+        beforeGlobals = _globalVariables.revision;
+        turn.originalVariables = _runtimeCopy(_liveVariables[chatId]?.values ?? turn.chat.variables);
+        turn.nativePreparationStarted = true;
+      }
       // Cancellation releases the turn, not its actual local file work.
       // Keep the original read owned until every character file has drained.
+      final resourcesAt = turn.profile?.now;
       if (turn.groupView == null) {
         final group = _store.groupChat(chatId);
         if (group != null) {
@@ -3271,14 +4414,18 @@ class TavernEngine implements Tavern {
       final record = turn.groupView == null
           ? await turn.cancellation.wait(_trackOperation(_record(turn.actorId)))
           : turn.groupView!.cards[turn.actorId];
+      turn.profile?.recordElapsed('prepare_resources', resourcesAt!);
       if (record == null) throw const TavernImportError('角色不存在。');
+      final prepareContextAt = turn.profile?.now;
       turn.cancellation.check();
+      _requireOrdinaryOwnership(this, turn, StoredToolPhase.native);
       final data = _effectiveCard(record.card.data, turn.settings);
-      final hostData = _effectiveCard(turn.groupView?.host.card.data ?? record.card.data, turn.settings);
-      turn.directorCard = _copy(hostData);
-      StoredNode? target;
+      final hostRaw = turn.groupView?.host.card.data ?? record.card.data;
+      final hostData = identical(hostRaw, record.card.data) ? data : _effectiveCard(hostRaw, turn.settings);
+      turn.directorCard = hostData;
+      StoredNode? target = turn.originalTarget;
       if (turn.nodeId != null) {
-        target = _store.node(chatId, turn.nodeId!);
+        target ??= _store.node(chatId, turn.nodeId!);
         if (target.message.role != TavernRole.character) throw ArgumentError('The target must be a character message.');
       }
       turn.originalTarget = target;
@@ -3305,30 +4452,137 @@ class TavernEngine implements Tavern {
           : _copy(turn.chat.variables);
       turn.variables = local;
       turn.state = state;
+      turn.gameplayInitializing = parent == null && turn.chat.currentLeafId == null;
+      turn.gameplayPreviousConfig = _gameplayHistoricalConfig(this, state).config;
+      final gameplayAdmission = turn.gameplayAdmission!;
+      if (turn.gameplay == null &&
+          (gameplayAdmission.hasActivePacks || state.containsKey('dshgoPackDefinitionConfigId'))) {
+        turn.gameplay = await turn.cancellation.wait(
+          _trackOperation(
+            _prepareGameplayRuntime(
+              this,
+              gameplayAdmission,
+              hostData: hostData,
+              force: state.containsKey('dshgoPackDefinitionConfigId'),
+              settings: turn.settings,
+              capturedCards: turn.groupView == null
+                  ? null
+                  : {
+                      turn.groupView!.host.id: turn.groupView!.host.card.data,
+                      for (final member in turn.groupView!.group.members)
+                        member.characterId: turn.groupView!.cards[member.characterId]?.card.data,
+                    },
+            ),
+          ),
+        );
+        turn.cancellation.check();
+        _requireOrdinaryOwnership(this, turn, StoredToolPhase.native);
+      }
+      turn.gameplayResources = _resolveGameplayResources(
+        _GameplayResourceCapture.fromAdmission(gameplayAdmission),
+        turn.settings,
+        actorId: turn.actorId,
+      );
+      final gameplayIssues = _gameplayValueIssues(
+        turn.gameplay,
+        state,
+        initializing: turn.gameplayInitializing,
+        previousConfig: turn.gameplayPreviousConfig,
+      );
+      turn.gameplayValueEligible = gameplayIssues.isEmpty;
+      turn.statePreparationIssues.addAll(gameplayIssues);
+      _setInspection(turn, turn.inspection);
       _bindSecretTurn(this, turn, hostData, parent, target, (next, restored) {
         state = next;
         turn.state = next;
         target = restored;
         turn.originalTarget = restored;
       });
+      final hadGameplayValue = _map(turn.state['messageVariables']).containsKey('dshgo');
       _prepareStateTurn(turn, hostData);
-      final history = _historyTo(chatId, parent);
+      turn.gameplayInitialized =
+          turn.gameplay != null && !hadGameplayValue && _map(turn.state['messageVariables']).containsKey('dshgo');
+      final spreset = turn.spreset ??= _createNativeSPreset(turn);
+      final preset = ChatPreset(
+        await spreset.preparePreset(
+          turn.generationType,
+          () => [
+            for (final node in _store.scriptHistoryTo(chatId, parent))
+              {
+                'mes': node.message.text,
+                'name': node.message.speaker,
+                'is_user': node.message.role == TavernRole.user,
+                'is_system': _systemMessage(node),
+              },
+          ],
+        ),
+      );
+      turn.effectiveShowThoughts = presetTruthy(preset.settings['show_thoughts']);
+      final worldSettings = WorldInfoSettings.fromJson(_map(turn.settings['worldInfo']));
+      turn.profile?.record('prepare_context', prepareContextAt!);
+      turn.profile?.mark('prepare');
+      await Future<void>.delayed(Duration.zero);
+      turn.cancellation.check();
+      _requireOrdinaryOwnership(this, turn, StoredToolPhase.native);
+      final historyAt = turn.profile?.now;
+      final _PromptHistoryWindow? historyWindow;
+      final List<StoredNode> history;
+      try {
+        historyWindow = _plainPromptHistory(
+          this,
+          turn,
+          data,
+          preset,
+          parent,
+          counter: counter,
+          worldSettings: worldSettings,
+        );
+        history = historyWindow?.nodes ?? await _completePromptHistory(this, turn, parent);
+      } finally {
+        turn.profile?.recordElapsed('history_read', historyAt!);
+      }
+      var pathNodes = historyWindow?.path.length ?? history.length;
+      final bodyNodes = historyWindow?.bodyNodes ?? history.length;
+      var eligibleMessageCount = historyWindow == null
+          ? history.where((node) => !node.message.hidden && !_systemMessage(node)).length
+          : historyWindow.path.where((node) => !node.hidden && !node.isSystem).length;
+      var userMessageCount = historyWindow == null
+          ? history.where((node) => node.message.role == TavernRole.user).length
+          : historyWindow.path.where((node) => node.role == TavernRole.user).length;
+      final assistantMessageCount = historyWindow == null
+          ? history
+                .where(
+                  (node) => node.message.role == TavernRole.character && !node.message.hidden && !_systemMessage(node),
+                )
+                .length
+          : historyWindow.path
+                .where((node) => node.role == TavernRole.character && !node.hidden && !node.isSystem)
+                .length;
       turn.directorPrepared = _directors.prepare(turn, hostData, parent);
       _prepareCardEventTurn(this, turn, hostData);
       // An inactive target can rewrite remembered edges outside the old active
       // path. Preserve only edges activation can change, including a null
       // selection with still-stored, unselected children below it.
-      for (var index = 0; index < history.length; index++) {
-        final node = history[index];
-        if (index == history.length - 1 || node.selectedChildId != history[index + 1].message.nodeId) {
-          turn.previousSelections.add((node.message.nodeId, node.selectedChildId));
+      if (historyWindow != null) {
+        final links = historyWindow.path;
+        for (var index = 0; index < links.length; index++) {
+          final node = links[index];
+          if (index == links.length - 1 || node.selectedChildId != links[index + 1].nodeId) {
+            turn.previousSelections.add((node.nodeId, node.selectedChildId));
+          }
+        }
+      } else {
+        for (var index = 0; index < history.length; index++) {
+          final node = history[index];
+          if (index == history.length - 1 || node.selectedChildId != history[index + 1].message.nodeId) {
+            turn.previousSelections.add((node.message.nodeId, node.selectedChildId));
+          }
         }
       }
-      final presetRaw = _map(turn.settings['preset']);
-      final preset = ChatPreset({
-        ...(presetRaw.isEmpty ? ChatPreset.stDefault().raw : presetRaw),
-        'show_thoughts': turn.config.thinking,
-      });
+      turn.profile?.mark('history');
+      await Future<void>.delayed(Duration.zero);
+      turn.cancellation.check();
+      _requireOrdinaryOwnership(this, turn, StoredToolPhase.native);
       final environment = _MacroEnvironment(
         data,
         turn.settings,
@@ -3343,7 +4597,7 @@ class TavernEngine implements Tavern {
           _stateAt(chatId, turn.nodeId ?? parent),
           turn.metadata,
           turn.sourceFile,
-          node: target ?? history.lastOrNull,
+          node: target ?? historyWindow?.identityNode ?? history.lastOrNull,
         ),
         turn.input,
         turn.generationType,
@@ -3353,58 +4607,55 @@ class TavernEngine implements Tavern {
         groupNames: turn.groupView?.names,
         groupNotMuted: turn.groupView?.enabledNames,
         preset: preset,
+        messageVariables: turn.state['messageVariables'],
+        messageVariablesExists: turn.state.containsKey('messageVariables'),
+        packRegex: turn.gameplayResources.regex,
       );
       turn.environment = environment;
       if (turn.kind == _TurnKind.send && turn.input.isNotEmpty) {
-        final regexed = environment.regex.apply(
-          turn.input,
-          placement: RegexPlacement.userInput,
-          expand: environment.regexExpand,
+        final text = _preparePromptUser(environment, turn.input);
+        final appended = _appendOrdinaryToolUser(
+          this,
+          turn,
+          parentId: parent,
+          speaker: environment.userName,
+          text: text,
         );
-        final text = environment.expand(regexed, const {});
-        final message = _store.transaction(() {
-          final message = _store.append(
-            chatId,
-            parentId: parent,
-            role: TavernRole.user,
-            speaker: environment.userName,
-            text: text,
-            state: turn.currentState,
-          );
-          _store.updateChat(chatId, variables: _copy(local));
-          return message;
-        });
-        turn.newUserId = message.nodeId;
-        parent = message.nodeId;
-        _liveVariables[chatId] = (leaf: parent, values: _runtimeCopy(local));
-        history.add(_store.node(chatId, message.nodeId));
-        turn.sent = _scripts.captureSent(chatId, message.nodeId);
+        parent = appended.message.nodeId;
+        history.add(appended.node);
+        userMessageCount++;
+        pathNodes++;
+        eligibleMessageCount++;
       }
       final prepared = prepareCharacterFields(data, persona: environment.persona, expand: environment.baseExpand);
       // ST expands chat[0].mes after eager card fields, before WI and before
       // filtering hidden/system messages. Keep the same per-turn history for
       // later macros; commit text changes with the ready reply below.
-      if (history.isNotEmpty) {
-        final first = history.first;
-        final expanded = environment.expand(first.message.text, const {});
-        if (expanded != first.message.text) {
-          history[0] = _nodeWithText(first, expanded);
-          if (turn.kind != _TurnKind.impersonate) {
-            turn.originalFirstMessage = first;
-            turn.expandedFirstMessage = expanded;
-          }
-        }
+      final first = historyWindow?.first ?? history.firstOrNull;
+      final expandedFirst = _expandPromptFirst(history, first, environment);
+      if (expandedFirst != null && turn.kind != _TurnKind.impersonate) {
+        turn.originalFirstMessage = first;
+        turn.expandedFirstMessage = expandedFirst;
+        turn.firstMessageSource = _store.sourceToken(chatId, first!.message.nodeId);
       }
-      final promptHistory = _preparePromptHistory(
+      final promptHistory = await _preparePromptHistoryAsync(
         history,
         environment,
         continuing: turn.kind == _TurnKind.continueReply,
+        check: () {
+          turn.cancellation.check();
+          _requireOrdinaryOwnership(this, turn, StoredToolPhase.native);
+        },
       );
-      final eligibleHistory = promptHistory.where((node) => !node.message.hidden && !_systemMessage(node)).toList();
+      var eligibleHistory = promptHistory.where((node) => !node.message.hidden && !_systemMessage(node)).toList();
       final activeWorldName = turn.metadata['world_info'];
       final activeBookId = activeWorldName is String
           ? _map(turn.chat.settings['stLorebookIds'])[activeWorldName]
           : null;
+      turn.profile?.mark('fields');
+      await Future<void>.delayed(Duration.zero);
+      turn.cancellation.check();
+      _requireOrdinaryOwnership(this, turn, StoredToolPhase.native);
       // Own the complete walk, and stop before admitting its next book read.
       final books = await turn.cancellation.wait(
         _trackOperation(
@@ -3413,6 +4664,7 @@ class TavernEngine implements Tavern {
             data,
             turn.settings,
             group: turn.groupView,
+            gameplayResources: turn.gameplayResources,
             personaId: turn.personaSelection.persona?.id,
             stWorldNames: {if (activeWorldName is String && activeBookId is String) activeBookId: activeWorldName},
             checkCancelled: turn.cancellation.check,
@@ -3420,7 +4672,50 @@ class TavernEngine implements Tavern {
         ),
       );
       turn.cancellation.check();
-      final directorBooks = _directorBooks(this, turn, books.loaded);
+      _requireOrdinaryOwnership(this, turn, StoredToolPhase.native);
+      final directorBooks = _directorBooks(this, turn, books.loaded, requestedLeafId: parent);
+      turn.profile?.mark('books');
+      await Future<void>.delayed(Duration.zero);
+      turn.cancellation.check();
+      _requireOrdinaryOwnership(this, turn, StoredToolPhase.native);
+      var completeMacroHistory = false;
+      int? scanDepth;
+      if (historyWindow != null) {
+        final worldHistoryAt = turn.profile?.now;
+        try {
+          if (directorBooks.any((book) => !(_plainBookViews[book] ?? _plainPromptData(book.raw)))) {
+            final complete = await _completePromptHistory(this, turn, parent);
+            historyWindow.bodyNodes += complete.length;
+            // The macro context owns this live list. Earlier admitted fields
+            // only used pure names; do not replay them or the independent
+            // promptHistory list when a loaded book needs complete history.
+            history
+              ..clear()
+              ..addAll(complete);
+            eligibleHistory = complete.where((node) => !node.message.hidden && !_systemMessage(node)).toList();
+            completeMacroHistory = true;
+          } else {
+            scanDepth = _worldHistoryDepth(directorBooks, worldSettings);
+            eligibleHistory = _worldHistoryWindow(
+              this,
+              chatId,
+              parent,
+              promptHistory,
+              historyWindow,
+              depth: scanDepth,
+              includeNames: worldSettings.includeNames,
+            );
+          }
+        } finally {
+          turn.profile?.record('world_history_read', worldHistoryAt!);
+        }
+      }
+      turn.profile?.history(
+        windowed: historyWindow != null && !completeMacroHistory,
+        pathNodes: pathNodes,
+        bodyNodes: historyWindow?.bodyNodes ?? bodyNodes,
+        scanDepth: scanDepth,
+      );
       if (books.missing.isNotEmpty) {
         _setInspection(turn, turn.inspection.copyWith(worldInfo: {'missing': books.missing}));
       }
@@ -3428,7 +4723,7 @@ class TavernEngine implements Tavern {
         turn.settings,
         prepared,
         data,
-        userMessageCount: history.where((node) => node.message.role == TavernRole.user).length,
+        userMessageCount: userMessageCount,
       );
       final scriptInjections = turn.scriptInjectionUses == null
           ? null
@@ -3441,56 +4736,39 @@ class TavernEngine implements Tavern {
         }
       }
       scanInjections.addAll(scriptInjections?.scanTexts ?? const []);
-      var world = await _worldInfoEngine.evaluate(
-        WorldInfoInput(
-          books: directorBooks,
-          externalActivations: turn.directorPrepared?.external ?? const {},
-          messages: [
-            for (final node in eligibleHistory) WorldInfoMessage(node.message.text, speaker: node.message.speaker),
-          ],
-          // ST script.js passes getMaxPromptTokens(), excluding the response.
-          maxContext: environment.maxContext - environment.maxResponse,
-          tokenCount: _counter.countText,
-          random: _random,
-          checkCancelled: turn.cancellation.check,
-          expand: (text) => environment.expand(text, const {}),
-          settings: WorldInfoSettings.fromJson(_map(turn.settings['worldInfo'])),
-          scanInjections: scanInjections,
-          personaDescription: prepared.persona,
-          characterDescription: prepared['description'],
-          characterPersonality: prepared['personality'],
-          characterDepthPrompt: prepared['charDepthPrompt'],
-          scenario: prepared['scenario'],
-          creatorNotes: prepared['creator_notes'],
-          trigger: turn.generationType,
-          characterName: _characterFilename(turn.settings, turn.actorId),
-          characterTags: _characterTags(turn.settings, turn.actorId),
-          timedWorldInfo: _map(state['timedWorldInfo']),
-          decoratorState: _map(state['decoratorState']),
-          assistantMessageCount: eligibleHistory.where((node) => node.message.role == TavernRole.character).length,
-          greetingIndex: state['greetingIndex'] is int ? state['greetingIndex'] as int : null,
-          userIconName: turn.settings['userIconName'] as String?,
-          contextAtCapacity: false,
-          availablePromptSections: _availableWorldSections(preset, turn.generationType),
-          postProcessContent: (entry, content, depth) => environment.regex.apply(
-            content,
-            placement: RegexPlacement.worldInfo,
-            phase: RegexPhase.prompt,
-            depth: depth,
-            expand: environment.regexExpand,
-          ),
-        ),
+      var world = await _evaluatePreparedWorld(
+        worldEngine: _worldInfoEngine,
+        turn: turn,
+        environment: environment,
+        prepared: prepared,
+        books: directorBooks,
+        eligibleHistory: eligibleHistory,
+        messageCount: eligibleMessageCount,
+        assistantMessageCount: assistantMessageCount,
+        preset: preset,
+        worldSettings: worldSettings,
+        counter: counter,
+        scanInjections: scanInjections,
       );
       final preparedUiHits = world.activated.where((hit) => hit.disabledUiPrompt != null).toList();
       _setInspection(
         turn,
         turn.inspection.copyWith(
-          worldInfo: _worldInfoTrace(world, preparedUiHits: preparedUiHits, missingBooks: books.missing),
+          worldInfo: _worldInfoTrace(
+            world,
+            preparedUiHits: preparedUiHits,
+            missingBooks: books.missing,
+            packSources: turn.gameplayResources.packSources,
+          ),
         ),
       );
       environment.outlets.addAll({
         for (final entry in world.outlets.entries) entry.key: entry.value.map((hit) => hit.content).join('\n'),
       });
+      turn.profile?.mark('world_info');
+      await Future<void>.delayed(Duration.zero);
+      turn.cancellation.check();
+      _requireOrdinaryOwnership(this, turn, StoredToolPhase.native);
       final injections = [
         ..._finishInjections(initialInjections, world, deepseek: turn.config.deepseek),
         ...?scriptInjections?.prompts,
@@ -3499,56 +4777,34 @@ class TavernEngine implements Tavern {
         ..._secretTurnInjections(this, turn, hostData),
         ..._directorInjections(turn),
       ];
-      final examples = [for (var index = 0; index < world.activated.length; index++) (index, world.activated[index])];
-      examples.sort((a, b) {
-        final aOrder = a.$2.order;
-        final bOrder = b.$2.order;
-        final byOrder = aOrder == bOrder ? 0 : bOrder.compareTo(aOrder);
-        return byOrder != 0 ? byOrder : a.$1.compareTo(b.$1);
-      });
-      final assembly = PromptAssembler(counter: _counter).assemble(
-        PromptInput(
-          preset: preset,
-          card: data,
-          history: [for (final node in promptHistory) _promptHistory(node)],
-          model: turn.config.model,
-          userName: environment.userName,
-          characterId: turn.actorId,
-          groupNames: turn.groupView?.names ?? const [],
-          generationType: turn.generationType,
-          deepseek: turn.config.deepseek,
-          persona: environment.persona,
-          personaInPrompt: turn.settings['personaInPrompt'] != false,
-          worldBefore: world.before.map(_worldFragment).toList(),
-          worldAfter: world.after.map(_worldFragment).toList(),
-          worldSections: {
-            for (final entry in world.sections.entries) entry.key: entry.value.map(_worldFragment).toList(),
-          },
-          disabledUiPrompts: world.disabledUiPrompts,
-          assistantPrefill: [
-            if (turn.config.deepseek)
-              for (final depth in world.depths)
-                for (final hit in depth.entries)
-                  if (_worldPrefill(hit)) _worldFragment(hit),
-          ],
-          injections: injections,
-          tools: _stateTurnTools(turn),
-          worldExamples: [
-            for (final item in examples.reversed)
-              if (item.$2.content.isNotEmpty &&
-                  item.$2.section == null &&
-                  (item.$2.position == 5 || item.$2.position == 6))
-                PromptExample(fragment: _worldFragment(item.$2), before: item.$2.position == 5),
-          ],
-          pinExamples: turn.settings['pinExamples'] == true,
-          stripExamples: turn.settings['stripExamples'] == true,
-          bias: _string(turn.settings['bias']),
-          stops: _strings(turn.settings['stops']),
-          expansion: environment.expand,
-          cardExpansion: environment.baseExpand,
-          preparedFields: prepared,
-        ),
+      final windowConfiguration = _PromptWindowConfiguration(turn, data, hostData, books.loaded);
+      final cacheWindow = _reusePromptWindow(turn, parent, windowConfiguration);
+      var assembly = _assemblePreparedPrompt(
+        turn: turn,
+        data: data,
+        environment: environment,
+        preset: preset,
+        world: world,
+        promptHistory: promptHistory,
+        prepared: prepared,
+        injections: injections,
+        counter: counter,
+        prefix: historyWindow?.prefix ?? const [],
+        cacheWindow: cacheWindow,
+        onInput: (input) => turn.spresetPromptInput = input,
+        onPromptManager: spreset.capturePromptManager,
       );
+      assembly = await spreset.assembly(assembly, turn.spresetPromptInput!, counter);
+      assembly = await spreset.selectNativeWireTools(assembly, turn.spresetPromptInput!);
+      if (assembly.historyWindow case final window?) {
+        turn.pendingPromptWindow = _PendingPromptWindow(window, parent, windowConfiguration);
+      } else {
+        _promptCacheWindows.remove(chatId);
+      }
+      turn.profile?.mark('assembly');
+      await Future<void>.delayed(Duration.zero);
+      turn.cancellation.check();
+      _requireOrdinaryOwnership(this, turn, StoredToolPhase.native);
       final excludedWorldEntries = <(String, String)>{
         for (final exclusion in assembly.excluded)
           if (exclusion.reason == 'v3-ignore-on-max-context')
@@ -3559,10 +4815,16 @@ class TavernEngine implements Tavern {
       world = world.withoutEntries(excludedWorldEntries);
       state['timedWorldInfo'] = _copy(world.timedWorldInfo);
       state['decoratorState'] = _copy(world.decoratorState);
+      _adoptGameplayWorldInfo(turn, world);
       _setInspection(
         turn,
         turn.inspection.copyWith(
-          worldInfo: _worldInfoTrace(world, preparedUiHits: preparedUiHits, missingBooks: books.missing),
+          worldInfo: _worldInfoTrace(
+            world,
+            preparedUiHits: preparedUiHits,
+            missingBooks: books.missing,
+            packSources: turn.gameplayResources.packSources,
+          ),
         ),
       );
       _inspections[chatId] = TavernInspection(
@@ -3572,6 +4834,7 @@ class TavernEngine implements Tavern {
         at: turn.at,
         preparedUiHits: preparedUiHits,
         missingBooks: books.missing,
+        packSources: turn.gameplayResources.packSources,
       );
       _captureAssembly(turn, assembly);
       _captureStateAssembly(turn, assembly);
@@ -3592,68 +4855,24 @@ class TavernEngine implements Tavern {
       if (turn.stateDefinition != null || _hasSecretTrace(turn)) {
         _setInspection(turn, turn.inspection.copyWith(state: _statePreparationTrace(turn)));
       }
+      turn.profile?.mark('inspection');
       turn.cancellation.check();
-      turn.postfix = presetString(preset.settings['continue_postfix']);
-      TavernMessage reply;
+      turn.postfix = presetString(preset.executionSettings['continue_postfix']);
       if (turn.kind == _TurnKind.impersonate) {
-        reply = TavernMessage(
-          nodeId: 'temporary-${++_temporaryId}',
-          parentId: parent,
-          role: TavernRole.user,
-          speaker: environment.userName,
-          text: '',
-          at: turn.at,
+        turn.begin(
+          TavernMessage(
+            nodeId: 'temporary-${++_temporaryId}',
+            parentId: parent,
+            role: TavernRole.user,
+            speaker: environment.userName,
+            text: '',
+            at: turn.at,
+          ),
         );
       } else {
-        final created = _store.transaction(() {
-          if (turn.originalFirstMessage case final first?) {
-            _store.updateMessage(chatId, first.message.nodeId, text: turn.expandedFirstMessage);
-          }
-          _store.updateChat(chatId, variables: _copy(local));
-          TavernMessage message;
-          if (turn.kind == _TurnKind.continueReply) {
-            final continuationTarget = target!;
-            message = continuationTarget.message;
-            // Descendants remain stored. The selected path ends at the node
-            // whose continuation is now being generated.
-            _store.selectNode(chatId, message.nodeId, restoreDescendants: false);
-            final extra = _copy(continuationTarget.extra);
-            extra['dshgo'] = {..._map(extra['dshgo']), 'tavernState': turn.currentState};
-            if (turn.groupView != null) {
-              final own = _map(extra['dshgo']);
-              own['group'] = {
-                ..._map(own['group']),
-                'version': 1,
-                'actorCharacterId': turn.actorId,
-                'model': turn.config.model,
-                'deepseek': turn.config.deepseek,
-              };
-              extra['dshgo'] = own;
-            }
-            message = _store.updateMessage(chatId, message.nodeId, extra: extra, speakerCharacterId: turn.actorId);
-          } else {
-            message = _store.append(
-              chatId,
-              parentId: parent,
-              role: TavernRole.character,
-              speaker: record.card.promptName,
-              speakerCharacterId: turn.actorId,
-              text: '',
-              state: turn.currentState,
-              extra: _groupReplyExtra(turn),
-            );
-          }
-          final inspection = turn.inspection.copyWith(nodeId: message.nodeId);
-          return (message, inspection);
-        });
-        turn.firstMessageCommitted = turn.originalFirstMessage != null;
-        reply = created.$1;
-        _setInspection(turn, created.$2);
+        _bindOrdinaryToolReply(this, turn, parentId: parent, speaker: record.card.promptName, target: target);
       }
-      turn.begin(reply);
-      if (turn.kind != _TurnKind.impersonate) {
-        _liveVariables[chatId] = (leaf: reply.nodeId, values: _runtimeCopy(local));
-      }
+      await _scripts._captureMvuTurnBase(turn);
       final requestBody = _copy(assembly.body);
       turn.cancellation.check();
       try {
@@ -3664,19 +4883,29 @@ class TavernEngine implements Tavern {
         turn.hookIssues.addAll(error.issues);
         rethrow;
       }
-      turn.emit(TavernTurnStarted(_buffered(turn)));
+      turn.emit(TavernTurnStarted(_buffered(turn), logicalTurnId: turn.toolAdmitted ? turn.toolLogicalId : null));
       _scripts.publishSent(
         turn.sent ?? turn.groupRound?.sent,
         generationId: turn.generationId,
         cancellation: turn.cancellation,
       );
-      await _consume(turn, requestBody);
+      turn.profile?.mark('reply');
+      // Let the event queue run before registering the first model request.
+      await Future<void>.delayed(Duration.zero);
       turn.cancellation.check();
+      if (turn.toolOwner == null) {
+        await _consume(turn, await spreset.request(requestBody));
+      } else {
+        await _consumeOrdinaryTools(this, turn, requestBody);
+      }
+      turn.cancellation.check();
+      turn.profile?.mark('model');
       _finishRegex(turn);
       if (_globalVariables.changedSince(beforeGlobals)) {
         await _saveDocument();
       }
       turn.cancellation.check();
+      turn.profile?.mark('writeback');
       final stateSettlement = _settleStateTurn(this, turn, successful: true);
       turn.stateAttempt = stateSettlement;
       final storySettlement = turn.groupRound == null
@@ -3694,13 +4923,25 @@ class TavernEngine implements Tavern {
         turn.modelDrained.complete();
       }
       _groups.actorCommitted(turn);
+      turn.profile?.mark('settlement');
+      // Storage is already adopted; cancellation here remains post-commit.
+      await Future<void>.delayed(Duration.zero);
       await _scripts.afterMessage(turn);
-      turn.emit(TavernTurnDone(turn.lastCommitted!, finishReason: turn.finishReason, hookIssues: turn.hookIssues));
+      turn.emit(
+        TavernTurnDone(
+          turn.lastCommitted!,
+          finishReason: turn.finishReason,
+          logicalTurnId: turn.toolAdmitted ? turn.toolLogicalId : null,
+          hookIssues: turn.hookIssues,
+        ),
+      );
       turn.terminal = true;
       if (turn.groupRound == null && !turn.cancellation.isCancelled) {
         _directors.afterTurn(turn);
       }
+      turn.profile?.mark('after_hooks');
     } catch (error) {
+      turn.profile?.mark('failed');
       if (turn.modelCommitted) {
         // A hook or late anchor problem cannot re-enter model settlement or
         // roll back a body that has already been committed.
@@ -3712,8 +4953,17 @@ class TavernEngine implements Tavern {
             generationId: turn.generationId,
           ),
         );
-        turn.emit(TavernTurnDone(turn.lastCommitted!, finishReason: turn.finishReason, hookIssues: turn.hookIssues));
+        turn.emit(
+          TavernTurnDone(
+            turn.lastCommitted!,
+            finishReason: turn.finishReason,
+            logicalTurnId: turn.toolAdmitted ? turn.toolLogicalId : null,
+            hookIssues: turn.hookIssues,
+          ),
+        );
         turn.terminal = true;
+      } else if (turn.toolOwner != null) {
+        await _failOrdinaryToolTurn(this, turn, error, beforeGlobals);
       } else {
         var failure = error is TavernModelException
             ? error.kind
@@ -3788,8 +5038,20 @@ class TavernEngine implements Tavern {
         turn.emit(TavernTurnFailed(failure, detail: detail, partial: partial, hookIssues: turn.hookIssues));
         turn.terminal = true;
       }
+      turn.profile?.mark('failure_settlement');
     } finally {
       turn.flushTimer?.cancel();
+      final spreset = turn.spreset;
+      if (spreset != null) {
+        unawaited(
+          _trackOperation(spreset.close()).catchError((Object error) {
+            spreset.diagnose('close', error);
+          }),
+        );
+      }
+      // The capture remains in _operations until its real library read ends.
+      // Its I/O must not delay the cancelled turn's terminal stream or done.
+      unawaited(turn.toolPolicyCapture?.drainStarted());
       if (!turn.modelDrained.isCompleted) {
         turn.modelDrained.complete();
       }
@@ -3808,7 +5070,9 @@ class TavernEngine implements Tavern {
         cancellation: turn.cancellation,
       );
       _scripts.ended(turn);
-      _notifyLists();
+      _notifyLists(resourcesChanged: false);
+      turn.profile?.mark('cleanup');
+      turn.profile?.finish(turn.kind.name);
     }
   }
 
@@ -3820,17 +5084,26 @@ class TavernEngine implements Tavern {
     Map<String, String> stWorldNames = const {},
     void Function()? checkCancelled,
     _GroupView? group,
+    _GameplayResources gameplayResources = const _GameplayResources(),
   }) async {
     final result = <WorldInfoBook>[];
     final missing = <Map<String, Object?>>[];
     final bindings = _map(settings['lorebooks']);
+    final characterCards = group == null
+        ? <String, Map<String, Object?>>{characterId: data}
+        : {
+            for (final member in group.group.members)
+              member.characterId: group.cards[member.characterId]?.card.data ?? <String, Object?>{},
+          };
+    final primaries = await _scripts._captureCharacterPrimaryBooks(settings, characterCards);
+    for (final entry in primaries.entries) {
+      if (entry.value.issue(entry.key) case final issue?) missing.add(_characterBookMissing(issue));
+    }
     for (final source in WorldInfoSource.values) {
       final ids = <String>[
         ..._strings(bindings[source.name]),
         if (source == WorldInfoSource.character)
-          for (final id
-              in group == null ? [characterId] : [for (final member in group.group.members) member.characterId])
-            ..._strings(_map(settings['characterLorebooks'])[id]),
+          for (final entry in primaries.entries) ..._characterLinkedBookIds(settings, entry.key, primary: entry.value),
         if (source == WorldInfoSource.persona && personaId != null)
           ..._strings(_map(settings['personaLorebooks'])[personaId]),
       ];
@@ -3843,32 +5116,22 @@ class TavernEngine implements Tavern {
           continue;
         }
         result.add(
-          WorldInfoBook.fromJson(
-            id: id,
-            source: source,
-            json: saved.raw,
-            stWorldName: stWorldNames[id] ?? saved.stWorldName,
-          ),
+          _compiledBook(id: id, source: source, json: saved.raw, stWorldName: stWorldNames[id] ?? saved.stWorldName),
         );
       }
     }
     checkCancelled?.call();
-    final embeddedCards = group == null
-        ? <String, Map<String, Object?>>{characterId: data}
-        : {
-            for (final member in group.group.members)
-              if (group.cards[member.characterId] case final card?) member.characterId: card.card.data,
-          };
-    for (final card in embeddedCards.entries) {
+    final embeddedBooks = <WorldInfoBook>[];
+    for (final card in characterCards.entries) {
       final embedded = card.value['character_book'];
       if (embedded is Map<String, Object?>) {
-        result.add(WorldInfoBook.fromJson(id: '${card.key}:card', source: WorldInfoSource.character, json: embedded));
+        embeddedBooks.add(_compiledBook(id: '${card.key}:card', source: WorldInfoSource.character, json: embedded));
       }
     }
-    return (loaded: result, missing: missing);
+    return (loaded: _mergeGameplayBooks(result, embeddedBooks, gameplayResources), missing: missing);
   }
 
-  Future<void> _consume(_Turn turn, Map<String, Object?> body) async {
+  Future<void> _consume(_Turn turn, Map<String, Object?> body, {_OrdinaryToolRequest? request}) async {
     final completed = Completer<void>();
     void fail(Object error, StackTrace stack) {
       if (!completed.isCompleted) completed.completeError(error, stack);
@@ -3879,7 +5142,26 @@ class TavernEngine implements Tavern {
         fail(const TavernModelException(TavernFailure.cancelled, 'cancelled'), StackTrace.current);
       }),
     );
-    StreamSubscription<ModelDelta>? subscription;
+    StreamSubscription<({ModelDelta delta, String? text})>? subscription;
+    final requestCancellation = _gameplayRequestCancellation(this, turn.gameplayAdmission, turn.cancellation);
+    final requestContext = request == null && turn.spreset == null
+        ? null
+        : ModelRequestContext(
+            preparedBody: turn.spreset != null,
+            onResponseStarted: turn.spreset?.observeResponseStarted,
+            onResponseFrame: turn.spreset?.nativeResponseFrameObserver,
+            onResponseBytes: turn.spreset?.observeResponseBytes,
+            onResponseSecret: turn.spreset?.observeResponseSecret,
+            cancellation: requestCancellation,
+            onUsageReport: (report) {
+              if (completed.isCompleted) return;
+              try {
+                if (request != null) _recordOrdinaryUsage(this, turn, request, report);
+              } catch (error, stack) {
+                fail(error, stack);
+              }
+            },
+          );
     var streamingWrites = false;
     try {
       turn.cancellation.check();
@@ -3895,59 +5177,148 @@ class TavernEngine implements Tavern {
           }
         });
       }
+      _requireOrdinaryOwnership(this, turn, StoredToolPhase.owned);
+      if (request != null &&
+          !_stateJsonEqual(
+            request.authorization.toJson(),
+            toolWireAuthorization(
+              config: turn.config,
+              body: body,
+              policy: turn.toolPolicy!,
+              showThoughts: turn.effectiveShowThoughts,
+            ).toJson(),
+          )) {
+        throw const _ToolLoopFailure('protocol_invalid', 'The actual request authorization changed.');
+      }
       final secretInspection = _prepareSecretRequest(this, turn);
-      turn.cancellation.check();
+      requestCancellation.check();
       if (secretInspection != null) {
         turn.secretRequestAttempted = true;
         _setInspection(turn, secretInspection);
       }
-      subscription = _modelClient
-          .generate(config: turn.config, body: body, cancellation: turn.cancellation)
-          .listen(
-            (delta) {
-              if (completed.isCompleted || turn.cancellation.isCancelled) return;
-              try {
-                switch (delta) {
-                  case ModelToolFragment():
-                    turn.stateTools.add(delta);
-                    turn.stateWatch ??= Stopwatch()..start();
-                    return;
-                  case ModelText(:final text):
-                    if (text.isEmpty) return;
-                    var addition = text;
-                    if (turn.kind == _TurnKind.continueReply && !turn.receivedText) {
-                      if (!turn.text!.toString().endsWith(' ')) addition = '${turn.postfix}$text';
-                    }
-                    turn.receivedText = true;
-                    turn.text!.write(addition);
-                    turn.dirty = true;
-                    turn.emit(TavernTextDelta(turn.reply!.nodeId, addition));
-                  case ModelReasoning(:final text):
-                    if (text.isEmpty || (turn.config.deepseek && !turn.config.thinking)) return;
-                    turn.reasoning!.write(text);
-                    turn.dirty = true;
-                    turn.emit(TavernReasoningDelta(turn.reply!.nodeId, text));
-                  case ModelUsage(:final usage):
-                    turn.usage = usage;
-                    _setInspection(turn, turn.inspection.copyWith(reportedUsage: usage));
-                  case ModelFinished(:final reason):
-                    turn.finishReason = reason;
-                    completed.complete();
-                    return;
+      final modelStream = _modelClient.generate(
+        config: turn.config,
+        body: body,
+        cancellation: requestContext ?? requestCancellation,
+        onRequestStarted: request == null
+            ? null
+            : (attempt) {
+                if (completed.isCompleted) return;
+                try {
+                  _store.observeToolRequest(
+                    request.snapshot.requestId,
+                    sendAttempt: attempt,
+                    onCommitted: (snapshot) {
+                      request.snapshot = snapshot;
+                    },
+                  );
+                } catch (error) {
+                  request.diagnostics = {
+                    ...request.diagnostics,
+                    'sendObservationFailure': {'type': '${error.runtimeType}'},
+                  };
                 }
-                turn.hasOutput = true;
-              } catch (error, stack) {
-                fail(error, stack);
-              }
-            },
-            onError: (Object error, StackTrace stack) => fail(error, stack),
-            onDone: () {
-              if (!completed.isCompleted) completed.complete();
-            },
-            cancelOnError: true,
-          );
+              },
+      );
+      final responseStream =
+          turn.spreset?.response(modelStream, body) ?? modelStream.map((delta) => (delta: delta, text: null));
+      final responsePrefix = turn.text!.toString();
+      final responsePostfix =
+          turn.kind == _TurnKind.continueReply && !turn.receivedText && !responsePrefix.endsWith(' ')
+          ? turn.postfix
+          : '';
+      var previousProcessed = '';
+      subscription = responseStream.listen(
+        (packet) {
+          if (completed.isCompleted || turn.cancellation.isCancelled) return;
+          try {
+            final delta = packet.delta;
+            switch (delta) {
+              case ModelToolFragment():
+                turn.stateTools.add(delta);
+                turn.stateWatch ??= Stopwatch()..start();
+                return;
+              case ModelText(:final text):
+                if (packet.text case final processed?) {
+                  final appended = processed.startsWith(previousProcessed)
+                      ? processed.substring(previousProcessed.length)
+                      : null;
+                  final firstProcessed = previousProcessed.isEmpty;
+                  previousProcessed = processed;
+                  if (appended == '') return;
+                  final postfix = responsePostfix;
+                  turn.text = StringBuffer(responsePrefix + postfix + processed);
+                  turn.receivedText = processed.isNotEmpty;
+                  turn.dirty = true;
+                  if (appended != null) {
+                    turn.emit(TavernTextDelta(turn.reply!.nodeId, (firstProcessed ? postfix : '') + appended));
+                  } else {
+                    turn.emit(
+                      TavernTurnSnapshot(
+                        chatId: turn.chat.id,
+                        generationType: turn.generationType,
+                        startedAt: turn.at,
+                        message: _buffered(turn),
+                        logicalTurnId: turn.toolAdmitted ? turn.toolLogicalId : null,
+                      ),
+                    );
+                  }
+                  break;
+                }
+                if (text.isEmpty) return;
+                var addition = text;
+                if (turn.kind == _TurnKind.continueReply && !turn.receivedText) {
+                  if (!turn.text!.toString().endsWith(' ')) addition = '${turn.postfix}$text';
+                }
+                turn.receivedText = true;
+                turn.text!.write(addition);
+                turn.dirty = true;
+                turn.emit(TavernTextDelta(turn.reply!.nodeId, addition));
+              case ModelReasoning(:final text):
+                if (text.isEmpty || !turn.effectiveShowThoughts) return;
+                turn.reasoning!.write(text);
+                turn.dirty = true;
+                turn.emit(TavernReasoningDelta(turn.reply!.nodeId, text));
+              case ModelUsage(:final usage, :final report):
+                if (request != null) {
+                  _recordOrdinaryUsage(
+                    this,
+                    turn,
+                    request,
+                    report ?? ModelUsageReport.legacyNormalized(observationIndex: request.legacyObservationIndex++),
+                    normalizedUsage: usage,
+                  );
+                }
+                if (turn.toolRequests.length < 2) {
+                  turn.usage = usage;
+                  _setInspection(turn, turn.inspection.copyWith(reportedUsage: usage));
+                }
+              case ModelFinished(:final reason, :final assistantSnapshot, :final finalUsageReport):
+                if (request != null) {
+                  request.assistant = assistantSnapshot;
+                  request.finishReason = reason;
+                  request.responseComplete = true;
+                  if (finalUsageReport != null) _recordOrdinaryUsage(this, turn, request, finalUsageReport);
+                }
+                turn.finishReason = reason;
+                completed.complete();
+                return;
+            }
+            turn.hasOutput = true;
+          } catch (error, stack) {
+            fail(error, stack);
+          }
+        },
+        onError: (Object error, StackTrace stack) => fail(error, stack),
+        onDone: () {
+          if (!completed.isCompleted) completed.complete();
+        },
+        cancelOnError: true,
+      );
+      _adoptPromptWindow(turn);
       await completed.future;
     } finally {
+      requestContext?.closeObservations();
       turn.flushTimer?.cancel();
       // The transport owns its HTTP client. Cancelling an async* subscription
       // can itself wait for I/O, so no tree mutation depends on this Future.
@@ -3959,6 +5330,7 @@ class TavernEngine implements Tavern {
   void _finishRegex(_Turn turn) {
     final environment = turn.environment;
     if (turn.writeBackAttempted || !turn.hasOutput || turn.reply == null || environment == null) return;
+    final started = turn.profile?.now;
     // A finish, stop, failed transport and late onDone may converge here. Mark
     // before evaluating user scripts, including scripts that later throw.
     turn.writeBackAttempted = true;
@@ -4005,15 +5377,29 @@ class TavernEngine implements Tavern {
       // Buffers are still the complete raw response. The preparation-stage
       // effects present in the saved snapshots above are intentionally kept.
       rethrow;
+    } finally {
+      turn.profile?.record('writeback_regex', started!);
     }
   }
 
   void _checkpointBody(_Turn turn) {
     if (!turn.dirty || turn.reply == null || turn.kind == _TurnKind.impersonate) return;
-    final message = _buffered(turn, includeUsage: false);
-    _store.writeStreamingBody(turn.chat.id, message.nodeId, text: message.text, reasoning: message.reasoning);
-    turn.lastCommitted = message;
-    turn.dirty = false;
+    final started = turn.profile?.now;
+    try {
+      final message = _buffered(turn, includeUsage: false);
+      _store.writeOwnedStreamingBody(
+        turn.toolOwner!,
+        text: message.text,
+        reasoning: message.reasoning,
+        onCommitted: (committed) {
+          turn.lastCommitted = committed.value;
+          turn.dirty = false;
+          turn.toolPhase = committed.ownership.phase;
+        },
+      );
+    } finally {
+      turn.profile?.record('stream_checkpoint', started!);
+    }
   }
 
   // Ordinary completion/cancellation writes the inspection and indexes the
@@ -4036,32 +5422,15 @@ class TavernEngine implements Tavern {
     if (storySettlement != null) {
       inspection = inspection.copyWith(director: {...inspection.director, 'story': storySettlement.trace});
     }
+    inspection = _gameplayInspection(inspection, turn.gameplay);
     if (turn.kind != _TurnKind.impersonate) {
-      turn.lastCommitted = _store.transaction(() {
-        final extra = _inspectionExtra(_store.node(turn.chat.id, message.nodeId).extra, inspection);
-        extra['dshgo'] = {..._map(extra['dshgo']), ...?ownAudit, ...?storySettlement?.ownAudit, 'tavernState': state};
-        final stored = _store.updateMessage(
-          turn.chat.id,
-          message.nodeId,
-          text: message.text,
-          reasoning: message.reasoning,
-          clearReasoning: message.reasoning == null,
-          usage: message.usage,
-          clearUsage: message.usage == null,
-          extra: extra,
-        );
-        _store.updateChat(
-          turn.chat.id,
-          variables: _copy(turn.variables),
-          metadata: _latestInspectionMetadata(_runtimeMetadata(_store.chat(turn.chat.id).metadata, state), inspection),
-        );
-        _writeStateRuns(_store, turn, stateSettlement, message.nodeId);
-        _writeStoryRun(_store, turn, storySettlement, message.nodeId);
-        return stored;
-      });
-      _liveVariables[turn.chat.id] = (leaf: message.nodeId, values: _runtimeCopy(turn.variables));
+      _commitOrdinaryToolFinal(this, turn, inspection, state, ownAudit, stateSettlement, storySettlement);
+      return;
     } else {
       _store.transaction(() {
+        if (inspection.status == TavernInspectionStatus.completed) {
+          _ensureAdoptedGameplay(this, turn, state, stateSettlement, storySettlement);
+        }
         final leaf = turn.chat.currentLeafId;
         if (leaf != null && _impersonationStateChanged(turn.chat.id, leaf, state)) {
           _writeNodeState(turn.chat.id, leaf, state);
@@ -4124,6 +5493,7 @@ class TavernEngine implements Tavern {
       director: {...currentInspection.director, 'story': settlement.trace},
     );
     _store.transaction(() {
+      _ensureAdoptedGameplay(this, turn, settlement.state, null, settlement);
       final extra = _store.rawNodeExtra(chat.id, nodeId);
       final own = _map(extra['dshgo']);
       extra['dshgo'] = {
@@ -4158,6 +5528,16 @@ class TavernEngine implements Tavern {
     _StateSettlement? stateSettlement,
     _StorySettlement? storySettlement,
   }) {
+    if (turn.toolOwner != null) {
+      if (stateSettlement != null) failed = failed.copyWith(state: stateSettlement.trace);
+      final events = stateSettlement?.events;
+      if (events != null) failed = failed.copyWith(director: {...failed.director, 'eventRules': events.trace});
+      if (storySettlement != null) {
+        failed = failed.copyWith(director: {...failed.director, 'story': storySettlement.trace});
+      }
+      _rollbackOrdinaryToolTurn(this, turn, failed, stateSettlement, storySettlement);
+      return;
+    }
     if (!turn.nativePreparationStarted) {
       // No native message, selection, local state or runtime was prepared.
       // Preserve successful handler writes and merge only this failure record
@@ -4304,7 +5684,11 @@ class TavernEngine implements Tavern {
   @override
   Future<TavernBackupInfo> backup(String destinationPath) {
     _ensureOpen();
-    if (_backupInProgress || _turns.isNotEmpty || _groups.rounds.isNotEmpty || _directors.hasJobs) {
+    if (_backupInProgress ||
+        _turns.isNotEmpty ||
+        _groups.rounds.isNotEmpty ||
+        _manualTools.isNotEmpty ||
+        _directors.hasJobs) {
       return Future.error(const TavernModelException(TavernFailure.busy, 'backup_busy'));
     }
     // Close admission before draining. Capture the prior operations BEFORE
@@ -4321,6 +5705,10 @@ class TavernEngine implements Tavern {
     try {
       try {
         await Future.wait(admitted);
+        _authoringAuthority.reconcileLiveTickets();
+        if (_authoringAuthority.pendingState().hasPending) {
+          throw const TavernAuthoringException('pending_operation', 'The tavern has an unresolved file operation.');
+        }
         snapshot = await backup_io.captureTavernBackup(
           directory,
           backupDatabase: _store.backupToFile,
@@ -4344,6 +5732,12 @@ class TavernEngine implements Tavern {
 
   static Future<void> _validateBackupStaging(Directory staging, int sourceSchemaVersion) async {
     await ChatStore.validateBackup(File('${staging.path}/tavern.sqlite3'), sourceSchemaVersion: sourceSchemaVersion);
+    if (AuthoringAuthority.inspectRootReadOnly(staging).hasPending) {
+      throw const TavernAuthoringException(
+        'pending_operation',
+        'The incoming backup has an unresolved file operation.',
+      );
+    }
     final probe = await TavernEngine.openDirectory(staging);
     try {
       // Use the existing versioned loaders; never reimport opaque card bytes,
@@ -4357,6 +5751,9 @@ class TavernEngine implements Tavern {
         probe._store.preset(preset.id);
       }
       await probe.listLorebooks();
+      // Opening initialized legacy snapshots too. Rotate only after complete
+      // staged validation, so old-domain drafts cannot adopt into this restore.
+      probe._store.rotateAuthoringDomain();
     } finally {
       await probe.close();
     }
@@ -4367,6 +5764,10 @@ class TavernEngine implements Tavern {
 
   Future<void> _close() async {
     _closing = true;
+    _cancelAuthoringRuns();
+    for (final cancellation in _authoringPreviewCancellations) {
+      cancellation.cancel();
+    }
     _scripts.close();
     for (final group in _groups.rounds.values) {
       group.cancel();
@@ -4374,17 +5775,22 @@ class TavernEngine implements Tavern {
     for (final turn in _turns.values) {
       turn.cancellation.cancel();
     }
+    for (final action in _manualTools.values) {
+      action.cancellation.cancel();
+    }
     await _directors.close();
     // Unblock guarded work before waiting for operations that may own it.
     await Future.wait([_regexWorker.close(), _keywordWorker.close()]);
     while (_turns.isNotEmpty ||
         _groups.rounds.isNotEmpty ||
+        _manualTools.isNotEmpty ||
         _operations.isNotEmpty ||
         _scripts._generationDrains.isNotEmpty) {
       await Future.wait<void>([
         ..._operations,
         for (final turn in _turns.values) turn.done.future,
         for (final group in _groups.rounds.values) group.done.future,
+        for (final action in _manualTools.values) action.done.future,
         ..._scripts._generationDrains,
       ]);
     }
@@ -4395,16 +5801,23 @@ class TavernEngine implements Tavern {
     await _bookQueue;
     await _personaSubscription.cancel();
     await _storeSubscription.cancel();
+    _authoringRuns.clear();
     _liveVariables.clear();
     _latestInspections.clear();
     _inspections.clear();
+    _chatPreviews.clear();
+    _chatPreviewUnits = 0;
     _closed = true;
     unawaited(_charactersChanged.close());
     unawaited(_chatsChanged.close());
+    unawaited(_globalScriptsChanged.close());
+    unawaited(_scriptCatalogChanged.close());
     unawaited(_paths.close());
     await _personas.close();
     await _store.close();
-    _ownedTavernRoots.remove(_directoryOwnerKey);
+    if (_releaseDirectoryOwnerOnClose) {
+      _ownedTavernRoots.remove(_directoryOwnerKey);
+    }
   }
 }
 
@@ -4412,6 +5825,44 @@ class _DisplayQueue {
   int version = 0;
   bool running = false;
   _DisplayJob? pending;
+}
+
+class _DisplayChatView {
+  _DisplayChatView(this.version, this.chat);
+  final Object version;
+  final StoredChat chat;
+  final nodes = <String, StoredNode>{};
+  final positions = <String, ({bool onCurrentPath, int? depth})>{};
+  final contexts = <String?, _DisplayContext>{};
+  StoredNode node(ChatStore store, String id) => nodes.putIfAbsent(id, () => store.displayNode(chat.id, id));
+}
+
+class _DisplayContext {
+  _DisplayContext(this.state, this.metadata, this.history, this.chatIdentity);
+  final Map<String, Object?> state;
+  final Map<String, Object?> metadata;
+  final StoredDisplayHistory history;
+  final String chatIdentity;
+
+  MacroHistorySnapshot historySnapshot({String? overlayNodeId, required String text}) {
+    MacroMessage message(StoredNode node) => MacroMessage(
+      text: node.message.nodeId == overlayNodeId ? text : node.message.text,
+      isUser: node.message.role == TavernRole.user,
+      isSystem: node.message.hidden || _systemMessage(node),
+      swipeId: node.message.siblingIndex,
+      swipeCount: node.message.siblingCount,
+      sentAt: node.message.at,
+    );
+    ({int index, MacroMessage message})? entry(StoredNode? node) =>
+        node == null ? null : (index: node.depth - 1, message: message(node));
+    return MacroHistorySnapshot(
+      length: history.length,
+      last: entry(history.last),
+      user: entry(history.user),
+      character: entry(history.character),
+      previousUser: history.previousUser == null ? null : message(history.previousUser!),
+    );
+  }
 }
 
 class _DisplayJob {
@@ -4425,6 +5876,7 @@ class _DisplayJob {
     this.reasoning,
     this.characterOverride,
     this.isSystem,
+    this.profile,
   );
   final int version;
   final String chatId;
@@ -4435,6 +5887,7 @@ class _DisplayJob {
   final bool reasoning;
   final String? characterOverride;
   final bool isSystem;
+  final _TurnProfile? profile;
   final result = Completer<TavernDisplayResult>();
 }
 
@@ -4593,8 +6046,19 @@ class _Turn {
     String? actorId,
     this.groupView,
     this.groupRound,
-  }) : actorId = actorId ?? chat.characterId {
+    this.gameplayAdmission,
+    this.gameplay,
+    _TurnProfile? profile,
+    String? previewId,
+    ModelCancellation? previewCancellation,
+  }) : actorId = actorId ?? chat.characterId,
+       profile = previewId == null ? profile ?? _TurnProfile.start() : null,
+       cancellation = previewCancellation ?? ModelCancellation(),
+       generationId = previewId ?? 'generation-${_newStateId()}' {
     if (controller != null) observers.add(controller);
+    if (previewId != null) {
+      stateInvocationId = '$previewId:state';
+    }
     inspection = TavernTurnInspection(
       chatId: chat.id,
       contextNodeId: chat.currentLeafId,
@@ -4603,6 +6067,8 @@ class _Turn {
     );
   }
   late TavernTurnInspection inspection;
+  final _TurnProfile? profile;
+  _PendingPromptWindow? pendingPromptWindow;
   StoredChat chat;
   final _TurnKind kind;
   final String input;
@@ -4618,9 +6084,34 @@ class _Turn {
   final String actorId;
   _GroupView? groupView;
   final _GroupRound? groupRound;
+  _GameplayAdmission? gameplayAdmission;
+  _GameplayRuntime? gameplay;
+  _GameplayRuntime? gameplayPreviousConfig;
+  _GameplayResources gameplayResources = const _GameplayResources();
+  bool gameplayValueEligible = true;
+  bool gameplayInitializing = false;
+  bool gameplayInitialized = false;
   void Function(TavernEvent)? onEvent;
-  final cancellation = ModelCancellation();
-  final generationId = 'generation-${_newStateId()}';
+  final ModelCancellation cancellation;
+  final String generationId;
+  String get toolLogicalId => generationId;
+  StoredToolTurnOwner? toolOwner;
+  StoredToolPhase? toolPhase;
+  bool toolAdmitted = false;
+  bool terminalStorageAdopted = false;
+  bool replyCommitAdopted = false;
+  bool normalFinalAdopted = false;
+  String? toolFailureCode;
+  bool modelTerminal = false;
+  TavernToolPolicySnapshot? toolPolicyScope;
+  ToolCapturedPolicy? toolPolicy;
+  _ToolPolicyCapture? toolPolicyCapture;
+  var toolRequests = <_OrdinaryToolRequest>[];
+  _OrdinaryToolRequest? toolRequest;
+  TavernToolSourceToken? newUserSource;
+  TavernToolSourceToken? firstMessageSource;
+  TavernToolSourceToken? committedFirstMessageSource;
+  StoredToolCleanupFacts? toolCleanupFacts;
   final modelDrained = Completer<void>();
   bool modelCommitted = false;
   bool scriptWritesAllowed = false;
@@ -4653,13 +6144,21 @@ class _Turn {
   Map<String, Object?> originalVariables = {};
   final previousSelections = <(String, String?)>[];
   _MacroEnvironment? environment;
+  bool effectiveShowThoughts = true;
+  bool get effectiveThinking => config.deepseek ? effectiveShowThoughts : config.thinking;
+  _SPresetGeneration? spreset;
+  PromptInput? spresetPromptInput;
+  _MvuResources? mvuResources;
+  _MvuTurnBase? mvuBase;
   bool writeBackAttempted = false;
   state_core.StateDefinition? stateDefinition;
   bool stateAutomatic = false;
   bool stateToolAllowed = false;
   String? stateInvocationId;
   Stopwatch? stateWatch;
-  final stateTools = ModelToolAccumulator();
+  var stateTools = ModelToolAccumulator();
+  final stagedStateCalls = <_StagedStateCall>[];
+  final stagedStateBatches = <_StagedStateBatch>[];
   final statePreparationIssues = <Map<String, Object?>>[];
   final stateOfferedPrompts = <String, String>{};
   final stateSentPrompts = <String>{};
@@ -4681,6 +6180,9 @@ class _Turn {
   Map<String, Object?>? directorCard;
   state_core.CardEventDefinition? cardEventDefinition;
   final cardEventAuthorizedHandlers = <String>{};
+  final cardEventAuthorizedHandlerRefs = <state_core.CardEventHandlerRef>{};
+  final cardEventOfferedPackPrompts = <String, _GameplayEventPromptRef>{};
+  final cardEventSentPackPrompts = <_GameplayEventPromptRef>{};
   final cardEventProposals = <state_core.CardEventProposal>[];
   final cardEventPreparationIssues = <Map<String, Object?>>[];
   final cardEventOfferedPrompts = <String, String>{};
@@ -4723,21 +6225,22 @@ class _Turn {
   }
 }
 
-TavernMessage _withReportedUsage(TavernMessage message, TavernUsage? usage) => TavernMessage(
-  nodeId: message.nodeId,
-  parentId: message.parentId,
-  role: message.role,
-  speaker: message.speaker,
-  speakerCharacterId: message.speakerCharacterId,
-  text: message.text,
-  reasoning: message.reasoning,
-  at: message.at,
-  siblingIndex: message.siblingIndex,
-  siblingCount: message.siblingCount,
-  hidden: message.hidden,
-  usage: message.usage,
-  reportedUsage: usage,
-);
+TavernMessage _withReportedUsage(TavernMessage message, TavernUsage? usage, {bool replaceUsage = false}) =>
+    TavernMessage(
+      nodeId: message.nodeId,
+      parentId: message.parentId,
+      role: message.role,
+      speaker: message.speaker,
+      speakerCharacterId: message.speakerCharacterId,
+      text: message.text,
+      reasoning: message.reasoning,
+      at: message.at,
+      siblingIndex: message.siblingIndex,
+      siblingCount: message.siblingCount,
+      hidden: message.hidden,
+      usage: replaceUsage ? usage : message.usage,
+      reportedUsage: usage,
+    );
 
 class _MacroEnvironment {
   _MacroEnvironment(
@@ -4760,12 +6263,17 @@ class _MacroEnvironment {
     ChatPreset? preset,
     Map<String, Object?>? regexPresetSettings,
     this.macroHistory,
+    this.macroHistorySnapshot,
+    this.messageVariables,
+    this.messageVariablesExists = false,
     this.onCharacterDependency,
     this.prepareCharacterFieldsOnDemand = false,
     this.collapseNewlinesOverride,
+    this.packRegex = const [],
+    this.gameplayCapture,
   }) {
-    final raw = _map(settings['preset']);
-    _presetSettings = (preset ?? (raw.isEmpty ? ChatPreset.stDefault() : ChatPreset(raw))).settings;
+    final raw = _readMap(settings['preset']);
+    _presetSettings = (preset ?? _readPreset(raw)).executionSettings;
     _regexPresetSettings = regexPresetSettings ?? _presetSettings;
   }
   final Map<String, Object?> card;
@@ -4774,9 +6282,22 @@ class _MacroEnvironment {
   final Map<String, Object?> global;
   final List<StoredNode> history;
   final List<MacroMessage>? macroHistory;
+  final MacroHistorySnapshot? macroHistorySnapshot;
+  final Object? messageVariables;
+  final bool messageVariablesExists;
   final void Function(String)? onCharacterDependency;
   final bool prepareCharacterFieldsOnDemand;
   final bool? collapseNewlinesOverride;
+  final List<TavernScriptRegex> packRegex;
+  final _GameplayResourceCapture? gameplayCapture;
+  late final List<TavernScriptRegex> _capturedPackRegex = gameplayCapture == null
+      ? packRegex
+      : _resolveGameplayResources(
+          gameplayCapture!,
+          settings,
+          actorId: characterId.isEmpty ? null : characterId,
+          kinds: const {'regex'},
+        ).regex;
   final TavernModelConfig config;
   final DateTime now;
   final double Function() random;
@@ -4791,18 +6312,35 @@ class _MacroEnvironment {
   final outlets = <String, String>{};
   late final Map<String, Object?> _presetSettings;
   late final Map<String, Object?> _regexPresetSettings;
+  late final _spresetRegexConfig = SPresetConfig.fromPreset({
+    ..._regexPresetSettings,
+    if (settings['spresetRuntimeMode'] == 'external') 'dsh_spreset_runtime': 'external',
+  });
   late final RegexEngine regex = RegexEngine(
     globalScripts: [
-      ...RegexEngine.readScripts(settings['globalRegexScripts'] ?? settings['regex']),
-      ...RegexEngine.readScripts(settings['managedRegexScripts']),
+      ...RegexEngine.readScripts(
+        spresetGlobalRegexes(settings['globalRegexScripts'] ?? settings['regex'], _spresetRegexConfig),
+      ),
+      ...RegexEngine.readScripts(spresetGlobalRegexes(settings['managedRegexScripts'], _spresetRegexConfig)),
+      for (final rule in _capturedPackRegex)
+        if (rule.source == TavernScriptRegexSource.global) rule.execution,
     ],
+    scopeOrder: spresetRegexOrder(_spresetRegexConfig, settings),
     presetScripts: settings['presetRegexEnabled'] == false
         ? const []
-        : RegexEngine.readScripts(_map(_regexPresetSettings['extensions'])['regex_scripts']),
+        : _readRegexScripts(_spresetRegexConfig.presetRegexes(_regexPresetSettings)),
     characterScripts:
         settings['characterRegexEnabled'] == false || _strings(settings['disabledCharacterRegex']).contains(characterId)
         ? const []
-        : RegexEngine.readScripts(_map(card['extensions'])['regex_scripts']),
+        : [
+            ..._readRegexScripts(_readMap(card['extensions'])['regex_scripts']),
+            for (final rule in _capturedPackRegex)
+              if (rule.source == TavernScriptRegexSource.character) rule.execution,
+          ],
+    chatScripts: [
+      for (final rule in _capturedPackRegex)
+        if (rule.source == TavernScriptRegexSource.chat) rule.execution,
+    ],
     enabled: settings['regexEnabled'] != false,
   );
 
@@ -4828,6 +6366,9 @@ class _MacroEnvironment {
     userName: userName,
     persona: persona,
     history: macroHistory ?? _MacroHistory(history),
+    historySnapshot: macroHistorySnapshot,
+    messageVariables: messageVariables,
+    messageVariablesExists: messageVariablesExists,
     model: config.model,
     input: input,
     maxContext: maxContext,
@@ -4947,7 +6488,7 @@ List<_ConfiguredInjection> _configuredInjections(
       ),
     );
   }
-  final depth = _map(_map(card['extensions'])['depth_prompt']);
+  final depth = _readMap(_readMap(card['extensions'])['depth_prompt']);
   if (prepared['charDepthPrompt'].isNotEmpty) {
     result.add(
       _ConfiguredInjection(
@@ -5069,8 +6610,10 @@ Map<String, Object?> _worldInfoTrace(
   WorldInfoResult world, {
   List<WorldInfoHit> preparedUiHits = const [],
   List<Map<String, Object?>> missingBooks = const [],
+  Map<WorldInfoEntryRef, WorldInfoPackSource> packSources = const {},
 }) => _copy({
   if (missingBooks.isNotEmpty) 'missing': missingBooks,
+  if (world.packIssues.isNotEmpty) 'gameplayIssues': world.packIssues,
   if (world.regexDiagnostics.isNotEmpty)
     'regexDiagnostics': [for (final value in world.regexDiagnostics) value.toJson()],
   if (world.externalActivations.isNotEmpty)
@@ -5084,6 +6627,13 @@ Map<String, Object?> _worldInfoTrace(
       {
         'bookId': hit.bookId,
         'uid': hit.uid,
+        if (packSources[hit.entry.identity] case final source?)
+          'sourceRef': {
+            ...source.source.toJson(),
+            'packVersion': source.packVersion,
+            'resourceLocalId': source.resourceLocalId,
+            'entryLocalId': source.entryLocalId,
+          },
         'source': hit.source.name,
         'reason': hit.reason,
         'content': hit.content,
@@ -5145,20 +6695,61 @@ List<StoredNode> _preparePromptHistory(
   _MacroEnvironment environment, {
   required bool continuing,
   int depthOffset = 0,
+  List<Map<String, Object?>>? regexTrace,
 }) {
+  final result = <StoredNode>[];
+  for (final _ in _preparePromptHistorySteps(
+    history,
+    environment,
+    result,
+    continuing: continuing,
+    depthOffset: depthOffset,
+    regexTrace: regexTrace,
+  )) {}
+  return result;
+}
+
+Future<List<StoredNode>> _preparePromptHistoryAsync(
+  List<StoredNode> history,
+  _MacroEnvironment environment, {
+  required bool continuing,
+  required void Function() check,
+}) async {
+  final result = <StoredNode>[];
+  var processed = 0;
+  for (final _ in _preparePromptHistorySteps(history, environment, result, continuing: continuing)) {
+    if (++processed % 32 == 0) {
+      await Future<void>.delayed(Duration.zero);
+      check();
+    }
+  }
+  return result;
+}
+
+Iterable<int> _preparePromptHistorySteps(
+  List<StoredNode> history,
+  _MacroEnvironment environment,
+  List<StoredNode> result, {
+  required bool continuing,
+  int depthOffset = 0,
+  List<Map<String, Object?>>? regexTrace,
+}) sync* {
   final visible = history.where((node) => !node.message.hidden && !_systemMessage(node)).toList();
   final transformed = <StoredNode>[];
   for (var index = 0; index < visible.length; index++) {
     final node = visible[index];
     final depth = visible.length - index - (continuing ? 2 : 1) + depthOffset;
-    final text = environment.regex.apply(
+    final text = _preparePromptRegex(
+      environment,
       node.message.text,
       placement: node.message.role == TavernRole.user ? RegexPlacement.userInput : RegexPlacement.aiOutput,
       phase: RegexPhase.prompt,
       depth: depth,
-      expand: environment.regexExpand,
+      source: 'history:${node.message.nodeId}',
+      trace: regexTrace,
     );
     transformed.add(_nodeWithText(node, text));
+    yield 1;
   }
   final options = _map(environment.settings['reasoning']);
   final add = options['add_to_prompts'] == true;
@@ -5175,12 +6766,14 @@ List<StoredNode> _preparePromptHistory(
       }
     }
     final depth = transformed.length - index - (continuing ? 2 : 1) + depthOffset;
-    final reasoning = environment.regex.apply(
+    final reasoning = _preparePromptRegex(
+      environment,
       node.message.reasoning ?? '',
       placement: RegexPlacement.reasoning,
       phase: RegexPhase.prompt,
       depth: depth,
-      expand: environment.regexExpand,
+      source: 'reasoning:${node.message.nodeId}',
+      trace: regexTrace,
     );
     final prefixMessage = continuing && index == transformed.length - 1;
     if ((prefixMessage || (add && additions < maximum)) && reasoning.isNotEmpty && reasoning != '\u200B') {
@@ -5193,14 +6786,15 @@ List<StoredNode> _preparePromptHistory(
           : '$prefix$reasoning$suffix$separator${node.message.text}';
       transformed[index] = _nodeWithText(node, text);
     }
+    yield 1;
     if (!add || additions >= maximum) break;
   }
   final byId = {for (final node in transformed) node.message.nodeId: node};
-  return [for (final node in history) byId[node.message.nodeId] ?? node];
+  result.addAll([for (final node in history) byId[node.message.nodeId] ?? node]);
 }
 
 Set<String> _availableWorldSections(ChatPreset preset, String generationType) {
-  final settings = preset.settings;
+  final settings = preset.executionSettings;
   final definitions = (settings['prompts']! as List<Object?>).whereType<Map<String, Object?>>();
   final groups = (settings['prompt_order']! as List<Object?>).whereType<Map<String, Object?>>();
   final order = groups.firstWhere((group) => '${group['character_id']}' == '100001')['order']! as List<Object?>;
@@ -5219,21 +6813,33 @@ Set<String> _availableWorldSections(ChatPreset preset, String generationType) {
 
 num? _finiteNumber(Object? value) => value is num && value.isFinite ? value : null;
 
-Map<String, Object?> _emptyChatState(Map<String, Object?> metadata) => {
-  'variables': _map(metadata['variables']),
-  for (final key in const ['timedWorldInfo', 'decoratorState', 'greetingIndex'])
-    if (metadata.containsKey(key)) key: _runtimeValue(metadata[key]),
-  'stChatIdHash': _finiteNumber(metadata['chat_id_hash']),
-};
+Map<String, Object?> _emptyChatState(Map<String, Object?> metadata) {
+  final pack = _gameplayWorldInfoCarrier(metadata);
+  return {
+    'variables': _map(metadata['variables']),
+    for (final key in const ['timedWorldInfo', 'decoratorState', 'greetingIndex'])
+      if (metadata.containsKey(key)) key: _runtimeValue(metadata[key]),
+    if (pack.exists) 'dshgoPackRuntime': pack.raw,
+    'stChatIdHash': _finiteNumber(metadata['chat_id_hash']),
+  };
+}
 
 Map<String, Object?> _runtimeMetadata(Map<String, Object?> metadata, Map<String, Object?> state) {
-  final result = _copy(metadata);
+  // The source is decoded store JSON. Keep the detached compatible tree
+  // without encoding and parsing the complete source catalog again.
+  final result = _jsonCompatible(metadata) as Map<String, Object?>;
   for (final key in const ['timedWorldInfo', 'decoratorState', 'greetingIndex']) {
     if (state.containsKey(key)) {
       result[key] = _runtimeValue(state[key]);
     } else {
       result.remove(key);
     }
+  }
+  final pack = _gameplayWorldInfoCarrier(state);
+  if (pack.exists) {
+    result['dshgoPackRuntime'] = pack.raw;
+  } else {
+    result.remove('dshgoPackRuntime');
   }
   if (state.containsKey('stChatIdHash')) {
     final hash = _finiteNumber(state['stChatIdHash']);
@@ -5417,7 +7023,7 @@ Map<String, Object?> _chatMetadataSettings(
 }
 
 Map<String, Object?> _effectiveCard(Map<String, Object?> raw, Map<String, Object?> settings) {
-  final card = _copy(raw);
+  final card = Map<String, Object?>.of(raw);
   for (final key in const {
     'scenarioOverride': 'scenario',
     'systemPromptOverride': 'system_prompt',
@@ -5430,6 +7036,46 @@ Map<String, Object?> _effectiveCard(Map<String, Object?> raw, Map<String, Object
 }
 
 Map<String, Object?> _map(Object? value) => value is Map<String, Object?> ? _copy(value) : <String, Object?>{};
+// Borrow only engine-owned JSON on read paths. Mutations continue to use _map.
+Map<String, Object?> _readMap(Object? value) => value is Map<String, Object?> ? value : const {};
+
+final _regexViews = Expando<List<RegexScript>>('tavern regex projections');
+List<RegexScript> _readRegexScripts(Object? value) {
+  if (value is! List<Object?>) return const [];
+  return _regexViews[value] ??= RegexEngine.readScripts(value);
+}
+
+final _plainBookViews = Expando<bool>('plain book projections');
+final _bookViews = Expando<Map<(String, WorldInfoSource, String?), WorldInfoBook>>('tavern world book projections');
+WorldInfoBook _compiledBook({
+  required String id,
+  required WorldInfoSource source,
+  required Map<String, Object?> json,
+  String? stWorldName,
+}) {
+  final views = _bookViews[json] ??= {};
+  return views.putIfAbsent((id, source, stWorldName), () {
+    final book = WorldInfoBook.cached(id: id, source: source, json: json, stWorldName: stWorldName);
+    _plainBookViews[book] = _plainPromptData(json);
+    return book;
+  });
+}
+
+final _presetViews = Expando<ChatPreset>('preset projections');
+ChatPreset _readPreset(Map<String, Object?> raw) =>
+    raw.isEmpty ? ChatPreset.stDefault() : (_presetViews[raw] ??= ChatPreset(raw));
+
+Map<String, Object?> _mergeReadMaps(Map<String, Object?> base, Map<String, Object?> patch) {
+  final result = Map<String, Object?>.of(base);
+  for (final entry in patch.entries) {
+    final previous = result[entry.key];
+    result[entry.key] = previous is Map<String, Object?> && entry.value is Map<String, Object?>
+        ? _mergeReadMaps(previous, entry.value! as Map<String, Object?>)
+        : entry.value;
+  }
+  return result;
+}
+
 Map<String, Object?> _merge(Map<String, Object?> base, Map<String, Object?> patch) {
   final result = _copy(base);
   for (final entry in _copy(patch).entries) {

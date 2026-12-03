@@ -151,6 +151,284 @@ class PreviewTavern implements Tavern, TavernPreview {
   @override
   Future<TavernTurnInspection?> inspectTurn(String chatId, {String? nodeId}) async => null;
 
+  // Stage one's tools: the preview keeps none, and says so rather than
+  // making up a roll, a receipt or a saved setting.
+
+  Future<T> _noTool<T>(String operation, {String? chatId}) => Future<T>.error(
+    TavernToolException(
+      code: TavernToolErrorCode.unsupportedCapability,
+      operation: operation,
+      message: 'The preview keeps no tool executions.',
+      committed: false,
+      chatId: chatId,
+    ),
+  );
+
+  @override
+  Future<TavernToolTurnSnapshot?> readToolTurn(String logicalTurnId) => _noTool('readToolTurn');
+
+  @override
+  Future<TavernToolReceipt?> readToolReceipt(String executionId) => _noTool('readToolReceipt');
+
+  @override
+  Future<List<TavernToolTurnSummary>> recentToolTurns(String chatId, {int limit = 20}) =>
+      _noTool('recentToolTurns', chatId: chatId);
+
+  // 做卡草稿 (stage 2A): the preview keeps none; there is nothing to list or
+  // read, and nothing is made up for a draft that would be written.
+  static Future<T> _noDraft<T>() => Future<T>.error(UnsupportedError('The preview keeps no authoring drafts.'));
+
+  @override
+  Future<List<TavernAuthoringDraftSummary>> listAuthoringDrafts() async => const [];
+
+  @override
+  Future<TavernAuthoringDraft?> readAuthoringDraft(String draftId) async => null;
+
+  @override
+  TavernAuthoringRun startAuthoringRun(
+    TavernAuthoringRunRequest request, {
+    TavernAuthoringPromptHost? promptHost,
+    TavernAuthoringPreviewHost? renderHost,
+  }) => throw UnsupportedError('The preview runs no authoring.');
+
+  @override
+  TavernAuthoringTask<TavernAuthoringPromptPreview> previewAuthoringPrompt(
+    TavernAuthoringPromptRequest request, {
+    TavernAuthoringPromptHost? host,
+  }) => throw UnsupportedError('The preview runs no authoring.');
+
+  @override
+  TavernAuthoringSimulationTask simulateAuthoringDraft(TavernAuthoringSimulationRequest request) =>
+      throw UnsupportedError('The preview runs no authoring.');
+
+  @override
+  TavernAuthoringTask<TavernAuthoringRenderResult> renderAuthoringDraft(
+    TavernAuthoringRenderRequest request, {
+    required TavernAuthoringPreviewHost host,
+  }) => throw UnsupportedError('The preview runs no authoring.');
+
+  @override
+  Future<TavernAuthoringRunSnapshot?> readAuthoringRun(String runId) async => null;
+
+  @override
+  Future<List<TavernAuthoringRunSummary>> listAuthoringRuns({
+    String? draftId,
+    int limit = 30,
+    String? beforeRunId,
+  }) async => const [];
+
+  @override
+  Future<TavernAuthoringToolReceipt?> readAuthoringToolReceipt(String runId, String receiptId) async => null;
+
+  @override
+  Future<void> cancelAuthoringRun(String runId) => _noDraft();
+
+  @override
+  Future<TavernAuthoringDraft> createAuthoringSeed(TavernAuthoringSeedInput input) => _noDraft();
+
+  @override
+  Future<TavernAuthoringSaveAsReceipt> saveAuthoringAsNew(
+    String draftId, {
+    required int draftRevision,
+    required String physicalResourceId,
+    required List<String> changeIds,
+    required String operationId,
+    required TavernAuthoringMediaSelection media,
+    String? domainId,
+  }) => _noDraft();
+
+  @override
+  Future<TavernAuthoringReceipt> applyAuthoringChanges(
+    String draftId, {
+    required int draftRevision,
+    required String physicalResourceId,
+    required List<String> changeIds,
+    required TavernAuthorityRevision expectedAuthorityRevision,
+    required String operationId,
+  }) => _noDraft();
+
+  @override
+  Future<TavernAuthoringOperation?> readAuthoringOperation(String operationId, {required String domainId}) async =>
+      null;
+
+  @override
+  Future<List<TavernAuthoringRevisionSummary>> listAuthoringRevisions(String physicalResourceId) async => const [];
+
+  @override
+  Future<TavernAuthoringReceipt> restoreAuthoringRevision(
+    String physicalResourceId, {
+    required TavernAuthorityRevision revision,
+    required TavernAuthorityRevision expectedAuthorityRevision,
+    required String operationId,
+  }) => _noDraft();
+
+  @override
+  Future<TavernAuthoringDraft> createAuthoringDraft(List<TavernAuthoringTarget> targets) => _noDraft();
+
+  // The preview keeps no gameplay packs: none listed or read, none taken in.
+  static Future<T> _noPack<T>() => Future<T>.error(UnsupportedError('The preview keeps no gameplay packs.'));
+
+  @override
+  Future<TavernCastImportResult> importDshgoCastMember(
+    TavernCastSource source,
+    String localCastId, {
+    required String operationId,
+    String? domainId,
+  }) => _noPack();
+
+  @override
+  Future<TavernCastImportResult?> readDshgoCastImport(String domainId, String operationId) async => null;
+
+  @override
+  Future<TavernGameplayExportPreview> previewGameplayExport(TavernGameplayExportRequest request) => _noPack();
+
+  @override
+  Future<Uint8List> exportCharacterWithPacks(
+    TavernGameplayExportRequest request, {
+    required String expectedPreviewId,
+  }) => _noPack();
+
+  @override
+  Future<Uint8List> exportGameplayPackFromDraft(
+    TavernGameplayExportRequest request, {
+    required String expectedPreviewId,
+  }) => _noPack();
+
+  @override
+  Future<TavernPackScopeSnapshot> readGameplayBindings(TavernPackScopeTarget scope) => _noPack();
+
+  @override
+  Future<TavernPackBindingReceipt> updateGameplayBindings(
+    TavernPackScopeTarget scope, {
+    required TavernGameplayRevision expected,
+    required String operationId,
+    required List<TavernPackBindingEdit> edits,
+  }) => _noPack();
+
+  @override
+  Future<TavernGameplayResolution> resolveGameplayConfig(
+    TavernGameplayContext context, {
+    List<TavernPackScopePreview> proposedScopes = const [],
+    bool validateCurrentState = false,
+  }) => _noPack();
+
+  @override
+  Future<TavernPackImportResult> importGameplayPack(Uint8List bytes) => _noPack();
+
+  @override
+  Future<List<TavernPackVersion>> listGameplayPacks({bool includeRemoved = false}) async => const [];
+
+  @override
+  Future<TavernPackVersion?> readGameplayPack(TavernPackVersionRef ref) async => null;
+
+  @override
+  Future<TavernPackResource?> readGameplayPackResource(TavernPackVersionRef ref, String localId) async => null;
+
+  @override
+  Future<Uint8List> exportInstalledGameplayPack(TavernPackVersionRef ref) => _noPack();
+
+  @override
+  Future<TavernPackRemovalReceipt> removeGameplayPackVersion(
+    TavernPackVersionRef ref, {
+    required TavernGameplayRevision expected,
+    required String operationId,
+  }) => _noPack();
+
+  @override
+  Future<TavernAuthoringDraft> editAuthoringDraft(
+    String draftId, {
+    required int draftRevision,
+    required List<TavernAuthoringChange> changes,
+  }) => _noDraft();
+
+  @override
+  Future<TavernAuthoringDraft> rebaseAuthoringDraft(
+    String draftId, {
+    required int draftRevision,
+    required List<TavernAuthoringChange> changes,
+  }) => _noDraft();
+
+  @override
+  Future<void> deleteAuthoringDraft(String draftId, {required int draftRevision}) => _noDraft();
+
+  @override
+  Future<TavernAuthoringPreview> previewAuthoringDraft(
+    String draftId, {
+    required int draftRevision,
+    required List<String> changeIds,
+  }) => _noDraft();
+
+  @override
+  Future<TavernAuthoringRegexTest> testAuthoringRegex(
+    String draftId, {
+    required int draftRevision,
+    required List<String> changeIds,
+    required String physicalResourceId,
+    required String scriptPath,
+    required String text,
+  }) => _noDraft();
+
+  /// The engine sums in one query; the preview adds up its line, a page at
+  /// a time through [path] (as a test's line overrides it), the same way.
+  @override
+  Future<List<TavernPathUsage>> pathUsage(String chatId) async {
+    final buckets = <(String?, int, int), List<int>>{};
+    String? before;
+    while (true) {
+      final page = await path(chatId, limit: 200, beforeNodeId: before);
+      for (final m in page) {
+        final usage = m.reportedUsage;
+        if (m.role != TavernRole.character || usage == null) continue;
+        final at = m.at.toUtc();
+        final sum = buckets[(usage.model, at.weekday, at.hour)] ??= [0, 0, 0, 0];
+        sum[0] += usage.promptTokens;
+        sum[1] += usage.cacheHitTokens;
+        sum[2] += usage.completionTokens;
+        sum[3]++;
+      }
+      if (page.length < 200) break;
+      before = page.first.nodeId;
+    }
+    return [
+      for (final MapEntry(key: (model, weekday, hour), value: sum) in buckets.entries)
+        TavernPathUsage(
+          model: model,
+          utcWeekday: weekday,
+          utcHour: hour,
+          promptTokens: sum[0],
+          cacheHitTokens: sum[1],
+          completionTokens: sum[2],
+          replyCount: sum[3],
+        ),
+    ];
+  }
+
+  @override
+  Future<TavernToolReceipt> rollDice(
+    String chatId, {
+    required String actionId,
+    required String dice,
+    String? label,
+    int? target,
+    String? expectedNodeId,
+  }) => _noTool('rollDice', chatId: chatId);
+
+  @override
+  Future<TavernMemoryDecisionReceipt> resolveMemoryProposal(
+    String proposalId, {
+    required String decisionId,
+    required int expectedVersion,
+    required TavernMemoryDecision decision,
+    required TavernToolContextAnchor expectedContextAnchor,
+  }) => _noTool('resolveMemoryProposal');
+
+  @override
+  Future<TavernToolPolicySnapshot> readToolPolicy({String? chatId}) => _noTool('readToolPolicy', chatId: chatId);
+
+  @override
+  Future<TavernToolPolicyWriteResult> setToolPolicy(Map<String, Object?> patch, {String? chatId}) =>
+      _noTool('setToolPolicy', chatId: chatId);
+
   // Personas ------------------------------------------------------------------
 
   final _personas = <String, TavernPersona>{};
@@ -593,7 +871,7 @@ class PreviewTavern implements Tavern, TavernPreview {
         chat,
         node,
         i == 0 ? _cannedFor(text) : _canned[(_seq++) % _canned.length],
-        started: true,
+        fresh: true,
       )) {
         last = event;
         emit(TavernGroupMemberEvent(progress: speaking, characterId: actorId, event: event));
@@ -662,6 +940,13 @@ class PreviewTavern implements Tavern, TavernPreview {
   Future<List<TavernChatFile>> exportChat(String chatId, {String? fileName}) async => throw UnsupportedError('preview');
 
   @override
+  Future<List<TavernDeepSeekSession>> inspectDeepSeekExport(String zipPath) async => throw UnsupportedError('preview');
+
+  @override
+  Future<List<TavernDeepSeekImported>> importDeepSeekSessions(String zipPath, List<String> sessionIds) async =>
+      throw UnsupportedError('preview');
+
+  @override
   Future<void> deleteChat(String chatId) async {
     _chats.remove(chatId);
     _listChanged.add(null);
@@ -705,7 +990,7 @@ class PreviewTavern implements Tavern, TavernPreview {
   Stream<TavernEvent> continueReply(String chatId, String nodeId) {
     final chat = _chats[chatId]!;
     final node = chat.nodes[nodeId]!;
-    return _stream(chat, node, '\n\n她停顿了一下，又接着说：「还有一件事……我晚点再告诉你。」', started: false);
+    return _stream(chat, node, '\n\n她停顿了一下，又接着说：「还有一件事……我晚点再告诉你。」', fresh: false);
   }
 
   @override
@@ -724,18 +1009,20 @@ class PreviewTavern implements Tavern, TavernPreview {
     final node = _Node(_id('n'), parent, TavernRole.character, c.name, '', _clock());
     chat.add(node);
     chat.chosen[parent] = node.id;
-    return _stream(chat, node, text, started: true);
+    return _stream(chat, node, text, fresh: true);
   }
 
-  Stream<TavernEvent> _stream(_Chat chat, _Node node, String text, {required bool started}) {
+  /// [fresh]: a new reply (it may think first); else one continued, which
+  /// starts, as the engine's do, from what it already says.
+  Stream<TavernEvent> _stream(_Chat chat, _Node node, String text, {required bool fresh}) {
     final out = StreamController<TavernEvent>();
     _running[chat.id] = out;
     var stopped = false;
     out.onCancel = () => stopped = true;
     unawaited(() async {
-      if (started) out.add(TavernTurnStarted(chat.message(node)));
+      out.add(TavernTurnStarted(chat.message(node)));
       chat.touch(_clock());
-      if (_thinking && started) {
+      if (_thinking && fresh) {
         for (final piece in _pieces(_sampleReasoning)) {
           await Future<void>.delayed(tick);
           if (stopped || out.isClosed) break;
@@ -1320,6 +1607,119 @@ class PreviewTavern implements Tavern, TavernPreview {
     if (_defaultPreset == presetId) _defaultPreset = null;
     _chatPresets.removeWhere((_, id) => id == presetId);
     _presetsChanged.add(null);
+  }
+
+  /// Global helper scripts, kept in memory as their tree; never run here.
+  final _scriptTree = <Map<String, Object?>>[];
+  final _scriptsChanged = StreamController<void>.broadcast();
+  var _scriptCount = 0;
+
+  List<TavernScriptLibraryEntry> _scriptEntries() => [for (final e in _scriptTree) TavernScriptLibraryEntry(e)];
+
+  /// The item [id] in [nodes] or under them, with the list it is in.
+  (List<Map<String, Object?>>, Map<String, Object?>)? _scriptItem(String id, List<Map<String, Object?>> nodes) {
+    for (final node in nodes) {
+      if (node['id'] == id) return (nodes, node);
+      if (node['type'] != 'folder') continue;
+      if (_scriptItem(id, _scriptChildren(node)) case final found?) return found;
+    }
+    return null;
+  }
+
+  static List<Map<String, Object?>> _scriptChildren(Map<String, Object?> folder) =>
+      (folder['scripts'] ??= <Map<String, Object?>>[]) as List<Map<String, Object?>>;
+
+  @override
+  Future<List<TavernScriptLibraryEntry>> listGlobalScripts() async => _scriptEntries();
+
+  @override
+  Stream<List<TavernScriptLibraryEntry>> watchGlobalScripts() async* {
+    yield _scriptEntries();
+    await for (final _ in _scriptsChanged.stream) {
+      yield _scriptEntries();
+    }
+  }
+
+  /// One script, one folder or a whole tree; each item gets an id of its own.
+  @override
+  Future<List<TavernScriptLibraryEntry>> importGlobalScripts(String text) async {
+    final json = jsonDecode(text);
+    Map<String, Object?> own(Object? node) {
+      final item = Map<String, Object?>.of(node! as Map<String, Object?>);
+      if (item['id'] is! String || _scriptItem(item['id']! as String, _scriptTree) != null) {
+        item['id'] = 'script-${_scriptCount++}';
+      }
+      if (item['type'] == 'folder') item['scripts'] = [for (final child in item['scripts']! as List) own(child)];
+      return item;
+    }
+
+    final added = [
+      for (final node in json is List ? json : [json]) own(node),
+    ];
+    _scriptTree.addAll(added);
+    _scriptsChanged.add(null);
+    return [for (final e in added) TavernScriptLibraryEntry(e)];
+  }
+
+  @override
+  Future<TavernScriptLibraryEntry> setGlobalScriptEnabled(String id, bool enabled) async {
+    final (_, item) = _scriptItem(id, _scriptTree)!;
+    item['enabled'] = enabled;
+    _scriptsChanged.add(null);
+    return TavernScriptLibraryEntry(item);
+  }
+
+  @override
+  Future<void> setGlobalScriptOrder(List<String> ids, {String? folderId}) async {
+    final list = folderId == null ? _scriptTree : _scriptChildren(_scriptItem(folderId, _scriptTree)!.$2);
+    final byId = {for (final e in list) e['id']: e};
+    list
+      ..clear()
+      ..addAll([for (final id in ids) byId[id]!]);
+    _scriptsChanged.add(null);
+  }
+
+  @override
+  Future<void> deleteGlobalScript(String id) async {
+    final (list, item) = _scriptItem(id, _scriptTree)!;
+    list.remove(item);
+    _scriptsChanged.add(null);
+  }
+
+  @override
+  Future<String> exportGlobalScripts({String? id}) async =>
+      jsonEncode(id == null ? _scriptTree : _scriptItem(id, _scriptTree)!.$2);
+
+  /// The global scripts that are on; the preview keeps no preset or card ones.
+  @override
+  Future<TavernChatScripts> chatScripts(String chatId, {String? characterId}) async {
+    final out = <TavernRunnableScript>[];
+    void visit(List<Map<String, Object?>> nodes) {
+      for (final node in nodes) {
+        if (node['type'] == 'folder') {
+          if (node['enabled'] != false) visit(_scriptChildren(node));
+        } else if (node['enabled'] == true && '${node['content'] ?? ''}'.trim().isNotEmpty) {
+          out.add(
+            TavernRunnableScript(
+              owner: TavernScriptOwner(kind: TavernScriptOwnerKind.global, scriptId: node['id']! as String),
+              name: '${node['name'] ?? ''}',
+              content: node['content']! as String,
+            ),
+          );
+        }
+      }
+    }
+
+    visit(_scriptTree);
+    return TavernChatScripts(chatId: chatId, characterId: characterId, scripts: out);
+  }
+
+  @override
+  Stream<TavernChatScripts> watchChatScripts(String chatId, {String? characterId}) async* {
+    yield await chatScripts(chatId, characterId: characterId);
+    await for (final _ in _scriptsChanged.stream) {
+      yield await chatScripts(chatId, characterId: characterId);
+    }
   }
 
   /// The preview files no import reports.
@@ -1994,6 +2394,88 @@ class _PreviewScripts implements TavernScriptBridge {
     TavernJsonObject data, {
     String? expectedVersion,
   }) => _no('replaceCharacterData');
+
+  @override
+  Future<TavernMvuInitialization> setMvuEnabled(String contextId, bool enabled) => _no('setMvuEnabled');
+
+  @override
+  Future<TavernMvuParseResult> parseMvuMessage(String contextId, String message, TavernJsonObject previousData) =>
+      _no('parseMvuMessage');
+
+  @override
+  Future<TavernScriptCharacterAvatarSnapshot> readCharacterAvatar(String contextId, String characterId) =>
+      _no('readCharacterAvatar');
+
+  @override
+  Future<TavernScriptCharacterAvatarSnapshot> replaceCharacterAvatar(
+    String contextId,
+    String characterId,
+    Uint8List bytes, {
+    required String expectedVersion,
+  }) => _no('replaceCharacterAvatar');
+
+  @override
+  Future<TavernScriptWorldInfoSettingsSnapshot> updateWorldInfoSettings(
+    String contextId,
+    TavernJsonObject patch, {
+    String? expectedVersion,
+  }) => _no('updateWorldInfoSettings');
+
+  @override
+  Future<TavernScriptButtonsSnapshot> replaceScriptButtons(
+    String contextId,
+    List<TavernScriptButton> buttons, {
+    String? expectedVersion,
+  }) => _no('replaceScriptButtons');
+
+  @override
+  Future<TavernScriptBookDirectorySnapshot> getBookDirectory(String contextId) => _no('getBookDirectory');
+
+  @override
+  Future<TavernScriptBookRef> resolveBook(String contextId, String nameOrHandle) => _no('resolveBook');
+
+  @override
+  Future<TavernScriptBookSnapshot> createBook(String contextId, String name, TavernJsonObject raw) => _no('createBook');
+
+  @override
+  Future<void> deleteBook(String contextId, TavernScriptBookRef ref, {required String expectedVersion}) =>
+      _no('deleteBook');
+
+  @override
+  Future<TavernScriptBookBindingsSnapshot> readBookBindings(String contextId, TavernScriptBookBindingsTarget target) =>
+      _no('readBookBindings');
+
+  @override
+  Future<TavernScriptBookBindingsSnapshot> updateBookBindings(
+    String contextId,
+    TavernScriptBookBindingsEdit edit, {
+    required String expectedVersion,
+  }) => _no('updateBookBindings');
+
+  @override
+  Future<TavernScriptPresetSnapshot> readPreset(String contextId, TavernScriptPresetRef ref) => _no('readPreset');
+
+  @override
+  Future<TavernScriptPresetSnapshot> replacePreset(
+    String contextId,
+    TavernScriptPresetRef ref,
+    TavernJsonObject raw, {
+    required String expectedVersion,
+  }) => _no('replacePreset');
+
+  @override
+  Future<TavernScriptRegexWriteSnapshot> readTavernRegexesForWrite(
+    String contextId,
+    TavernScriptRegexWriteTarget target,
+  ) => _no('readTavernRegexesForWrite');
+
+  @override
+  Future<TavernScriptRegexWriteSnapshot> replaceTavernRegexes(
+    String contextId,
+    TavernScriptRegexWriteTarget target,
+    List<TavernScriptRegexWriteItem> items, {
+    required String expectedVersion,
+  }) => _no('replaceTavernRegexes');
 
   @override
   Future<List<TavernScriptBookBinding>> getContextBooks(String contextId) => _no('getContextBooks');

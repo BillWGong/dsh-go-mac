@@ -212,6 +212,9 @@ class UpdateEndpoint {
   /// Sent with the request (the beta channel's token). Never printed.
   final Map<String, String> headers;
 
+  /// A public accelerator, not our own feed or GitHub itself.
+  bool get isAccelerator => mirrorId != null && mirrorId != UpdateMirror.github.id;
+
   @override
   String toString() => '$id <$url>';
 }

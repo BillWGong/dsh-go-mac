@@ -9,7 +9,7 @@ import 'dart:typed_data';
 
 import 'package:dsh_tavern/dsh_tavern.dart';
 
-class DeferredTavern implements Tavern {
+class DeferredTavern implements Tavern, TavernSPresetPageLifecycle {
   DeferredTavern(Future<Tavern> opening) {
     _ready = opening.then((tavern) {
       _open = tavern;
@@ -117,11 +117,262 @@ class DeferredTavern implements Tavern {
       (await _ready).exportChat(chatId, fileName: fileName);
 
   @override
+  Future<List<TavernDeepSeekSession>> inspectDeepSeekExport(String zipPath) async =>
+      (await _ready).inspectDeepSeekExport(zipPath);
+
+  @override
+  Future<List<TavernDeepSeekImported>> importDeepSeekSessions(String zipPath, List<String> sessionIds) async =>
+      (await _ready).importDeepSeekSessions(zipPath, sessionIds);
+
+  @override
   Future<void> deleteChat(String chatId) async => (await _ready).deleteChat(chatId);
 
   @override
   Future<List<TavernMessage>> path(String chatId, {int limit = 60, String? beforeNodeId}) async =>
       (await _ready).path(chatId, limit: limit, beforeNodeId: beforeNodeId);
+
+  @override
+  Future<List<TavernPathUsage>> pathUsage(String chatId) async => (await _ready).pathUsage(chatId);
+
+  @override
+  Future<TavernCastImportResult> importDshgoCastMember(
+    TavernCastSource source,
+    String localCastId, {
+    required String operationId,
+    String? domainId,
+  }) async => (await _ready).importDshgoCastMember(source, localCastId, operationId: operationId, domainId: domainId);
+
+  @override
+  Future<TavernCastImportResult?> readDshgoCastImport(String domainId, String operationId) async =>
+      (await _ready).readDshgoCastImport(domainId, operationId);
+
+  @override
+  Future<TavernGameplayExportPreview> previewGameplayExport(TavernGameplayExportRequest request) async =>
+      (await _ready).previewGameplayExport(request);
+
+  @override
+  Future<Uint8List> exportCharacterWithPacks(
+    TavernGameplayExportRequest request, {
+    required String expectedPreviewId,
+  }) async => (await _ready).exportCharacterWithPacks(request, expectedPreviewId: expectedPreviewId);
+
+  @override
+  Future<Uint8List> exportGameplayPackFromDraft(
+    TavernGameplayExportRequest request, {
+    required String expectedPreviewId,
+  }) async => (await _ready).exportGameplayPackFromDraft(request, expectedPreviewId: expectedPreviewId);
+
+  @override
+  Future<TavernPackScopeSnapshot> readGameplayBindings(TavernPackScopeTarget scope) async =>
+      (await _ready).readGameplayBindings(scope);
+
+  @override
+  Future<TavernPackBindingReceipt> updateGameplayBindings(
+    TavernPackScopeTarget scope, {
+    required TavernGameplayRevision expected,
+    required String operationId,
+    required List<TavernPackBindingEdit> edits,
+  }) async => (await _ready).updateGameplayBindings(scope, expected: expected, operationId: operationId, edits: edits);
+
+  @override
+  Future<TavernGameplayResolution> resolveGameplayConfig(
+    TavernGameplayContext context, {
+    List<TavernPackScopePreview> proposedScopes = const [],
+    bool validateCurrentState = false,
+  }) async => (await _ready).resolveGameplayConfig(
+    context,
+    proposedScopes: proposedScopes,
+    validateCurrentState: validateCurrentState,
+  );
+
+  @override
+  Future<TavernPackImportResult> importGameplayPack(Uint8List bytes) async => (await _ready).importGameplayPack(bytes);
+
+  @override
+  Future<List<TavernPackVersion>> listGameplayPacks({bool includeRemoved = false}) async =>
+      (await _ready).listGameplayPacks(includeRemoved: includeRemoved);
+
+  @override
+  Future<TavernPackVersion?> readGameplayPack(TavernPackVersionRef ref) async => (await _ready).readGameplayPack(ref);
+
+  @override
+  Future<TavernPackResource?> readGameplayPackResource(TavernPackVersionRef ref, String localId) async =>
+      (await _ready).readGameplayPackResource(ref, localId);
+
+  @override
+  Future<Uint8List> exportInstalledGameplayPack(TavernPackVersionRef ref) async =>
+      (await _ready).exportInstalledGameplayPack(ref);
+
+  @override
+  Future<TavernPackRemovalReceipt> removeGameplayPackVersion(
+    TavernPackVersionRef ref, {
+    required TavernGameplayRevision expected,
+    required String operationId,
+  }) async => (await _ready).removeGameplayPackVersion(ref, expected: expected, operationId: operationId);
+
+  @override
+  Future<TavernAuthoringDraft> createAuthoringDraft(List<TavernAuthoringTarget> targets) async =>
+      (await _ready).createAuthoringDraft(targets);
+
+  @override
+  Future<TavernAuthoringDraft?> readAuthoringDraft(String draftId) async => (await _ready).readAuthoringDraft(draftId);
+
+  /// Returned at once with its id; the render itself runs once the engine is open.
+  @override
+  TavernAuthoringTask<TavernAuthoringRenderResult> renderAuthoringDraft(
+    TavernAuthoringRenderRequest request, {
+    required TavernAuthoringPreviewHost host,
+  }) => _DeferredTask(request.requestId, _ready.then((t) => t.renderAuthoringDraft(request, host: host)));
+
+  /// Returned at once with its id; the preview itself runs once the engine is open.
+  @override
+  TavernAuthoringTask<TavernAuthoringPromptPreview> previewAuthoringPrompt(
+    TavernAuthoringPromptRequest request, {
+    TavernAuthoringPromptHost? host,
+  }) => _DeferredTask(request.requestId, _ready.then((t) => t.previewAuthoringPrompt(request, host: host)));
+
+  /// Returned at once with its id; the trial itself runs once the engine is open.
+  @override
+  TavernAuthoringSimulationTask simulateAuthoringDraft(TavernAuthoringSimulationRequest request) =>
+      _DeferredSimulation(request, _ready.then((t) => t.simulateAuthoringDraft(request)));
+
+  /// Returned at once with its id; the run itself starts once the engine is open.
+  @override
+  TavernAuthoringRun startAuthoringRun(
+    TavernAuthoringRunRequest request, {
+    TavernAuthoringPromptHost? promptHost,
+    TavernAuthoringPreviewHost? renderHost,
+  }) => _DeferredAuthoringRun(
+    request.runId,
+    _ready.then((t) => t.startAuthoringRun(request, promptHost: promptHost, renderHost: renderHost)),
+  );
+
+  @override
+  Future<TavernAuthoringRunSnapshot?> readAuthoringRun(String runId) async => (await _ready).readAuthoringRun(runId);
+
+  @override
+  Future<List<TavernAuthoringRunSummary>> listAuthoringRuns({
+    String? draftId,
+    int limit = 30,
+    String? beforeRunId,
+  }) async => (await _ready).listAuthoringRuns(draftId: draftId, limit: limit, beforeRunId: beforeRunId);
+
+  @override
+  Future<TavernAuthoringToolReceipt?> readAuthoringToolReceipt(String runId, String receiptId) async =>
+      (await _ready).readAuthoringToolReceipt(runId, receiptId);
+
+  @override
+  Future<void> cancelAuthoringRun(String runId) async => (await _ready).cancelAuthoringRun(runId);
+
+  @override
+  Future<TavernAuthoringDraft> createAuthoringSeed(TavernAuthoringSeedInput input) async =>
+      (await _ready).createAuthoringSeed(input);
+
+  @override
+  Future<TavernAuthoringSaveAsReceipt> saveAuthoringAsNew(
+    String draftId, {
+    required int draftRevision,
+    required String physicalResourceId,
+    required List<String> changeIds,
+    required String operationId,
+    required TavernAuthoringMediaSelection media,
+    String? domainId,
+  }) async => (await _ready).saveAuthoringAsNew(
+    draftId,
+    draftRevision: draftRevision,
+    physicalResourceId: physicalResourceId,
+    changeIds: changeIds,
+    operationId: operationId,
+    media: media,
+    domainId: domainId,
+  );
+
+  @override
+  Future<TavernAuthoringReceipt> applyAuthoringChanges(
+    String draftId, {
+    required int draftRevision,
+    required String physicalResourceId,
+    required List<String> changeIds,
+    required TavernAuthorityRevision expectedAuthorityRevision,
+    required String operationId,
+  }) async => (await _ready).applyAuthoringChanges(
+    draftId,
+    draftRevision: draftRevision,
+    physicalResourceId: physicalResourceId,
+    changeIds: changeIds,
+    expectedAuthorityRevision: expectedAuthorityRevision,
+    operationId: operationId,
+  );
+
+  @override
+  Future<TavernAuthoringOperation?> readAuthoringOperation(String operationId, {required String domainId}) async =>
+      (await _ready).readAuthoringOperation(operationId, domainId: domainId);
+
+  @override
+  Future<List<TavernAuthoringRevisionSummary>> listAuthoringRevisions(String physicalResourceId) async =>
+      (await _ready).listAuthoringRevisions(physicalResourceId);
+
+  @override
+  Future<TavernAuthoringReceipt> restoreAuthoringRevision(
+    String physicalResourceId, {
+    required TavernAuthorityRevision revision,
+    required TavernAuthorityRevision expectedAuthorityRevision,
+    required String operationId,
+  }) async => (await _ready).restoreAuthoringRevision(
+    physicalResourceId,
+    revision: revision,
+    expectedAuthorityRevision: expectedAuthorityRevision,
+    operationId: operationId,
+  );
+
+  @override
+  Future<List<TavernAuthoringDraftSummary>> listAuthoringDrafts() async => (await _ready).listAuthoringDrafts();
+
+  @override
+  Future<TavernAuthoringDraft> editAuthoringDraft(
+    String draftId, {
+    required int draftRevision,
+    required List<TavernAuthoringChange> changes,
+  }) async => (await _ready).editAuthoringDraft(draftId, draftRevision: draftRevision, changes: changes);
+
+  @override
+  Future<TavernAuthoringDraft> rebaseAuthoringDraft(
+    String draftId, {
+    required int draftRevision,
+    required List<TavernAuthoringChange> changes,
+  }) async => (await _ready).rebaseAuthoringDraft(draftId, draftRevision: draftRevision, changes: changes);
+
+  @override
+  Future<void> deleteAuthoringDraft(String draftId, {required int draftRevision}) async =>
+      (await _ready).deleteAuthoringDraft(draftId, draftRevision: draftRevision);
+
+  @override
+  Future<TavernAuthoringPreview> previewAuthoringDraft(
+    String draftId, {
+    required int draftRevision,
+    required List<String> changeIds,
+  }) async => (await _ready).previewAuthoringDraft(draftId, draftRevision: draftRevision, changeIds: changeIds);
+
+  @override
+  Future<TavernAuthoringRegexTest> testAuthoringRegex(
+    String draftId, {
+    required int draftRevision,
+    required List<String> changeIds,
+    required String physicalResourceId,
+    required String scriptPath,
+    required String text,
+  }) async => (await _ready).testAuthoringRegex(
+    draftId,
+    draftRevision: draftRevision,
+    changeIds: changeIds,
+    physicalResourceId: physicalResourceId,
+    scriptPath: scriptPath,
+    text: text,
+  );
+
+  @override
+  Future<List<TavernToolTurnSummary>> recentToolTurns(String chatId, {int limit = 20}) async =>
+      (await _ready).recentToolTurns(chatId, limit: limit);
 
   @override
   Stream<void> pathChanges(String chatId) => _stream((t) => t.pathChanges(chatId));
@@ -237,6 +488,12 @@ class DeferredTavern implements Tavern {
   @override
   void stop(String chatId) => _open?.stop(chatId);
 
+  /// A chat's canvas document went: the open engine forgets its page state.
+  @override
+  void resetSPresetPage(String chatId) {
+    if (_open case final TavernSPresetPageLifecycle page) page.resetSPresetPage(chatId);
+  }
+
   @override
   Future<void> selectSibling(String chatId, String nodeId, int index) async =>
       (await _ready).selectSibling(chatId, nodeId, index);
@@ -328,6 +585,78 @@ class DeferredTavern implements Tavern {
   Future<TavernTurnInspection?> inspectTurn(String chatId, {String? nodeId}) async =>
       (await _ready).inspectTurn(chatId, nodeId: nodeId);
 
+  // Stage one's tools: what the caller hands over is taken as it is at the
+  // call, before the tavern opens (STAGE1-APP-INTEGRATION §10.1).
+
+  @override
+  Future<TavernToolTurnSnapshot?> readToolTurn(String logicalTurnId) async =>
+      (await _ready).readToolTurn(logicalTurnId);
+
+  @override
+  Future<TavernToolReceipt?> readToolReceipt(String executionId) async => (await _ready).readToolReceipt(executionId);
+
+  @override
+  Future<TavernToolReceipt> rollDice(
+    String chatId, {
+    required String actionId,
+    required String dice,
+    String? label,
+    int? target,
+    String? expectedNodeId,
+  }) async => (await _ready).rollDice(
+    chatId,
+    actionId: actionId,
+    dice: dice,
+    label: label,
+    target: target,
+    expectedNodeId: expectedNodeId,
+  );
+
+  @override
+  Future<TavernMemoryDecisionReceipt> resolveMemoryProposal(
+    String proposalId, {
+    required String decisionId,
+    required int expectedVersion,
+    required TavernMemoryDecision decision,
+    required TavernToolContextAnchor expectedContextAnchor,
+  }) {
+    // The anchor as it was when clicked, apart from the caller's object.
+    final anchor = TavernToolContextAnchor.fromJson(expectedContextAnchor.toJson());
+    return _ready.then(
+      (t) => t.resolveMemoryProposal(
+        proposalId,
+        decisionId: decisionId,
+        expectedVersion: expectedVersion,
+        decision: decision,
+        expectedContextAnchor: anchor,
+      ),
+    );
+  }
+
+  @override
+  Future<TavernToolPolicySnapshot> readToolPolicy({String? chatId}) async =>
+      (await _ready).readToolPolicy(chatId: chatId);
+
+  @override
+  Future<TavernToolPolicyWriteResult> setToolPolicy(Map<String, Object?> patch, {String? chatId}) {
+    final Map<String, Object?> held;
+    try {
+      held = _held(patch, 'setToolPolicy')! as Map<String, Object?>;
+    } on TavernScriptException catch (e) {
+      return Future.error(
+        TavernToolException(
+          code: TavernToolErrorCode.invalidArgument,
+          operation: 'setToolPolicy',
+          message: e.message,
+          committed: false,
+          chatId: chatId,
+          fieldPath: 'toolPolicy',
+        ),
+      );
+    }
+    return _ready.then((t) => t.setToolPolicy(held, chatId: chatId));
+  }
+
   @override
   void configure(TavernModelConfig config) {
     _config = config;
@@ -402,6 +731,40 @@ class DeferredTavern implements Tavern {
 
   @override
   Future<void> deletePreset(String presetId) async => (await _ready).deletePreset(presetId);
+
+  @override
+  Future<List<TavernScriptLibraryEntry>> listGlobalScripts() async => (await _ready).listGlobalScripts();
+
+  @override
+  Stream<List<TavernScriptLibraryEntry>> watchGlobalScripts() => _stream((t) => t.watchGlobalScripts());
+
+  @override
+  Future<List<TavernScriptLibraryEntry>> importGlobalScripts(String text) async =>
+      (await _ready).importGlobalScripts(text);
+
+  @override
+  Future<TavernScriptLibraryEntry> setGlobalScriptEnabled(String id, bool enabled) async =>
+      (await _ready).setGlobalScriptEnabled(id, enabled);
+
+  @override
+  Future<void> setGlobalScriptOrder(List<String> ids, {String? folderId}) async {
+    final order = List.of(ids);
+    return (await _ready).setGlobalScriptOrder(order, folderId: folderId);
+  }
+
+  @override
+  Future<void> deleteGlobalScript(String id) async => (await _ready).deleteGlobalScript(id);
+
+  @override
+  Future<String> exportGlobalScripts({String? id}) async => (await _ready).exportGlobalScripts(id: id);
+
+  @override
+  Future<TavernChatScripts> chatScripts(String chatId, {String? characterId}) async =>
+      (await _ready).chatScripts(chatId, characterId: characterId);
+
+  @override
+  Stream<TavernChatScripts> watchChatScripts(String chatId, {String? characterId}) =>
+      _stream((t) => t.watchChatScripts(chatId, characterId: characterId));
 
   @override
   Future<List<TavernRegexScript>> listRegexScripts() async => (await _ready).listRegexScripts();
@@ -511,7 +874,7 @@ class DeferredTavern implements Tavern {
 /// here and the call waits for the engine. The latest host reaches the
 /// engine when it opens. Until then nothing is claimed: no methods, no
 /// scopes.
-class _DeferredScripts implements TavernScriptBridge {
+class _DeferredScripts implements TavernScriptBridge, TavernHelperGenerationControl {
   _DeferredScripts(this._tavern) {
     unawaited(
       _tavern._ready.then((t) {
@@ -673,6 +1036,36 @@ class _DeferredScripts implements TavernScriptBridge {
   @override
   bool stopGenerationById(String generationId) => _tavern._open?.scripts.stopGenerationById(generationId) ?? false;
 
+  // 酒馆助手's generations, shared by every page of the engine; none before
+  // it opens.
+  TavernHelperGenerationControl? get _control => switch (_tavern._open?.scripts) {
+    final TavernHelperGenerationControl c => c,
+    _ => null,
+  };
+
+  @override
+  TavernHelperGenerationControlState get helperGenerationState =>
+      _control?.helperGenerationState ??
+      TavernHelperGenerationControlState(activeIds: const [], nonSilentIds: const []);
+
+  @override
+  Stream<TavernHelperGenerationControlState> watchHelperGenerations() => Stream.fromFuture(_tavern._ready).asyncExpand(
+    (t) => switch (t.scripts) {
+      final TavernHelperGenerationControl c => c.watchHelperGenerations(),
+      _ => const Stream.empty(),
+    },
+  );
+
+  @override
+  Future<bool> stopHelperGenerationById(String generationId) async =>
+      await _control?.stopHelperGenerationById(generationId) ?? false;
+
+  @override
+  Future<bool> stopAllHelperGenerations() async => await _control?.stopAllHelperGenerations() ?? true;
+
+  @override
+  Future<int> stopNonSilentHelperGenerations() async => await _control?.stopNonSilentHelperGenerations() ?? 0;
+
   @override
   Future<List<TavernScriptRegex>> getTavernRegexes(String contextId, TavernScriptRegexQuery query) =>
       _call((b) => b.getTavernRegexes(contextId, query));
@@ -763,6 +1156,93 @@ class _DeferredScripts implements TavernScriptBridge {
   }
 
   @override
+  Future<TavernMvuInitialization> setMvuEnabled(String contextId, bool enabled) =>
+      _call((b) => b.setMvuEnabled(contextId, enabled));
+
+  @override
+  Future<TavernMvuParseResult> parseMvuMessage(String contextId, String message, TavernJsonObject previousData) =>
+      _call((b) => b.parseMvuMessage(contextId, message, previousData));
+
+  @override
+  Future<TavernScriptCharacterAvatarSnapshot> readCharacterAvatar(String contextId, String characterId) =>
+      _call((b) => b.readCharacterAvatar(contextId, characterId));
+
+  @override
+  Future<TavernScriptCharacterAvatarSnapshot> replaceCharacterAvatar(
+    String contextId,
+    String characterId,
+    Uint8List bytes, {
+    required String expectedVersion,
+  }) => _call((b) => b.replaceCharacterAvatar(contextId, characterId, bytes, expectedVersion: expectedVersion));
+
+  @override
+  Future<TavernScriptWorldInfoSettingsSnapshot> updateWorldInfoSettings(
+    String contextId,
+    TavernJsonObject patch, {
+    String? expectedVersion,
+  }) => _call((b) => b.updateWorldInfoSettings(contextId, patch, expectedVersion: expectedVersion));
+
+  @override
+  Future<TavernScriptButtonsSnapshot> replaceScriptButtons(
+    String contextId,
+    List<TavernScriptButton> buttons, {
+    String? expectedVersion,
+  }) => _call((b) => b.replaceScriptButtons(contextId, buttons, expectedVersion: expectedVersion));
+
+  @override
+  Future<TavernScriptBookDirectorySnapshot> getBookDirectory(String contextId) =>
+      _call((b) => b.getBookDirectory(contextId));
+
+  @override
+  Future<TavernScriptBookRef> resolveBook(String contextId, String nameOrHandle) =>
+      _call((b) => b.resolveBook(contextId, nameOrHandle));
+
+  @override
+  Future<TavernScriptBookSnapshot> createBook(String contextId, String name, TavernJsonObject raw) =>
+      _call((b) => b.createBook(contextId, name, raw));
+
+  @override
+  Future<void> deleteBook(String contextId, TavernScriptBookRef ref, {required String expectedVersion}) =>
+      _call((b) => b.deleteBook(contextId, ref, expectedVersion: expectedVersion));
+
+  @override
+  Future<TavernScriptBookBindingsSnapshot> readBookBindings(String contextId, TavernScriptBookBindingsTarget target) =>
+      _call((b) => b.readBookBindings(contextId, target));
+
+  @override
+  Future<TavernScriptBookBindingsSnapshot> updateBookBindings(
+    String contextId,
+    TavernScriptBookBindingsEdit edit, {
+    required String expectedVersion,
+  }) => _call((b) => b.updateBookBindings(contextId, edit, expectedVersion: expectedVersion));
+
+  @override
+  Future<TavernScriptPresetSnapshot> readPreset(String contextId, TavernScriptPresetRef ref) =>
+      _call((b) => b.readPreset(contextId, ref));
+
+  @override
+  Future<TavernScriptPresetSnapshot> replacePreset(
+    String contextId,
+    TavernScriptPresetRef ref,
+    TavernJsonObject raw, {
+    required String expectedVersion,
+  }) => _call((b) => b.replacePreset(contextId, ref, raw, expectedVersion: expectedVersion));
+
+  @override
+  Future<TavernScriptRegexWriteSnapshot> readTavernRegexesForWrite(
+    String contextId,
+    TavernScriptRegexWriteTarget target,
+  ) => _call((b) => b.readTavernRegexesForWrite(contextId, target));
+
+  @override
+  Future<TavernScriptRegexWriteSnapshot> replaceTavernRegexes(
+    String contextId,
+    TavernScriptRegexWriteTarget target,
+    List<TavernScriptRegexWriteItem> items, {
+    required String expectedVersion,
+  }) => _call((b) => b.replaceTavernRegexes(contextId, target, items, expectedVersion: expectedVersion));
+
+  @override
   Future<List<TavernScriptBookBinding>> getContextBooks(String contextId) => _call((b) => b.getContextBooks(contextId));
 
   @override
@@ -813,4 +1293,78 @@ Object? _held(Object? value, String operation, [Set<Object>? seen]) {
   } finally {
     active.remove(value);
   }
+}
+
+/// An authoring run asked for before the engine opened: its id now, the rest
+/// from the engine's own run once there is one.
+class _DeferredAuthoringRun implements TavernAuthoringRun {
+  _DeferredAuthoringRun(this.runId, this._run);
+
+  @override
+  final String runId;
+  final Future<TavernAuthoringRun> _run;
+
+  @override
+  Stream<TavernAuthoringRunEvent> get events => Stream.fromFuture(_run).asyncExpand((run) => run.events);
+
+  @override
+  Future<TavernAuthoringRunSnapshot> get result => _run.then((run) => run.result);
+
+  @override
+  Future<void> cancel() async => (await _run).cancel();
+}
+
+/// An authoring task asked for before the engine opened: its id now, its
+/// result and cancellation from the engine's own task once there is one.
+class _DeferredTask<T> implements TavernAuthoringTask<T> {
+  _DeferredTask(this.requestId, this._task);
+
+  @override
+  final String requestId;
+  final Future<TavernAuthoringTask<T>> _task;
+
+  @override
+  Future<T> get result => _task.then((task) => task.result);
+
+  @override
+  Future<void> cancel() async => (await _task).cancel();
+}
+
+/// A trial asked for before the engine opened: until its task is there, the
+/// view says that nothing has run yet.
+class _DeferredSimulation implements TavernAuthoringSimulationTask {
+  _DeferredSimulation(this._request, this._task) {
+    unawaited(_task.then((task) => _started = task, onError: (Object _) => null));
+  }
+
+  final TavernAuthoringSimulationRequest _request;
+  final Future<TavernAuthoringSimulationTask> _task;
+  TavernAuthoringSimulationTask? _started;
+
+  @override
+  String get requestId => _request.requestId;
+
+  @override
+  Future<TavernAuthoringSimulationResult> get result => _task.then((task) => task.result);
+
+  @override
+  Future<void> cancel() async => (await _task).cancel();
+
+  @override
+  TavernAuthoringSimulationResult get view =>
+      _started?.view ??
+      TavernAuthoringSimulationResult(
+        requestId: _request.requestId,
+        captureId: '',
+        draftId: _request.draftId,
+        draftRevision: _request.draftRevision,
+        changeIds: _request.changeIds,
+        status: TavernAuthoringSimulationStatus.running,
+        origin: const {},
+        turns: const [],
+        requests: const [],
+        usage: const {},
+        cleanup: const {},
+        issues: const [],
+      );
 }

@@ -22,6 +22,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../runtime/background_protection.dart';
 import '../runtime/runtime_bridge.dart';
 import 'official_dsh.dart';
 import 'official_proxy.dart';
@@ -979,6 +980,37 @@ whenToUse: 用户在 DSH Go Mac 上遇到连接、引擎、手机连接或更新
   Future<List<String>> logs({int lines = 500}) async {
     if (_logs.length <= lines) return List<String>.of(_logs);
     return _logs.sublist(_logs.length - lines);
+  }
+
+  // macOS 没有移动端那套后台保活 / 提醒权限 / 重开 App：给出明确的“不支持”，
+  // 而不是让调用方撞上 MissingPluginException。
+
+  @override
+  Future<String?> reminderAccess() async => null;
+
+  @override
+  Future<BackgroundProtection?> backgroundProtection() async => null;
+
+  @override
+  Future<BackgroundProtection?> setBackgroundProtection({
+    bool? audioEnabled,
+    bool? locationEnabled,
+    bool? taskEnabled,
+  }) async => null;
+
+  @override
+  Future<bool> openBackgroundProtectionSettings() async => false;
+
+  @override
+  Future<void> reopenApp() async {}
+
+  @override
+  Future<void> setTurnRunning(bool running) async {}
+
+  @override
+  Future<void> resetAndReinstall({ResetKeep keep = const ResetKeep()}) async {
+    await reset(keep: keep);
+    await install();
   }
 
   @override

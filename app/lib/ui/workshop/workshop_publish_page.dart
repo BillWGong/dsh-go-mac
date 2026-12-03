@@ -4,7 +4,7 @@
 // A form page (docs/design/page-design.md §1 D) that is a different step
 // depending on what the state layer says, in this order:
 //
-//   the workshop is not taking submissions → sign in to the forum →
+//   the workshop is not taking submissions → sign in with GitHub →
 //   the credential disclosure → is there an unfinished submission? →
 //   pick a source → fill in the form → look at what was packed, tick the
 //   rights box → sending → the result
@@ -20,11 +20,11 @@
 // worded as cancelling.
 
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../forum/forum_auth.dart';
 import '../../l10n/l10n.dart';
 import '../../state/attachments.dart' show formatBytes;
 import '../../state/workshop_auth_state.dart';
@@ -37,15 +37,16 @@ import '../common/brief_notice.dart';
 import '../common/discard_guard.dart';
 import '../common/empty_view.dart';
 import '../common/list_page_row.dart';
-import '../forum/forum_account_sheet.dart' show showForumAccountSheet;
 import '../settings/settings_widgets.dart' show SettingsSection;
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
+import 'workshop_auto_cover.dart';
 import 'workshop_disclosure.dart';
 import 'workshop_publish_form.dart';
 import 'workshop_publish_preview.dart';
 import 'workshop_publish_recovery.dart';
 import 'workshop_publish_text.dart';
+import 'workshop_sign_in.dart';
 import 'workshop_text.dart';
 import 'workshop_widgets.dart';
 
@@ -68,6 +69,10 @@ enum _Step {
 
 class WorkshopPublishPage extends ConsumerStatefulWidget {
   const WorkshopPublishPage({super.key});
+
+  /// Returns true when the result page asks to open My uploads.
+  static Future<bool?> open(BuildContext context) =>
+      Navigator.of(context).push(MaterialPageRoute<bool>(builder: (_) => const WorkshopPublishPage()));
 
   @override
   ConsumerState<WorkshopPublishPage> createState() => _WorkshopPublishPageState();
@@ -96,9 +101,9 @@ class _WorkshopPublishPageState extends ConsumerState<WorkshopPublishPage> {
   /// How many times this visit asked again about an unknown result.
   int _rechecks = 0;
 
-  /// The companion cover the person picked, kept for its thumbnail. Only
-  /// drawn while its input is the one the state layer has ([_coverOf]).
+  /// Drawn only while its input is the one the state layer has ([_coverOf]).
   WorkshopCover? _cover;
+  bool _autoCoverPending = false;
 
   /// The let-go offer whose dialog was already shown, so one offer asks once.
   WorkshopPendingAbandonOffer? _letGoAsked;
@@ -128,7 +133,7 @@ class _WorkshopPublishPageState extends ConsumerState<WorkshopPublishPage> {
       access.capabilities != null &&
       access.signedIn &&
       access.disclosureAccepted &&
-      access.forumUserId != null;
+      access.accountId != null;
 
   // Outside the provider's own notification: the check changes its state.
   void _scheduleRestore() => scheduleMicrotask(() {
@@ -155,6 +160,7 @@ class _WorkshopPublishPageState extends ConsumerState<WorkshopPublishPage> {
         _carry = null;
         _rechecks = 0;
         _cover = null;
+        _autoCoverPending = false;
         _formEpoch++;
       });
       _letGoAsked = null;
@@ -171,18 +177,18 @@ class _WorkshopPublishPageState extends ConsumerState<WorkshopPublishPage> {
       _cover != null && identical(publish.source?.preview, _cover!.input) ? _cover : null;
 
   _Step _stepOf(WorkshopAccessState access, WorkshopPublishState publish) {
-    if (access.forumRestoring || access.loading && access.capabilities == null) return _Step.loading;
+    if (access.accountRestoring || access.loading && access.capabilities == null) return _Step.loading;
     final stale = access.error?.code == 'workshop_confirmation_stale';
     final reoffer = stale && access.disclosure != null && !access.disclosureAccepted;
     if (access.error != null && !reoffer) return _Step.unreachable;
     if (access.capabilities == null) return _Step.loading;
-    final known = access.signedIn && access.disclosureAccepted && access.forumUserId != null;
+    final known = access.signedIn && access.disclosureAccepted && access.accountId != null;
     // With uploads off there is no reason to sign in or consent; an account
     // already through both may still have something unfinished to look at.
     if (!access.uploadsEnabled && !known) return _Step.closed;
     if (!access.signedIn) return _Step.signIn;
     if (!access.disclosureAccepted) return access.disclosure == null ? _Step.loading : _Step.disclosure;
-    if (access.forumUserId == null) return _Step.profile;
+    if (access.accountId == null) return _Step.profile;
     if (!publish.pendingChecked) {
       final asked = identical(_restoreAsked, publish.session);
       return publish.working || !asked || access.loading ? _Step.loading : _Step.checkFailed;
@@ -215,9 +221,8 @@ class _WorkshopPublishPageState extends ConsumerState<WorkshopPublishPage> {
       showBriefNotice(context, refusal == null ? l10n.workshopErrorBusy : workshopPublishErrorText(l10n, refusal));
       return;
     }
-    // A pet goes with its preview unless the person turns it off. A
-    // companion starts without a cover, whatever the last one had.
-    if (source.kind == 'pet' && workshopTakesPreview(ref.read(workshopAccessProvider), source.kind)) {
+    final takesPreview = workshopTakesPreview(ref.read(workshopAccessProvider), source.kind);
+    if (source.kind == 'pet' && takesPreview) {
       workshopPublishSetPreview(context, ref, const WorkshopPreviewInput.petIdle());
     }
     setState(() {
@@ -226,7 +231,33 @@ class _WorkshopPublishPageState extends ConsumerState<WorkshopPublishPage> {
       _seenResult = null;
       _editing = false;
       _cover = null;
+      _autoCoverPending = takesPreview;
       _formEpoch++;
+    });
+  }
+
+  void _finishAutoCover(int epoch, Uint8List? bytes) {
+    if (!mounted || !_autoCoverPending || _formEpoch != epoch) return;
+    final publish = ref.read(workshopPublishProvider);
+    final source = publish.source;
+    WorkshopCover? cover;
+    if (bytes != null && source?.kind == 'pet') {
+      // The Worker derives the actual upload from the pack, not this thumbnail.
+      cover = (input: const WorkshopPreviewInput.petIdle(), bytes: bytes);
+    } else if (bytes != null && source != null && source.preview == null && !publish.working &&
+        workshopTakesPreview(ref.read(workshopAccessProvider), source.kind)) {
+      try {
+        final input = source.kind == 'theme'
+            ? WorkshopPreviewInput.themePng(bytes)
+            : WorkshopPreviewInput.companionPng(bytes);
+        if (ref.read(workshopPublishProvider.notifier).setPreview(input)) cover = (input: input, bytes: bytes);
+      } on WorkshopException {
+        // A generated image can fail the same checks as a picked cover.
+      }
+    }
+    setState(() {
+      _autoCoverPending = false;
+      if (cover != null) _cover = cover;
     });
   }
 
@@ -362,12 +393,12 @@ class _WorkshopPublishPageState extends ConsumerState<WorkshopPublishPage> {
         );
       case _Step.signIn:
         return _Statement(
-          icon: AppIcons.forum,
+          icon: AppIcons.profile,
           title: l10n.workshopPublishSignInTitle,
           message: l10n.workshopPublishSignInMessage,
-          actionLabel: l10n.remoteForumSignIn,
-          // The forum's own sign-in; this page only waits for its outcome.
-          onAction: () => unawaited(showForumAccountSheet(context)),
+          actionLabel: l10n.workshopSignInTitle,
+          // The sign-in sheet's own flow; this page only waits for its outcome.
+          onAction: () => unawaited(showWorkshopSignInSheet(context)),
         );
       case _Step.disclosure:
         return WorkshopPublishFrame(
@@ -386,7 +417,7 @@ class _WorkshopPublishPageState extends ConsumerState<WorkshopPublishPage> {
           title: l10n.workshopPublishProfileTitle,
           message: l10n.workshopPublishProfileMessage,
           actionLabel: l10n.commonRetry,
-          onAction: () => unawaited(ref.read(forumAuthProvider.notifier).refreshUser()),
+          onAction: () => unawaited(ref.read(workshopAccessProvider.notifier).refresh()),
         );
       case _Step.checkFailed:
         final error = publish.error;
@@ -408,7 +439,7 @@ class _WorkshopPublishPageState extends ConsumerState<WorkshopPublishPage> {
         return _Result(
           publish: publish,
           notes: notes,
-          onBack: _leave,
+          onBack: () => unawaited(Navigator.of(context).maybePop<bool>(true)),
           onSendAgain: () => unawaited(_sendAgain()),
           onClearRecord: () => unawaited(_resume()),
           onClearFiles: () => unawaited(ref.read(workshopPublishProvider.notifier).retryCleanup()),
@@ -439,20 +470,46 @@ class _WorkshopPublishPageState extends ConsumerState<WorkshopPublishPage> {
           ],
         );
       case _Step.form:
-        return WorkshopPublishForm(
-          key: ValueKey(_formEpoch),
+        final epoch = _formEpoch;
+        final form = WorkshopPublishForm(
+          key: ValueKey(epoch),
           source: publish.source!,
           seed: _seed ?? publish.input,
           cover: _coverOf(publish),
-          onCover: (cover) => setState(() => _cover = cover),
+          generatingCover: _autoCoverPending,
+          onCover: (cover) => setState(() {
+            _autoCoverPending = false;
+            _cover = cover;
+          }),
           notes: notes,
           onChangeSource: () => unawaited(_changeSource()),
           // From here the state layer has the details: a later look at the
           // form starts from what it accepted.
           onNext: () => setState(() {
+            _autoCoverPending = false;
             _editing = false;
             _seed = null;
           }),
+        );
+        return Stack(
+          fit: StackFit.passthrough,
+          children: [
+            if (_autoCoverPending)
+              Positioned(
+                key: ValueKey(('auto-cover', epoch)),
+                top: 0,
+                left: 0,
+                child: ExcludeSemantics(
+                  child: IgnorePointer(
+                    child: ref.read(workshopAutoCoverBuilderProvider)(
+                      publish.source!,
+                      (bytes) => _finishAutoCover(epoch, bytes),
+                    ),
+                  ),
+                ),
+              ),
+            form,
+          ],
         );
       case _Step.review:
         return WorkshopPublishReview(

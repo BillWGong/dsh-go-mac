@@ -83,7 +83,8 @@ class _NotRunning extends ConsumerWidget {
     final busy = phase == RuntimePhase.starting || phase == RuntimePhase.installing;
     final canStart = phase == RuntimePhase.installed || phase == RuntimePhase.error;
     final failed = phase == RuntimePhase.error;
-    // Nothing on this phone: the one way forward is installing it.
+    // Nothing on this phone: the one way forward is installing it (or, on a
+    // build without the runtime, a remote host).
     final missing = state.status.runtimeMissing;
     // The official DSH is reached with a cookie, so it has no launch token and
     // this screen cannot show it — the way out is the native interface.
@@ -96,6 +97,7 @@ class _NotRunning extends ConsumerWidget {
             child: Text(context.l10n.webNativeFeatures),
           )
         : null;
+    final missingCopy = localMissingCopy(context.l10n, available: state.available);
     return AppPage(
       title: context.l10n.commonWeb,
       showLargeTitle: false,
@@ -139,7 +141,7 @@ class _NotRunning extends ConsumerWidget {
                       : failed
                       ? context.l10n.webEngineStartFailed
                       : missing
-                      ? context.l10n.localEnvNotInstalled
+                      ? missingCopy.title
                       : context.l10n.webEngineNotRunning,
                   message: official
                       ? context.l10n.webLocalAppOnly
@@ -155,7 +157,7 @@ class _NotRunning extends ConsumerWidget {
                           ? FilledButton(
                               style: FilledButton.styleFrom(minimumSize: const Size(160, 44)),
                               onPressed: () => unawaited(openLocalInstall(context)),
-                              child: Text(context.l10n.phoneEngineInstallRuntime),
+                              child: Text(missingCopy.action),
                             )
                           : canStart
                           ? FilledButton(

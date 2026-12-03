@@ -1,3 +1,95 @@
+## 1.5.0 · 2026-12-03
+
+### 中文
+
+macOS 版一次性同步上游 DSH Go 1.0.16 → 1.6.1 的全部客户端能力，内置运行时升级到 `macos-r7`（DSH 0.2.2-rc.1，补丁链与上游 1.6.1 对齐，269 个补丁里取 Android 同源的 229 个）。
+
+#### 新功能
+
+- **语音通话**：顶栏新增通话键，支持随时打断、实时字幕、可调结束停顿；macOS 使用系统 `SFSpeechRecognizer`，不需要下载识别模型。
+- **长按选字**：长按消息直接选中按到的词，可拖动两端跨屏选择，支持复制、引用、分享、朗读、全选；自己发的消息也能引用。
+- **远程主机**：对话可加密备份到本机并恢复到原主机或另一台主机；主机支持时可在 App 内直接打开 DSH 网页版。
+- **酒馆**：支持酒馆助手脚本库、原生 MVU 变量、DeepSeek 网页对话导入、大卡加速、上下文整段裁剪和省电渲染。
+- **让 AI 做一只宠物**：带上 GIF、逐帧图或 Aseprite 素材即可生成宠物包。
+- **会话搜索**：可以搜到自己问过的话和回复摘要，中文词中间也能命中。
+- **手机操控确认三档**：允许一次、本轮允许、取消，可维护「始终允许」名单。
+- **伙伴小屋完整模式**：伙伴可以在自己的 DSH 会话里工作，支持多个伙伴、通话和主会话入口。
+- **右侧栏信息页重做**：标题、用时、步骤、改动文件、tokens/秒、上下文占用可直接查看和修改；带后台任务页签。
+- **工作区 PR 追踪**：信息页显示 PR 编号、CI 与评审结论，点开可在 GitHub 打开，公开仓库免登录。
+- **插件市场风险提示**与首次进入确认。
+- **声音与触感**：发送、完成、审批、提问、出错等各有节奏与提示音；macOS 无触感硬件，声音按系统能力降级。
+- **小鲸鱼启动动画**：约 4 秒，可轻点跳过；开启「减少动画」时显示静态图标。
+- **满月纪念卡**：更新后弹出一次。
+- **视频壁纸**：macOS 暂以首帧静态显示（原生播放器尚未移植），图片与动态帧壁纸正常。
+- **分享长图**、**超长工具输出折叠**、**从本地导入插件包**等上游能力一并合入。
+
+#### 改进
+
+- 长回复分块渲染，流式输出只重排最后一块；内存紧张时释放头像静帧缓存。
+- 跨屏选字、玻璃质感选区与手柄。
+- 远程主机后台连接与状态显示分离：主机连接、会话同步、实际线路各就各位。
+- 更新检查会在启动和回到前台时进行（24 小时内不重复），下载完成的包在检查失败后仍可安装。
+- OpenAI 订阅渠道按模型能力接收图片。
+- 内置运行时改为上游 1.6.1 的完整补丁链，启动、会话持久化、附件、媒体与插件行为与上游一致。
+
+#### 修复
+
+- 排队消息「立即发送」会等主机真正空闲；权限面板默认值恢复正确。
+- 桌宠自定义大小和位置冷启动后保留。
+- 看屏吐槽记录归属正确，悬浮聊天历史晚到不会冲掉刚发的话。
+- 侧栏 PR 行认对分支，检查默认只列失败项。
+- 升级到 1.1.0 后本机新建对话失败、会话列表超过 8 MB 加载失败、DNS 首台拒绝导致联网失败、插件 API Key 无法输入等上游修复全部合入。
+- macOS 保留原生窗口、菜单栏、系统通知审批、官方 DSH 直连、手机 SSH 接管、Peekaboo Mac 操控与 DMG 应用内更新。
+
+#### 验证情况
+
+Flutter 静态分析与 macOS 单元测试通过；运行时补丁链在本机构建校验。DMG 由 GitHub Actions 在 tag 上构建，尚未在真机逐项走查。macOS 上不提供的功能（实时活动、Android 手机操控、Android Shell、tawcroot、视频壁纸原生播放）会在界面中隐藏或降级。
+
+### English
+
+The macOS port catches up with every upstream DSH Go release from 1.0.16 through 1.6.1 in one step. The bundled runtime moves to `macos-r7` (DSH 0.2.2-rc.1, patch chain aligned with upstream 1.6.1: the 229 Android-shared patches out of 269).
+
+#### New
+
+- **Voice calls** from the header, with interruption, live captions and an adjustable end-of-speech pause; macOS uses the system `SFSpeechRecognizer`, so no model download is needed.
+- **Long-press selection** across a scrolling reply, with copy, quote, share, read-aloud and select-all; your own messages can be quoted too.
+- **Remote hosts**: encrypted chat backup and restore to the same or another host, and the host's DSH web app inside the app when supported.
+- **Tavern**: Tavern Helper scripts, native MVU variables, DeepSeek web chat import, faster large cards, whole-block context trimming and power-saving rendering.
+- **Have the AI make a pet** from GIFs, frame sequences or Aseprite exports.
+- **Chat search** finds your own questions and reply summaries, including Chinese words mid-sentence.
+- **Three-way phone-control confirmation**: allow once, allow for this turn, or cancel, with an always-allowed list.
+- **Companion room full mode**: your companion works in her own DSH session, with multiple companions, calls and a main-session entry.
+- **Redesigned Info panel**: title, time, steps, changed files, tokens/sec and context use, editable where it makes sense, plus a Background tab.
+- **Workspace PR tracking** with checks, review and merge state, opening on GitHub; public repositories need no sign-in.
+- **Plugin-market risk notice** on first entry.
+- **Sound and haptics** for sends, completions, approvals, questions and errors; macOS has no haptic hardware and degrades to sound.
+- **Whale launch animation**, skippable, with a still icon under Reduce Motion.
+- **One-month card**, shown once after updating.
+- **Video wallpapers** currently show their first frame on macOS (the native player is not ported yet); image and frame wallpapers work.
+- **Long share images**, **collapsible very long tool output**, **local plugin packages** and other upstream features are included.
+
+#### Improvements
+
+- Long replies render in blocks, only the last block relayouts while streaming, and bot avatar stills are released under memory pressure.
+- Cross-screen selection with glassy selection handles.
+- Remote host status split into host link, session sync and the actual route.
+- Update checks run at launch and on returning to the app (at most once per 24 hours); a downloaded package stays installable after a failed check.
+- OpenAI subscription models take images according to their declared capabilities.
+- The bundled runtime now uses upstream 1.6.1's full patch chain, so startup, session persistence, attachments, media and plugins behave as upstream.
+
+#### Fixes
+
+- Send-now on a queued message waits for the host to be idle; permission defaults are right again.
+- Custom pet size and position survive a cold start.
+- Screen comments land in the right conversation, and late history no longer wipes a just-sent message.
+- The side panel's PR row picks the right branch and lists only failing checks by default.
+- Upstream fixes for local chats failing after 1.1.0, chat lists over 8 MB, the first DNS server refusing, and API keys not entering in plugin settings are all in.
+- macOS keeps its native window, menu bar, notification approvals, official DSH link, phone SSH takeover, Peekaboo Mac control and in-app DMG update.
+
+#### Testing
+
+Flutter analysis and the macOS unit tests pass; the runtime patch chain is verified by a local build. The DMG is built by GitHub Actions on the tag and has not been walked through on a real device. Features macOS does not have (Live Activities, Android phone control, Android Shell, tawcroot, native video wallpaper) are hidden or degraded in the UI.
+
 ## 1.0.23 · 2026-11-13
 
 ### 中文

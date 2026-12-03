@@ -120,7 +120,13 @@ class AppUpdateState {
   final UpdateProblem? problem;
 
   bool get hasUpdate => latest != null;
-  bool get isSkipped => latest != null && skippedVersion == latest!.version.toString();
+
+  /// This build can check for updates at all (macOS ships DMG releases).
+  bool get checkable => true;
+
+  /// The same release from another source counts: the API's `1.2.0` is the manifest's
+  /// `1.2.0+N` ([AppVersion.compareTo] reads builds only when both have one).
+  bool get isSkipped => latest != null && AppVersion.tryParse(skippedVersion)?.compareTo(latest!.version) == 0;
   ReleaseAsset? get asset => latest?.assetFor(flavor);
 
   /// 0..1 while downloading with a known size.
@@ -349,7 +355,7 @@ class AppUpdateController extends Notifier<AppUpdateState> {
     final prefs = _prefs;
     final now = _now();
     final checker = UpdateChecker(http: _http, sources: ref.read(updateSourcesProvider), userAgent: _userAgent);
-    final result = await checker.check(preferred: prefs?.getString(_endpointKey), installed: state.current);
+    final result = await checker.check(preferred: prefs?.getString(_endpointKey));
     if (!ref.mounted) return UpdateCheckPhase.idle;
     unawaited(prefs?.setInt(_attemptKey, now.millisecondsSinceEpoch));
     switch (result) {

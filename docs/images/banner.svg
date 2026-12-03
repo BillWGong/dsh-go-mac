@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="300" viewBox="0 0 1200 300" role="img" aria-label="DSH Go Mac">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#081018"/>
+      <stop offset="0.55" stop-color="#0B1E2B"/>
+      <stop offset="1" stop-color="#07131C"/>
+    </linearGradient>
+    <linearGradient id="wave" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#35E0C8" stop-opacity="0.0"/>
+      <stop offset="0.45" stop-color="#35E0C8" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#6AA8FF" stop-opacity="0.85"/>
+    </linearGradient>
+    <linearGradient id="title" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#F4FBFF"/>
+      <stop offset="1" stop-color="#A9C7D8"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.72" cy="0.35" r="0.55">
+      <stop offset="0" stop-color="#1B6C7A" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#1B6C7A" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="blur"><feGaussianBlur stdDeviation="18"/></filter>
+  </defs>
+
+  <rect width="1200" height="300" fill="url(#bg)"/>
+  <rect width="1200" height="300" fill="url(#glow)"/>
+  <g opacity="0.25" stroke="#5C8FA6" stroke-width="1">
+    <path d="M0 60 H1200 M0 120 H1200 M0 180 H1200 M0 240 H1200"/>
+    <path d="M100 0 V300 M300 0 V300 M500 0 V300 M700 0 V300 M900 0 V300 M1100 0 V300"/>
+  </g>
+
+  <!-- whale -->
+  <g transform="translate(880 148)" fill="none" stroke="url(#wave)" stroke-width="5" stroke-linecap="round">
+    <path d="M-96 6 C-70 -26 -22 -38 14 -22 C42 -10 52 8 42 22 C30 40 0 46 -26 38 C-52 30 -74 18 -96 6 Z"/>
+    <path d="M42 22 C58 30 76 36 96 36 C86 22 82 10 84 -4 C76 8 66 16 56 20"/>
+    <circle cx="-44" cy="-4" r="2.6" fill="#DFFAF5" stroke="none"/>
+    <path d="M-48 -38 C-40 -54 -26 -62 -10 -62" opacity="0.7"/>
+    <circle cx="-6" cy="-66" r="3" fill="#7FF0DE" stroke="none" opacity="0.9"/>
+    <circle cx="4" cy="-76" r="2" fill="#7FF0DE" stroke="none" opacity="0.6"/>
+  </g>
+  <path d="M0 262 C210 236 380 286 620 258 C820 234 1000 282 1200 250 L1200 300 L0 300 Z" fill="#0C2634" opacity="0.9"/>
+  <path d="M0 276 C220 252 420 296 660 272 C880 250 1040 292 1200 268 L1200 300 L0 300 Z" fill="#081821"/>
+
+  <g font-family="SF Pro Display, -apple-system, BlinkMacSystemFont, Helvetica Neue, Arial, sans-serif">
+    <g transform="translate(84 96)">
+      <g transform="translate(0 6)">
+        <circle cx="7" cy="0" r="7" fill="#FF5F57"/>
+        <circle cx="31" cy="0" r="7" fill="#FEBC2E"/>
+        <circle cx="55" cy="0" r="7" fill="#28C840"/>
+      </g>
+      <text x="0" y="92" font-size="72" font-weight="800" letter-spacing="1" fill="url(#title)">DSH Go <tspan fill="#5EEAD4">Mac</tspan></text>
+      <text x="2" y="140" font-size="23" font-weight="500" fill="#8FB4C6" letter-spacing="0.6">DeepSeek Harness, native on macOS — no Linux, no Electron.</text>
+      <g transform="translate(0 168)" font-size="15" font-weight="600" fill="#9FE9DD" letter-spacing="1.4">
+        <text x="0" y="16">APPLE SILICON</text>
+        <text x="150" y="16" fill="#7FA2B5">·</text>
+        <text x="170" y="16">SWIFT + FLUTTER</text>
+        <text x="352" y="16" fill="#7FA2B5">·</text>
+        <text x="372" y="16">UPSTREAM 1.6.1</text>
+        <text x="540" y="16" fill="#7FA2B5">·</text>
+        <text x="560" y="16">AGPL-3.0</text>
+      </g>
+    </g>
+  </g>
+</svg>

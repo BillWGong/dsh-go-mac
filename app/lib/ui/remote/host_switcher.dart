@@ -105,10 +105,12 @@ class HostSheet extends ConsumerWidget {
     }
 
     // 本机 without its runtime: the row installs it, and switches to it once
-    // installed (leaving the install page keeps the current host).
+    // installed (leaving the install page keeps the current host). A build
+    // without the runtime has no 本机 row at all.
     final localMissing = ref.watch(localRuntimeProvider.select((s) => s.status.runtimeMissing));
     final officialMode = isMacDesktop && ref.watch(localRuntimeProvider.select((s) => s.status.official));
     final officialRunning = officialMode && ref.watch(localRuntimeProvider.select((s) => s.status.isRunning));
+    final localAvailable = ref.watch(localRuntimeProvider.select((s) => s.available));
     final en = AppLocale.isEnglish;
 
     // 切换「本机」用哪套引擎：DSH Go 自带的运行时，或正在运行的官方 DSH。
@@ -144,6 +146,7 @@ class HostSheet extends ConsumerWidget {
       }
       if (context.mounted) Navigator.of(context).pop();
     }
+
     void installLocal() {
       final navigator = Navigator.of(context);
       navigator.pop();
@@ -165,13 +168,14 @@ class HostSheet extends ConsumerWidget {
                 title: en ? 'Local' : '本地',
                 children: [
                   if (!isMacDesktop)
-                    _HostRow(
-                      host: HostRef.local,
-                      title: l10n.commonThisPhone,
-                      subtitle: l10n.remoteThisPhoneDsh,
-                      active: active.isLocal,
-                      onTap: localMissing ? installLocal : () => pick(HostRef.local),
-                    ),
+                    if (localAvailable)
+                      _HostRow(
+                        host: HostRef.local,
+                        title: l10n.commonThisPhone,
+                        subtitle: l10n.remoteThisPhoneDsh,
+                        active: active.isLocal,
+                        onTap: localMissing ? installLocal : () => pick(HostRef.local),
+                      ),
                   if (isMacDesktop) ...[
                     _HostRow(
                       host: HostRef.local,
@@ -237,7 +241,7 @@ class HostSheet extends ConsumerWidget {
                     onTap: () {
                       final navigator = Navigator.of(context);
                       navigator.pop();
-                      unawaited(navigator.push(MaterialPageRoute<void>(builder: (_) => const CompanionPage())));
+                      unawaited(navigator.push(MaterialPageRoute<void>(builder: (_) => const CompanionPage(sections: true))));
                     },
                   ),
                   SettingsTile(

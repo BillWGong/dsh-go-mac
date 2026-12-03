@@ -5,9 +5,12 @@
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:yaml_edit/yaml_edit.dart';
+
 import '../js_string.dart';
 
 part 'legacy_macro_engine.dart';
+part 'message_variable_macros.dart';
 part 'script_macro_adapter.dart';
 
 /// A message on the active chat path. Message ids are indices in this path.
@@ -34,6 +37,23 @@ class MacroMessage {
   final DateTime? sentAt;
 }
 
+/// Detached history inputs for display. Positions retain the full physical
+/// path's indices; only messages actually read by history macros need bodies.
+class MacroHistorySnapshot {
+  const MacroHistorySnapshot({required this.length, this.last, this.user, this.character, this.previousUser});
+  final int length;
+  final ({int index, MacroMessage message})? last;
+  final ({int index, MacroMessage message})? user;
+  final ({int index, MacroMessage message})? character;
+  final MacroMessage? previousUser;
+
+  ({int index, MacroMessage message})? latest({bool? isUser}) => isUser == null
+      ? last
+      : isUser
+      ? user
+      : character;
+}
+
 /// Explicit environment for a single turn; no globals or I/O are consulted.
 ///
 /// Variable maps are retained by reference and mutated synchronously. The
@@ -51,6 +71,8 @@ class MacroContext {
   MacroContext({
     Map<String, Object?>? localVariables,
     Map<String, Object?>? globalVariables,
+    this.messageVariables,
+    this.messageVariablesExists = false,
     this.userName = '',
     String? charName,
     String? group,
@@ -66,6 +88,7 @@ class MacroContext {
     this.mesExamplesOverride,
     this.persona = '',
     this.history = const [],
+    this.historySnapshot,
     this.model = '',
     this.input = '',
     this.maxContext = 0,
@@ -104,6 +127,13 @@ class MacroContext {
 
   final Map<String, Object?> localVariables;
   final Map<String, Object?> globalVariables;
+
+  /// The message-variable carrier captured by the caller for this expansion.
+  /// Presence is separate from null. A missing or non-object carrier leaves
+  /// message-variable macros unresolved; an existing nested null is a value.
+  /// The reader never queries storage or mutates this caller-owned snapshot.
+  final Object? messageVariables;
+  final bool messageVariablesExists;
   final String userName;
   final String charName;
   final String group;
@@ -122,6 +152,9 @@ class MacroContext {
   final String? mesExamplesOverride;
   final String persona;
   final List<MacroMessage> history;
+  final MacroHistorySnapshot? historySnapshot;
+  int get _historyLength => historySnapshot?.length ?? history.length;
+  MacroMessage? get _historyLast => historySnapshot != null ? historySnapshot!.last?.message : history.lastOrNull;
   final String model;
   final String input;
   final int maxContext;
@@ -301,6 +334,8 @@ _Spec? _spec(String name) {
     case 'hasextension':
     case 'getvar':
     case 'getglobalvar':
+    case 'get_message_variable':
+    case 'format_message_variable':
     case 'incvar':
     case 'incglobalvar':
     case 'decvar':
@@ -646,12 +681,14 @@ class _Evaluation {
     this.inheritOriginal = true,
     this.postProcess,
     this.scriptResolver,
-  }) : contentHash = MacroEngine.stringHash(original),
+  }) : _original = original,
        replaceCharacterCard = replaceCharacterCard ?? context.replaceCharacterCard,
        overrides = {for (final entry in overrides.entries) entry.key.toLowerCase(): entry.value};
 
   final MacroContext context;
-  final int contentHash;
+  final String _original;
+  // Pick seeds use the raw input, even after earlier passes change the text.
+  late final int contentHash = MacroEngine.stringHash(_original);
   final Map<String, String> overrides;
   final bool replaceCharacterCard;
   final String? characterOverride;
@@ -976,9 +1013,9 @@ class _Evaluation {
       case 'firstdisplayedmessageid':
         return context.firstDisplayedMessageId?.toString() ?? '';
       case 'lastswipeid':
-        return context.history.isEmpty ? '' : context.history.last.swipeCount?.toString() ?? '';
+        return context._historyLast?.swipeCount?.toString() ?? '';
       case 'currentswipeid':
-        final id = context.history.isEmpty ? null : context.history.last.swipeId;
+        final id = context._historyLast?.swipeId;
         return id == null ? '' : '${id + 1}';
       case 'space':
       case 'newline':
@@ -995,6 +1032,10 @@ class _Evaluation {
         return _elseMarker;
       case 'input':
         return context.input;
+      case 'get_message_variable':
+        return _messageVariableMacro(context, args[0]);
+      case 'format_message_variable':
+        return _messageVariableMacro(context, args[0], format: true);
       case 'maxprompt':
         return '${context.maxPrompt}';
       case 'maxcontext':
@@ -1131,6 +1172,8 @@ class _Evaluation {
   }
 
   int? _lastMessageIndex({bool? user}) {
+    final snapshot = context.historySnapshot;
+    if (snapshot != null) return snapshot.latest(isUser: user)?.index;
     for (var i = context.history.length - 1; i >= 0; i--) {
       final message = context.history[i];
       if (message.swipeCount != null && message.swipeId != null && message.swipeId! >= message.swipeCount!) continue;
@@ -1140,6 +1183,8 @@ class _Evaluation {
   }
 
   MacroMessage? _lastMessage({bool? user}) {
+    final snapshot = context.historySnapshot;
+    if (snapshot != null) return snapshot.latest(isUser: user)?.message;
     final index = _lastMessageIndex(user: user);
     return index == null ? null : context.history[index];
   }
@@ -1172,6 +1217,11 @@ class _Evaluation {
     final clock = _MacroClock(context.now, context.timeZoneOffset, context.locale);
     switch (name) {
       case 'idleduration':
+        final snapshot = context.historySnapshot;
+        if (snapshot != null) {
+          final sentAt = snapshot.previousUser?.sentAt;
+          return sentAt == null ? 'just now' : clock.humanize(context.now, sentAt);
+        }
         var skip = true;
         for (final message in context.history.reversed) {
           if (message.isSystem) continue;
