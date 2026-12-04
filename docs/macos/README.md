@@ -172,7 +172,9 @@ bash tooling/build-macos.sh --dmg
 cd app && flutter run -d macos
 ```
 
-产物：`app/build/macos/Build/Products/Release/dsh_go.app`。
+产物：`app/build/macos/Build/Products/Release/dsh_go.app`；DMG 里会以
+`DSH Go Mac.app` 的名字分发（拖进「应用程序」覆盖旧版本）。Peekaboo 是在
+Xcode 签名之后复制进 Resources 的，所以脚本最后会用 ad-hoc 身份重新签名并校验。
 
 本地未签名构建第一次打开会被 Gatekeeper 拦：右键 → 打开，或
 `xattr -dr com.apple.quarantine <app>`。分发给别人需要 Developer ID 签名 + 公证。

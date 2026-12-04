@@ -34,7 +34,7 @@ A native macOS client for DeepSeek Harness. The same Flutter UI, the platform la
 
 ---
 
-## v1.5.0 — caught up with upstream 1.0.16 → 1.6.1
+## v1.5.1 — caught up with upstream 1.0.16 → 1.6.1
 
 The macOS port folds in every upstream feature from the last month and moves the bundled runtime to `macos-r7` (DSH 0.2.2-rc.1, 229 Android-shared patches).
 
@@ -147,6 +147,8 @@ Each capability is mapped, not translated:
 **Where did Delete chat go?** It needs bundled runtime `macos-r7`. Reinstall the runtime from Settings › Local engine (conversations can be kept); official mode does not support deletion.
 
 **Why doesn't a video wallpaper play?** The native video texture is not ported to macOS yet; v1.5.0 shows its first frame. Image and frame wallpapers work.
+
+**“dsh_go is damaged”?** That is the 1.5.0 DMG: Peekaboo was added after the app was signed, which invalidates the signature. Download 1.5.1 or newer. From 1.5.1 the disk image contains “DSH Go Mac.app”, which replaces the old install directly.
 
 </details>
 

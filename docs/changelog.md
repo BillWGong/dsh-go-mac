@@ -1,3 +1,29 @@
+## 1.5.1 · 2026-12-04
+
+### 中文
+
+#### 修复
+
+- **DMG 安装包「已损坏」。** 1.5.0 在 Xcode 签名之后才把 Peekaboo 放进 App 的 Resources，原签名因此失效；下载后 Gatekeeper 会报「dsh_go 已损坏，无法打开」。1.5.1 在打包前重新做一次 ad-hoc 签名并校验，右键 →「打开」即可正常运行。
+- **安装包里的应用名。** DMG 里改为 `DSH Go Mac.app`，拖进「应用程序」会直接覆盖旧版本，不再并排出现一个 `dsh_go.app`。可执行文件与 Bundle ID 不变，原有数据、设置和对话都保留。
+
+#### 说明
+
+- 1.5.0 已经装出的 `/Applications/dsh_go.app` 可以删除；新版会落在 `DSH Go Mac.app`。
+- 仍未签名/公证；首次打开需要右键 →「打开」，或 `xattr -dr com.apple.quarantine "/Applications/DSH Go Mac.app"`。
+
+### English
+
+#### Fixes
+
+- **“dsh_go is damaged” from the 1.5.0 DMG.** Peekaboo was copied into the app's Resources after Xcode had signed it, invalidating the signature, so Gatekeeper reported the app as damaged. 1.5.1 re-signs the bundle ad-hoc before packaging and verifies it; right-click → Open works.
+- **The app's name in the disk image.** The DMG now contains `DSH Go Mac.app`, so dragging it into Applications replaces the old install instead of adding a second `dsh_go.app`. The executable and bundle identifier are unchanged; conversations, settings and data are kept.
+
+#### Notes
+
+- An existing `/Applications/dsh_go.app` from 1.5.0 can be deleted; the new build installs as `DSH Go Mac.app`.
+- The build is still unsigned and not notarized; on first open use right-click → Open, or `xattr -dr com.apple.quarantine "/Applications/DSH Go Mac.app"`.
+
 ## 1.5.0 · 2026-12-03
 
 ### 中文

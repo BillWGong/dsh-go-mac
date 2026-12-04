@@ -93,6 +93,12 @@ runtime_assets="$out/Contents/Frameworks/App.framework/Resources/flutter_assets/
 for f in runtime-arm64.tar.gz manifest.json; do
   [[ -f "$runtime_assets/$f" ]] || die "运行时不完整：App 里缺少 $f（先跑 runtime/build-runtime-macos.sh）"
 done
+
+# Peekaboo 是在 Xcode 签名之后才复制进 Resources 的，原签名会因此失效，
+# Gatekeeper 会报「已损坏」。重新对 .app 做一次 ad-hoc 签名；嵌套的
+# Peekaboo 二进制保持它自己的签名，不用 --deep 重签。
+codesign --force --sign - "$out" >/dev/null
+codesign --verify --deep --strict "$out" || die "签名校验失败：$out"
 echo
 echo "App: $out"
 echo "运行：open \"$out\""
@@ -103,8 +109,11 @@ if ((dmg)); then
   target="$APP/build/macos/dsh-go-mac-$version-macos-arm64.dmg"
   rm -f "$target"
   stage="$(mktemp -d)"
-  cp -R "$out" "$stage/"
+  # Finder / 安装路径都用显示名，DMG 里也放「DSH Go Mac.app」：
+  # 拖进 Applications 会直接覆盖旧版本，而不是并排多出一个 dsh_go.app。
+  cp -R "$out" "$stage/DSH Go Mac.app"
   ln -s /Applications "$stage/Applications"
+  codesign --verify --deep --strict "$stage/DSH Go Mac.app" || die "DMG 里的签名校验失败"
   hdiutil create -volname "DSH Go Mac" -srcfolder "$stage" -ov -format UDZO "$target" >/dev/null
   rm -rf "$stage"
   echo "DMG: $target"
