@@ -74,6 +74,16 @@ The macOS port is synced with upstream DSH Go `1.6.1 → 1.9.2` and ships **DSH 
 - An existing `/Applications/dsh_go.app` from 1.5.0 can be deleted; the new build installs as `DSH Go Mac.app`.
 - The build is still unsigned and not notarized; on first open use right-click → Open, or `xattr -dr com.apple.quarantine "/Applications/DSH Go Mac.app"`.
 
+## 1.5.1 · 2026-12-04
+
+### 中文
+
+修复 1.5.0 的安装包问题：DMG 里的应用改回显示名 **DSH Go Mac.app**，拖进「应用程序」会直接覆盖旧版本；Peekaboo helper 在签名后复制导致签名失效的问题修复，不再提示「已损坏」。
+
+### English
+
+Fixes the 1.5.0 package: the DMG now contains **DSH Go Mac.app**, so dragging it into Applications replaces the old install, and the Peekaboo helper no longer invalidates the signature after signing ("is damaged" is gone).
+
 ## 1.5.0 · 2026-12-03
 
 ### 中文
