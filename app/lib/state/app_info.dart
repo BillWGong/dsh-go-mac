@@ -1,4 +1,5 @@
 import '../l10n/l10n.dart';
+import '../update/update_config.dart' show updateMirrorOrigin, updateRepo;
 
 /// Build-time app metadata.
 ///
@@ -6,7 +7,7 @@ import '../l10n/l10n.dart';
 /// constant kept in sync with `pubspec.yaml` (checked by tooling tests). Release builds can
 /// override it with `--dart-define=DSH_APP_VERSION=1.2.0+7`.
 abstract final class AppInfo {
-  static const version = String.fromEnvironment('DSH_APP_VERSION', defaultValue: '1.5.1+1');
+  static const version = String.fromEnvironment('DSH_APP_VERSION', defaultValue: '2.0.0+1');
 
   /// "1.0.0 (1)" for display.
   static String get displayVersion {
@@ -23,10 +24,13 @@ abstract final class AppInfo {
   static const wordmark = 'DSH';
 
   /// Upstream release this port is synced with.
-  static const upstreamVersion = '1.6.1';
+  static const upstreamVersion = '1.9.2';
 
   /// DSH version bundled by assets/runtime-macos (keep in sync with its manifest).
-  static const bundledEngineVersion = '0.2.2-rc.1';
+  static const bundledEngineVersion = '0.3.0-rc.1';
+
+  /// 这是 macOS 移植版：手机专属入口（手机操控、实时活动等）不显示。
+  static const isMacPort = true;
 
   /// DSH Go Mac 的作者与仓库。
   static const author = 'BillWGong';
@@ -43,7 +47,16 @@ abstract final class AppInfo {
   /// The line under the brand mark (welcome page, 关于 dsh-go).
   static String get slogan => appL10n.appSlogan;
 
-  /// The original DSH Go author's personal profiles, not project pages.
+  /// The only official download channels for DSH Go.
+  static const officialRepo = updateRepo;
+  static const officialRepoHost = 'github.com/$officialRepo';
+  static const officialRepoUrl = 'https://github.com/$officialRepo';
+  static const officialWebsiteHost = 'go.chimneys.ai';
+  static const officialWebsiteUrl = updateMirrorOrigin;
+
+  /// The original DSH Go author and their personal profiles, not project pages.
+  static const authorWebsiteHost = 'github.com/$author';
+  static const authorWebsiteUrl = 'https://github.com/$author';
   static const authorBilibiliName = 'ccchimneyyy';
   static const authorBilibiliUrl = 'https://b23.tv/9WBns6Y';
   static const authorXHandle = '@cccch1mneyyyy';

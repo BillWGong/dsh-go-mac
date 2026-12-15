@@ -59,26 +59,29 @@ void main() {
   test('overlay 里是运行时的绝对路径，DSH 才能按路径加载 bridge', () {
     expect(macLaunchOverlay('/R'), contains('name: /R/bridge/lib/index.js'));
     expect(macLaunchOverlay('/R'), contains('- id: plugin-manager'));
-    final peekaboo = macLaunchOverlay('/R', peekaboo: '/P/peekaboo');
-    expect(peekaboo, contains('mcp-peekaboo'));
-    expect(peekaboo, contains("command: '/P/peekaboo'"));
-    expect(peekaboo, contains('PEEKABOO_ALLOW_TOOLS'));
+    final cua = macLaunchOverlay('/R', cuaHelper: '/C/DSH Computer Use.app/Contents/MacOS/dsh-cua-native');
+    expect(cua, contains('cua-macos'));
+    expect(cua, contains('@deepseek-ai/dsh-cua-macos'));
+    expect(cua, contains("helperPath: '/C/DSH Computer Use.app/Contents/MacOS/dsh-cua-native'"));
+    expect(cua, contains('agentPreset: ptc'));
   });
 
-  test('Peekaboo helper is only injected when enabled and executable', () async {
-    final root = await Directory.systemTemp.createTemp('dsh-peekaboo-gate-');
+  test('CUA helper is only injected when enabled and present', () async {
+    final root = await Directory.systemTemp.createTemp('dsh-cua-gate-');
     addTearDown(() => root.delete(recursive: true));
     final runtime = Directory('${root.path}/runtime')..createSync();
-    final helper = File('${root.path}/peekaboo/peekaboo');
-    await helper.create(recursive: true);
-    await Process.run('chmod', ['+x', helper.path]);
-    final config = File('${root.path}/mac-peekaboo.json');
+    final bin = Directory('${runtime.path}/dsh/node_modules/@deepseek-ai/dsh-cua-macos/native/bin/darwin-arm64')
+      ..createSync(recursive: true);
+    File('${bin.path}/current.json').writeAsStringSync('{"bundle":"abc"}');
+    final helper = File('${bin.path}/abc/DSH Computer Use.app/Contents/MacOS/dsh-cua-native')
+      ..createSync(recursive: true);
+    final config = File('${root.path}/mac-cua.json');
 
-    expect(await peekabooHelperPath(runtime), isNull);
+    expect(await cuaHelperPath(runtime), isNull);
     await config.writeAsString('{"enabled":true}');
-    expect(await peekabooHelperPath(runtime), helper.path);
+    expect(await cuaHelperPath(runtime), helper.path);
     await config.writeAsString('{"enabled":false}');
-    expect(await peekabooHelperPath(runtime), isNull);
+    expect(await cuaHelperPath(runtime), isNull);
   });
 
   test('安全模式 overlay 不加载 bridge', () {

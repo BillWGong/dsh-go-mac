@@ -11,12 +11,32 @@ import '../../macos/window_mode.dart';
 import '../../macos/window_chrome.dart';
 import '../../state/ui_mode_state.dart';
 import '../common/discard_guard.dart';
-import '../common/pressable.dart';
 import '../common/ui_trace.dart';
 import '../common/side_insets.dart';
 import '../settings/index/spot_anchor.dart' show seekSpot;
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
+
+/// Supplies a custom backdrop to descendant [AppPage] widgets in place of the
+/// default [AppBackdrop] (e.g. 伙伴小屋's scene or custom image behind subpages).
+class AppPageBackdrop extends InheritedWidget {
+  const AppPageBackdrop({
+    super.key,
+    required this.token,
+    required this.builder,
+    required super.child,
+  });
+
+  /// Equality key used to rebuild descendant pages when backdrop inputs change.
+  final Object? token;
+  final Widget Function(BuildContext context, Widget child) builder;
+
+  static Widget Function(BuildContext context, Widget child)? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<AppPageBackdrop>()?.builder;
+
+  @override
+  bool updateShouldNotify(AppPageBackdrop oldWidget) => oldWidget.token != token;
+}
 
 /// Frame for every secondary page (settings, engine, remote, diagnostics…).
 ///
@@ -191,133 +211,151 @@ class _AppPageState extends State<AppPage> {
         ),
       );
     }
-    final page = AnnotatedRegion<SystemUiOverlayStyle>(
-      value: dshSystemOverlay(theme.brightness),
-      child: AppBackdrop(
-        child: Scaffold(
-          backgroundColor: Colors.transparent,
-          body: Stack(
-            children: [
-              CustomScrollView(
-                controller: _controller,
-                physics: AppMotion.scrollPhysics(context),
-                slivers: [
-                  SliverToBoxAdapter(child: SizedBox(height: top)),
-                  if (header != null)
-                    SliverPadding(
-                      padding: side,
-                      sliver: SliverToBoxAdapter(
-                        child: ValueListenableBuilder<double>(
-                          valueListenable: _offset,
-                          // Pulled past the top (only the fluid tier's lists go there), the
-                          // headline swells a little with the pull. Faded out, its
-                          // animations (the engine's status ring) hold still.
-                          builder: (context, offset, child) => Opacity(
-                            opacity: _headerOpacity(offset),
-                            alwaysIncludeSemantics: true,
-                            child: TickerMode(
-                              enabled: _headerOpacity(offset) > 0,
-                              child: Transform.scale(
-                                scale: 1 + (-offset / 900).clamp(0.0, 0.1),
-                                alignment: AlignmentDirectional.topStart,
-                                child: child,
-                              ),
-                            ),
-                          ),
-                          child: KeyedSubtree(key: _headerKey, child: header),
-                        ),
-                      ),
-                    ),
-                  for (final sliver in widget.slivers) SliverPadding(padding: side, sliver: sliver),
-                  if (widget.padBottom) SliverToBoxAdapter(child: SizedBox(height: padding.bottom + 32)),
-                ],
-              ),
-              Positioned(
-                left: 0,
-                right: 0,
-                top: 0,
-                // The veil paints the page's own backdrop, so it spans the page.
-                bottom: widget.solidBar ? 0 : null,
-                child: ValueListenableBuilder<double>(
-                  valueListenable: _offset,
-                  // Only once content is under the bar: at rest it would just
-                  // tint the glow.
-                  builder: (context, offset, child) => Opacity(opacity: (offset / 24).clamp(0.0, 1.0), child: child),
-                  child: widget.solidBar ? BackdropVeil.top(height: top, feather: 12) : TopFade(height: top + 12),
-                ),
-              ),
-              Positioned(
-                left: 0,
-                right: 0,
-                top: padding.top + macInset,
-                height: barHeight,
-                child: GestureDetector(
-                  behavior: HitTestBehavior.translucent,
-                  onPanStart: isMacDesktop ? (_) => MacWindowChrome.drag() : null,
-                  child: BackdropGroup(
-                  child: Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 12 + inset),
-                    child: NavigationToolbar(
-                      centerMiddle: true,
-                      middleSpacing: 8,
-                      leading: Center(
-                        widthFactor: 1,
-                        child:
-                            widget.leading ??
-                            GlassIconButton(
-                              icon: AppIcons.back,
-                              tooltip: l10n.commonBack,
-                              // pop(), not maybePop(): a PopScope above the route can
-                              // veto maybePop and leave the page with no way out.
-                              onPressed: () async {
-                                // Let an open edit page ask before dropping its changes.
-                                if (!await DiscardGuard.confirmLeave(context)) return;
-                                if (!context.mounted) return;
-                                final navigator = Navigator.of(context);
-                                if (navigator.canPop()) {
-                                  navigator.pop();
-                                  return;
-                                }
-                                // Nothing to pop: the page is the root (网页模式),
-                                // so the way out is the native home.
-                                unawaited(
-                                  ProviderScope.containerOf(context).read(uiModeProvider.notifier).set(UiMode.native),
-                                );
-                              },
-                            ),
-                      ),
-                      middle: ValueListenableBuilder<double>(
-                        valueListenable: _offset,
-                        builder: (context, offset, child) {
-                          final t = _barTitle(offset);
-                          return Opacity(
-                            opacity: t,
-                            child: Transform.translate(offset: Offset(0, 6 * (1 - t)), child: child),
-                          );
-                        },
-                        child: Semantics(
-                          header: !_hasHeader,
-                          child: Text(
-                            widget.title,
-                            textAlign: TextAlign.center,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.titleMedium,
+    final customBackdrop = AppPageBackdrop.maybeOf(context);
+    final scaffold = Scaffold(
+      backgroundColor: Colors.transparent,
+      body: Stack(
+        children: [
+          CustomScrollView(
+            controller: _controller,
+            physics: AppMotion.scrollPhysics(context),
+            slivers: [
+              SliverToBoxAdapter(child: SizedBox(height: top)),
+              if (header != null)
+                SliverPadding(
+                  padding: side,
+                  sliver: SliverToBoxAdapter(
+                    child: ValueListenableBuilder<double>(
+                      valueListenable: _offset,
+                      // Pulled past the top (only the fluid tier's lists go there), the
+                      // headline swells a little with the pull. Faded out, its
+                      // animations (the engine's status ring) hold still.
+                      builder: (context, offset, child) => Opacity(
+                        opacity: _headerOpacity(offset),
+                        alwaysIncludeSemantics: true,
+                        child: TickerMode(
+                          enabled: _headerOpacity(offset) > 0,
+                          child: Transform.scale(
+                            scale: 1 + (-offset / 900).clamp(0.0, 0.1),
+                            alignment: AlignmentDirectional.topStart,
+                            child: child,
                           ),
                         ),
                       ),
-                      trailing: widget.actions.isEmpty
-                          ? const SizedBox(width: 44)
-                          : Row(mainAxisSize: MainAxisSize.min, spacing: 8, children: widget.actions),
+                      child: KeyedSubtree(key: _headerKey, child: header),
                     ),
                   ),
                 ),
-              ),
-              ),
+              for (final sliver in widget.slivers) SliverPadding(padding: side, sliver: sliver),
+              if (widget.padBottom) SliverToBoxAdapter(child: SizedBox(height: padding.bottom + 32)),
             ],
           ),
-        ),
+          Positioned(
+            left: 0,
+            right: 0,
+            top: 0,
+            // The veil paints the page's own backdrop, so it spans the page.
+            bottom: widget.solidBar && customBackdrop == null ? 0 : null,
+            child: ValueListenableBuilder<double>(
+              valueListenable: _offset,
+              // Only once content is under the bar: at rest it would just
+              // tint the glow.
+              builder: (context, offset, child) => Opacity(opacity: (offset / 24).clamp(0.0, 1.0), child: child),
+              child: customBackdrop != null
+                  ? IgnorePointer(
+                      child: SizedBox(
+                        height: top + 12,
+                        width: double.infinity,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: featherFade(
+                              color: DshSurfaces.of(context).backdropTop.withValues(
+                                alpha: theme.brightness == Brightness.dark ? 0.86 : 0.88,
+                              ),
+                              height: top + 12,
+                              solidUntil: top - 4,
+                            ),
+                          ),
+                        ),
+                      ),
+                    )
+                  : (widget.solidBar ? BackdropVeil.top(height: top, feather: 12) : TopFade(height: top + 12)),
+            ),
+          ),
+          Positioned(
+            left: 0,
+            right: 0,
+            top: padding.top + macInset,
+            height: barHeight,
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onPanStart: isMacDesktop ? (_) => MacWindowChrome.drag() : null,
+              child: BackdropGroup(
+                child: Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 12 + inset),
+                  child: NavigationToolbar(
+                    centerMiddle: true,
+                    middleSpacing: 8,
+                    leading: Center(
+                      widthFactor: 1,
+                      child:
+                          widget.leading ??
+                          GlassIconButton(
+                            icon: AppIcons.back,
+                            tooltip: l10n.commonBack,
+                            // pop(), not maybePop(): a PopScope above the route can
+                            // veto maybePop and leave the page with no way out.
+                            onPressed: () async {
+                              // Let an open edit page ask before dropping its changes.
+                              if (!await DiscardGuard.confirmLeave(context)) return;
+                              if (!context.mounted) return;
+                              final navigator = Navigator.of(context);
+                              if (navigator.canPop()) {
+                                navigator.pop();
+                                return;
+                              }
+                              // Nothing to pop: the page is the root (网页模式),
+                              // so the way out is the native home.
+                              unawaited(
+                                ProviderScope.containerOf(context).read(uiModeProvider.notifier).set(UiMode.native),
+                              );
+                            },
+                          ),
+                    ),
+                    middle: ValueListenableBuilder<double>(
+                      valueListenable: _offset,
+                      builder: (context, offset, child) {
+                        final t = _barTitle(offset);
+                        return Opacity(
+                          opacity: t,
+                          child: Transform.translate(offset: Offset(0, 6 * (1 - t)), child: child),
+                        );
+                      },
+                      child: Semantics(
+                        header: !_hasHeader,
+                        child: Text(
+                          widget.title,
+                          textAlign: TextAlign.center,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.titleMedium,
+                        ),
+                      ),
+                    ),
+                    trailing: widget.actions.isEmpty
+                        ? const SizedBox(width: 44)
+                        : Row(mainAxisSize: MainAxisSize.min, spacing: 8, children: widget.actions),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
+    );
+    final page = AnnotatedRegion<SystemUiOverlayStyle>(
+      value: dshSystemOverlay(theme.brightness),
+      child: customBackdrop != null ? customBackdrop(context, scaffold) : AppBackdrop(child: scaffold),
     );
     return UiTrace(scope: 'page', child: page);
   }
@@ -334,6 +372,7 @@ class GlassIconButton extends StatelessWidget {
     this.tier = GlassTier.chrome,
     this.size = 44,
     this.iconSize = 22,
+    this.glyph,
     this.badge,
   });
 
@@ -348,6 +387,9 @@ class GlassIconButton extends StatelessWidget {
 
   /// The glyph in it; smaller buttons in a page's own chrome shrink it.
   final double iconSize;
+
+  /// Optional custom glyph (e.g. animated check mark) keeping [GlassIconButton] mounted.
+  final Widget? glyph;
 
   /// Small widget pinned to the top-right corner (e.g. a status dot).
   final Widget? badge;
@@ -364,11 +406,12 @@ class GlassIconButton extends StatelessWidget {
         grouped: grouped,
         onTap: onPressed,
         child: Center(
-          child: Icon(icon, size: iconSize, color: enabled ? scheme.onSurface : DshColors.of(context).textDisabled),
+          child:
+              glyph ??
+              Icon(icon, size: iconSize, color: enabled ? scheme.onSurface : DshColors.of(context).textDisabled),
         ),
       ),
     );
-    button = Pressable(enabled: enabled, child: button);
     if (badge case final badge?) {
       button = Stack(
         clipBehavior: Clip.none,

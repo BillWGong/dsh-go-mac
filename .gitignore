@@ -34,3 +34,5 @@ app/assets/runtime-macos/*
 !app/assets/runtime-macos/README.md
 !app/assets/runtime-macos/.gitkeep
 runtime/.cache/macos/
+
+.DS_Store

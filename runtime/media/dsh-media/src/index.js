@@ -5,7 +5,8 @@ import { resolveDshHome } from '@deepseek-ai/dsh-home-paths';
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import { Config, catalogModel, runtimeSnapshot } from './config.js';
 import { generateMedia, mediaMeta, readReferences, validateReferencePins } from './media-engine.js';
-import { admitGeneration, recoverAdmission } from './budget.js';
+import { admitGeneration, budgetFailure, recoverAdmission } from './budget.js';
+import { createBudgetLedger } from './budget-ledger.js';
 import { GENERATION_HEADER_INSTRUCTIONS } from './header.js';
 import { MediaError, checkAbort, safeFailure } from './errors.js';
 
@@ -148,13 +149,31 @@ export function selectedRequest(args, snapshot, readyServices, toolName = 'gener
     || typeof args.prompt !== 'string' || !args.prompt.trim()
     || Buffer.byteLength(args.prompt, 'utf8') > 4096) throw new MediaError('invalid_request');
   const candidates = readyServices.filter(service => service.modelIds.some(id => supports(catalogModel(id), toolName)));
-  const defaultService = readyServices.find(s => s.id === snapshot.defaults.serviceId);
-  if (args.serviceId === undefined && snapshot.defaults.serviceId && !defaultService) throw new MediaError('not_configured');
-  const serviceId = args.serviceId ?? (candidates.some(s => s.id === defaultService?.id) ? defaultService.id : candidates[0]?.id);
+  const video = toolName === 'generate_video';
+  const kindServiceId = (video ? snapshot.defaults.videoServiceId : snapshot.defaults.imageServiceId) ?? '';
+  const kindModelId = (video ? snapshot.defaults.videoModelId : snapshot.defaults.imageModelId) ?? '';
+  const legacyServiceId = snapshot.defaults.serviceId ?? '';
+  const legacyModelId = snapshot.defaults.modelId ?? '';
+  const legacyService = readyServices.find(s => s.id === legacyServiceId);
+  let serviceId = args.serviceId;
+  if (serviceId === undefined) {
+    // New per-kind defaults win only when they point at a service that can
+    // serve this tool; otherwise fall back to the legacy pair (whose missing
+    // target still fails closed) and finally to the first candidate.
+    if (kindServiceId && candidates.some(s => s.id === kindServiceId)) serviceId = kindServiceId;
+    else {
+      if (legacyServiceId && !legacyService) throw new MediaError('not_configured');
+      serviceId = candidates.some(s => s.id === legacyService?.id) ? legacyService.id : candidates[0]?.id;
+    }
+  }
   const service = candidates.find(item => item.id === serviceId);
   if (!service) throw new MediaError('not_configured');
   const allowedModels = service.modelIds.filter(id => supports(catalogModel(id), toolName));
-  const modelId = args.modelId ?? (allowedModels.includes(snapshot.defaults.modelId) ? snapshot.defaults.modelId : allowedModels[0]);
+  // Explicit argument, then the kind pair, then the legacy pair, then the
+  // service's first supported model. Empty new fields preserve old behavior.
+  const modelId = args.modelId
+    ?? (kindModelId && allowedModels.includes(kindModelId) ? kindModelId
+      : (legacyModelId && allowedModels.includes(legacyModelId) ? legacyModelId : allowedModels[0]));
   if (!allowedModels.includes(modelId)) throw new MediaError('invalid_request');
   const model = catalogModel(modelId);
   if (!model || model.profile !== service.profile) throw new MediaError('invalid_request');
@@ -277,17 +296,22 @@ export function installMedia(ctx, config, { generate, admit = admitGeneration, e
               },
             };
             if (production) {
-              context.referencePins = [];
-              context.referenceSources = await readReferences(selected.request.refs, { ...context, captureReference: pin => context.referencePins.push(pin) });
+              const pins = [];
+              const sources = await readReferences(selected.request.refs, { ...context, captureReference: pin => pins.push(pin) });
+              context.references = { pins, sources };
               context.admission = admission = await admit(selected.request, context);
-              await validateReferencePins(context.referencePins);
+              await validateReferencePins(pins);
             }
             checkAbort(signal);
             if (!background) return validateResult(await generate(selected.request, context));
             if (!ctx.jobs) throw new MediaError('not_configured');
             return startVideo(selected.request, context, session, exec, controller);
           } catch (error) {
-            await admission?.releaseUnsent();
+            try { await admission?.releaseUnsent(); }
+            finally {
+              if (error instanceof MediaError && error.code === 'cleanup_failed') throw error;
+            }
+            if (error instanceof MediaError && error.code === 'submission_unknown') throw error;
             throw safeFailure(error, signal);
           }
         })());
@@ -322,6 +346,7 @@ export function installMedia(ctx, config, { generate, admit = admitGeneration, e
   }
   function resultCapability() {
     const tool = defineTool({ name: 'get_media_result', description: '读取本会话媒体后台任务的最终文件与卡片；不会重新生成或再次收费。',
+      host: 'independent',
       parameters: { job_id: { type: 'string', required: true } }, output,
       isConcurrencySafe: () => true,
       execute(args, exec) {
@@ -363,7 +388,7 @@ export function installMedia(ctx, config, { generate, admit = admitGeneration, e
           }, snapshot, services, 'generate_video');
           // A catalog upgrade may change the provider payload; do not silently resume with a new identity.
           if (JSON.stringify(selected.request) !== JSON.stringify(saved.request)) throw new MediaError('permission');
-          checkAbort(exec.signal);
+          checkAbort(exec.signal); checkAbort(signal);
           if (saved.completed) return validateResult(saved.completed);
           context.admission = saved.admission;
           context.resumeTaskId = saved.providerTaskId;
@@ -453,6 +478,11 @@ export function installMedia(ctx, config, { generate, admit = admitGeneration, e
 }
 
 export async function apply(ctx, config) {
+  // The single-Host startup contract excludes live producers; refreshes do not.
+  try {
+    await createBudgetLedger(join(resolveDshHome(config.dshHome), 'media', 'dsh-media', 'budget')).releaseReserved();
+  } catch (error) { throw budgetFailure(error); }
+  ctx.fiber.assertActive();
   const installed = installMedia(ctx, config);
   await installed.ready;
 }

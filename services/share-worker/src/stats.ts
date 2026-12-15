@@ -1,5 +1,5 @@
 // Counting downloads and update checks without keeping anyone's IP
-// (docs/design/share-links.md §15). Everything goes to Workers Analytics
+// (docs/design/sharing.md). Everything goes to Workers Analytics
 // Engine; it is read only through scripts/stats.sh with an API token, never
 // through a public endpoint.
 //
@@ -19,6 +19,7 @@
 // any failure just means a point isn't written. Without a dataset bound
 // (Analytics Engine not enabled) nothing is counted and no salt is made.
 
+import { failureCategory } from './api';
 import type { Env } from './env';
 import { clientKey } from './limits';
 import { countryOf } from './routes';
@@ -53,11 +54,20 @@ function hex(bytes: ArrayBuffer, take: number): string {
   return [...new Uint8Array(bytes).slice(0, take)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+// Keep only one completed string-key import per isolate. Match the secret
+// exactly so rotation cannot reuse the previous key; never retain a Promise.
+let hmacMemo: { secret: string; key: CryptoKey } | null = null;
+
 export async function hmacHex(key: string | CryptoKey, message: string, bytes: number): Promise<string> {
-  const k =
-    typeof key === 'string'
-      ? await crypto.subtle.importKey('raw', encoder.encode(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign'])
-      : key;
+  let k: CryptoKey;
+  if (typeof key !== 'string') {
+    k = key;
+  } else if (hmacMemo?.secret === key) {
+    k = hmacMemo.key;
+  } else {
+    k = await crypto.subtle.importKey('raw', encoder.encode(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    hmacMemo = { secret: key, key: k };
+  }
   return hex(await crypto.subtle.sign('HMAC', k, encoder.encode(message)), bytes);
 }
 
@@ -68,6 +78,14 @@ interface Salt {
   salt: string;
 }
 
+// An older deployment sees no `day` on the marker and can immediately mint
+// its own current-day salt after rollback.
+type StoredSalt = Salt | { minDay: string };
+
+function saltDay(stored: StoredSalt): string {
+  return 'minDay' in stored ? stored.minDay : stored.day;
+}
+
 /** One object (named "salt") holds today's random salt; an alarm deletes it
  *  once the day is over, so yesterday's codes can't be recomputed. */
 export class StatsSalt {
@@ -76,47 +94,73 @@ export class StatsSalt {
   constructor(private readonly state: DurableObjectState) {}
 
   async fetch(): Promise<Response> {
-    const day = statsDay(this.now());
-    let stored = await this.state.storage.get<Salt>('salt');
-    if (!stored || stored.day !== day) {
+    // The saved day and its expiry must agree even when storage I/O crosses midnight.
+    const now = this.now();
+    const day = statsDay(now);
+    let stored = await this.state.storage.get<StoredSalt>('salt');
+    const floor = stored && saltDay(stored);
+    const active = stored && 'salt' in stored;
+    if (!floor || floor < day || (floor === day && !active)) {
       stored = { day, salt: base64url(crypto.getRandomValues(new Uint8Array(32))) };
       await this.state.storage.put('salt', stored);
-      await this.state.storage.setAlarm(nextDayStart(this.now()));
+      await this.state.storage.setAlarm(nextDayStart(now));
     }
     return new Response(JSON.stringify(stored), { headers: { 'Content-Type': 'application/json' } });
   }
 
   async alarm(): Promise<void> {
-    const stored = await this.state.storage.get<Salt>('salt');
-    if (stored && stored.day === statsDay(this.now())) {
-      await this.state.storage.setAlarm(nextDayStart(this.now()));
+    const stored = await this.state.storage.get<StoredSalt>('salt');
+    if (!stored) return;
+    const day = statsDay(this.now());
+    if (saltDay(stored) >= day) {
+      if ('salt' in stored) await this.state.storage.setAlarm(Date.parse(stored.day) + DAY_MS - OFFSET_MS);
       return;
     }
-    await this.state.storage.deleteAll();
+    await this.state.storage.put('salt', { minDay: day });
   }
 }
 
 // Each isolate keeps the day's key in memory until the day changes.
 let saltMemo: { day: string; key: CryptoKey } | null = null;
+// Share only the final key; response bodies stay with the initiating request.
+let saltPending: { day: string; result: Promise<CryptoKey | null> } | null = null;
 
 /** For tests. */
 export function resetStatsMemo(): void {
+  hmacMemo = null;
   saltMemo = null;
+  saltPending = null;
 }
 
 async function todaysKey(env: Env, now: number): Promise<CryptoKey | null> {
   const day = statsDay(now);
   if (saltMemo?.day === day) return saltMemo.key;
   if (!env.STATS_SALT) return null;
+  if (saltPending?.day === day) return saltPending.result;
+  const pending = { day, result: readDailyKey(env.STATS_SALT, day) };
+  saltPending = pending;
   try {
-    const stub = env.STATS_SALT.get(env.STATS_SALT.idFromName('salt'));
+    const key = await pending.result;
+    if (key && saltPending === pending) saltMemo = { day, key };
+    return key;
+  } finally {
+    if (saltPending === pending) saltPending = null;
+  }
+}
+
+async function readDailyKey(namespace: DurableObjectNamespace, day: string): Promise<CryptoKey | null> {
+  let stage = 'fetch';
+  try {
+    const stub = namespace.get(namespace.idFromName('salt'));
     const res = await stub.fetch('https://stats-salt/');
+    stage = 'decode';
     const got = (await res.json()) as Salt;
     if (got.day !== day || typeof got.salt !== 'string' || got.salt.length < 32) return null;
-    const key = await crypto.subtle.importKey('raw', encoder.encode(got.salt), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-    saltMemo = { day, key };
-    return key;
-  } catch {
+    stage = 'import';
+    return await crypto.subtle.importKey('raw', encoder.encode(got.salt), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  } catch (cause) {
+    // Never include the salt, response body or exception text in diagnostics.
+    console.error('stats salt read failed', { stage, category: failureCategory(cause) });
     return null;
   }
 }

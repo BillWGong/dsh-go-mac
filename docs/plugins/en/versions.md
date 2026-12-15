@@ -34,6 +34,17 @@ The later `emptyState` and `gallery` follow the same rule: an older app draws a 
 
 Existing v1 golden baselines are unchanged. V2 light, dark, narrow-screen and enlarged-text cases have separate goldens. Old fields in stored tool cards retain their meanings.
 
+## Newer places
+
+`composer.tools`, `session.actions`, `turn.note`, panel `placement: "plugin"` and `presentation: "sheet"` were added within protocol v1 and change no existing meaning. The app lists what it can draw in `caps.surfaces`; view functions check with `hasSurface(caps, …)`.
+
+| Combination | Result |
+|---|---|
+| New bridge + old app | The old app ignores these keys. A panel placed only in `plugin` falls back to `session.tab` and doesn't vanish; `presentation` is ignored and it pushes a page |
+| Old bridge + new app | The keys are absent, which is not an error; a manifest using a new place gets one `unknown-surface` issue from the old bridge |
+
+The turn note limit was tightened once: a chat follows the first 8 plugins with turn notes switched on, and the ninth and later ones no longer show. Before that there was no such limit, and a later plugin could show when earlier ones left one of a turn's 2 places free.
+
 ## NA v1.3: selected files
 
 Adds the optional `files` capability, direct-tap effects `pickFile` / `pickImage`, optional invoke field `userGesture`, and bounded bridge uploads with one-shot read handles. The protocol major version stays `1`; NA minor revisions and view versions evolve separately.
@@ -86,8 +97,18 @@ Cards live in the conversation log; a chat opened a year later must still draw. 
 
 | DSH | Status |
 |---|---|
-| 0.2.1-rc.4 | Development baseline: the slot catalog (103 slots) and the web island recipes are checked against it |
-| 0.2.1-rc.2 | Verified (tool card path, plugin install, bridge) |
+| 0.3.0-rc.1 | Current adaptation baseline: 150 official web slots; new HOCs do not automatically become native app entries; Node requires `^24.22.3 || >=26.13.1` |
+| 0.2.2-rc.1 | Retained legacy-host baseline with 109 catalog entries; HarmonyOS on-device supports toggling bundled plugins only (no on-device install/remove) |
+| 0.2.1-rc.2 / rc.4 | Compatibility-verified baseline (tool card path, plugin install, bridge) |
 | Other 0.2.x | Declare in `engines.dsh`; `presentationMeta` exists since 0.2.0 |
 
 If the official `@dsh-std/ui` settles a panel format, we move to it; the renderer and this format stay.
+
+### Moving from 0.2.x to 0.3
+
+- Create, resume and register engine agents through `ctx.agents`. Removed `agentLoop` factory methods and the old declarative `agents` configuration are no longer entry points. Use the target host's official types and composition documentation for presets.
+- `SessionData` owns session state storage; `ctx.sessionProjections` still registers projections and exposes client views. Read public services and official package types rather than internal state from the old projection implementation.
+- The web UI removed `settings.plugins.tab`. Use `settings.section`, which both generations declare, for settings contributions. The new plugin manager and the former settings tab are different owners. Native `dshGo` view and protocol versions are unchanged.
+- To support both generations, retain the old range and explicitly add the prerelease range, for example `>=0.2.1-rc.2 <0.3.0-0 || >=0.3.0-alpha.1 <0.4.0-0`. Passing `engines.dsh` only proves version admission; validate the services the plugin actually uses. A plugin depending on 0.3-only APIs cannot simply copy this two-generation range.
+
+Repository examples retain their old ranges and use the real 0.3 compatibility checker for manifest admission. Tool execution, native app views and web loading require separate validation. See the [0.3.0-rc.1 release notes](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.1) and the corresponding npm package declarations for authoritative APIs.

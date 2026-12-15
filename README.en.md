@@ -8,7 +8,7 @@
   <a href="https://github.com/BillWGong/dsh-go-mac/releases/latest"><img src="https://img.shields.io/github/v/release/BillWGong/dsh-go-mac?style=for-the-badge&label=release&color=35E0C8" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/macOS-12%2B%20%C2%B7%20Apple%20Silicon-0B1E2B?style=for-the-badge&logo=apple&logoColor=white" alt="macOS 12+ Apple Silicon">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-6AA8FF?style=for-the-badge" alt="AGPL-3.0"></a>
-  <a href="https://github.com/ccch1mneyyy/dsh-go"><img src="https://img.shields.io/badge/upstream-1.6.1-5EEAD4?style=for-the-badge&logo=github&logoColor=white" alt="Upstream 1.6.1"></a>
+  <a href="https://github.com/ccch1mneyyy/dsh-go"><img src="https://img.shields.io/badge/upstream-1.9.2-5EEAD4?style=for-the-badge&logo=github&logoColor=white" alt="Upstream 1.9.2"></a>
   <a href="https://github.com/BillWGong/dsh-go-mac/stargazers"><img src="https://img.shields.io/github/stars/BillWGong/dsh-go-mac?style=for-the-badge&color=FEBC2E&label=stars" alt="Stars"></a>
 </p>
 
@@ -34,23 +34,24 @@ A native macOS client for DeepSeek Harness. The same Flutter UI, the platform la
 
 ---
 
-## v1.5.1 — caught up with upstream 1.0.16 → 1.6.1
+## v2.0.0 — DSH 0.3 and official Computer Use
 
-The macOS port folds in every upstream feature from the last month and moves the bundled runtime to `macos-r7` (DSH 0.2.2-rc.1, 229 Android-shared patches).
+The macOS port is caught up with upstream `1.6.1 → 1.9.2`, and the bundled runtime moves to `macos-r8` (DSH `0.3.0-rc.1` + Node.js 24.22.3). The headline is Mac control: it is now DeepSeek's official **Computer Use**, which pairs with **DeepSeek-V4.1-Flash-1214** to see and operate apps on this Mac.
 
 | | |
 | :--- | :--- |
-| **Voice calls** | One key in the header, interruptible, live captions, adjustable pause; macOS uses the system recognizer, no model download |
-| **Long-press selection** | Cross-screen selection with glass handles; copy, quote, share, read aloud, select all |
-| **Remote hosts** | Encrypted chat backup and restore; the host's DSH web app inside the app when supported |
-| **Tavern** | Tavern Helper scripts, MVU variables, web chat import, faster large cards, whole-block context trimming |
-| **New Info panel** | Time, steps, changed files, tokens/sec, context use, plus workspace PR checks and review |
-| **Companion room** | Full mode: she works in her own DSH session, with multiple companions and calls |
-| **Sound and haptics** | Distinct rhythm for send, done, approval, question and error; macOS degrades to interface sounds |
-| **Whale launch** | About four seconds, tap to skip; a still icon under Reduce Motion |
-| **More** | Chat search, AI-made pets, long share images, plugin-market risk notice, one-month card, collapsible tool output |
+| **Computer Use** | Official `DSH Computer Use`: accessibility tree + screenshots, background clicks, typing, scrolling and menus; per-app approval, resettable |
+| **New DeepSeek model** | V4.1-Flash-1214 is trained for computer use; long action chains are faster and steadier |
+| **Timeline** | Tasks and Activity Stream progress; pause, resume, reprioritise, leave notes |
+| **Connectors & MCP** | Add, edit, test, reconnect and sign in entirely in the app |
+| **Execution hosts** | Run a conversation here or on a saved SSH computer |
+| **Visual replies** | Interactive cards, charts and in-chat HTML mini-apps |
+| **Composer & reading** | Full-screen editing, push-to-talk, 8–32 chat font size, yearly heatmap |
+| **Slim Mode** | Tuck away Companion Cabin, Tavern, desktop pet, Whale Island and Community |
+| **Plugin Market** | DSH Go Market + community catalog with install counts and likes |
+| **Companion Porch** | Visits are phone-to-phone; the Mac keeps the local UI and memories |
 
-The full list is in [CHANGELOG](docs/changelog.md). Features macOS does not have (Live Activities, Android phone control, Android Shell, tawcroot, native video wallpaper) are hidden or degraded in the UI.
+The full list is in [CHANGELOG](docs/changelog.md). Features macOS does not have (Live Activities, Android phone control, Android Shell, tawcroot, SAF folder sharing, native video wallpaper) are hidden or degraded in the UI.
 
 <p align="center"><img src="docs/images/demo.gif" alt="DSH Go Mac screen recording: thinking, tool calls, run details" width="100%"></p>
 
@@ -79,7 +80,7 @@ It does not replace the engine; it puts **the whole run** in front of you: time,
 | Mode | For | What it does |
 | :--- | :--- | :--- |
 | **Local DSH · official** | You already run DeepSeek Harness | Connects to the official DSH on this Mac, sharing conversations, models and plugins without touching its data |
-| **Local DSH · bundled** | You want it to just work | Ships Node 24 + DSH; installs a ~750 MB runtime on first use |
+| **Local DSH · bundled** | You want it to just work | Ships Node 24 + DSH; installs a ~1 GB runtime on first use |
 | **Remote** | The engine lives elsewhere | SSH / DSH Remote as on the phone; a phone can also SSH into this Mac's bundled engine |
 
 ## Install
@@ -124,14 +125,14 @@ Each capability is mapped, not translated:
 | Speech | SpeechRecognizer | SFSpeechRecognizer + AVAudioEngine |
 | Pet | overlay window | borderless NSPanel + frame sequences |
 | Deep links | Intent filter | NSAppleEventManager / open urls |
-| Mac control | accessibility | Peekaboo (macOS 15+, see [notes](docs/macos/mac-control.md)) |
+| Mac control | accessibility | DSH official Computer Use (macOS 14+, see [notes](docs/macos/mac-control.md)) |
 
 ## Status
 
 | | |
 | :--- | :--- |
 | ✅ Daily driver | local engine, official link, remote, notification approvals, files/PDF/speech, pet, phone link, share cards, in-app updates |
-| ✅ v1.5.0 | voice calls, long-press selection, remote backup, tavern scripts, Info panel, PR tracking, companion room full mode, sound and haptics, whale launch |
+| ✅ v2.0.0 | DSH 0.3, official Computer Use, Timeline, Connectors & MCP, execution hosts, visual replies, Slim Mode, new Plugin Market |
 | 🚧 Not yet | signing/notarization, Intel builds, native video wallpaper |
 | ❌ Out of scope | Intel Macs, Windows |
 
@@ -140,15 +141,15 @@ Each capability is mapped, not translated:
 
 **How is this related to the official client?** Another client for the same engine. Connecting to the official DSH shares conversations, models and plugins without migrating data.
 
-**Why ~290 MB for the app and another ~750 MB?** The app carries a compressed Node + DSH runtime and the macOS 15+ Peekaboo helper; the runtime is unpacked only when you first use the bundled engine. Mac control uses the bundled engine and is not installed in official mode.
+**Why ~350 MB for the app and another ~1 GB?** The app carries a compressed Node + DSH runtime and the official `DSH Computer Use` helper; the runtime is unpacked only when you first use the bundled engine. Mac control uses the bundled engine and is not loaded in official mode.
 
 **SSH host fails to save?** Remote secrets are stored in a 0600 file (ad-hoc signing has no Keychain entitlement) at `~/Library/Application Support/io.github.billwgong.dshgomac/remote-secrets.json`.
 
-**Where did Delete chat go?** It needs bundled runtime `macos-r7`. Reinstall the runtime from Settings › Local engine (conversations can be kept); official mode does not support deletion.
+**Where did Delete chat go?** It needs bundled runtime `macos-r8`. Reinstall the runtime from Settings › Local engine (conversations can be kept); official mode does not support deletion.
 
-**Why doesn't a video wallpaper play?** The native video texture is not ported to macOS yet; v1.5.0 shows its first frame. Image and frame wallpapers work.
+**Why doesn't a video wallpaper play?** The native video texture is not ported to macOS yet; it shows the first frame. Image and frame wallpapers work.
 
-**“dsh_go is damaged”?** That is the 1.5.0 DMG: Peekaboo was added after the app was signed, which invalidates the signature. Download 1.5.1 or newer. From 1.5.1 the disk image contains “DSH Go Mac.app”, which replaces the old install directly.
+**“dsh_go is damaged”?** That was the 1.5.0 DMG, fixed in 1.5.1. Download 2.0.0; the disk image contains “DSH Go Mac.app”, which replaces the old install directly.
 
 </details>
 

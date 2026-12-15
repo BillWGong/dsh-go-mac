@@ -431,6 +431,7 @@ class MacRuntimeBridge implements RuntimeBridge {
         }
       }
       await _moveDirectory(source, runtimeDir);
+      await _prepareCuaHelper(runtimeDir);
 
       if (homeKeep != null) {
         final newHome = Directory('${runtimeDir.path}/home');
@@ -549,6 +550,25 @@ class MacRuntimeBridge implements RuntimeBridge {
   }
 
   /// 补齐启动需要、但 tar 里可能没有的目录与安全模式 overlay。
+  /// 自动电脑操作的 helper 来自 App 内的 tar；带着浏览器下载的隔离属性时
+  /// Gatekeeper 会拦下它。解包后去掉隔离属性并确认签名还在。
+  Future<void> _prepareCuaHelper(Directory runtimeDir) async {
+    final native = Directory('${runtimeDir.path}/dsh/node_modules/@deepseek-ai/dsh-cua-macos/native');
+    if (!await native.exists()) return;
+    try {
+      await Process.run('xattr', ['-dr', 'com.apple.quarantine', native.path]);
+      final apps = await native.list(recursive: true).where((e) => e.path.endsWith('.app')).toList();
+      for (final app in apps) {
+        final verify = await Process.run('codesign', ['--verify', '--strict', app.path]);
+        if (verify.exitCode != 0) {
+          _log('[dsh-go] DSH Computer Use helper signature check failed: ${verify.stderr}');
+        }
+      }
+    } catch (error) {
+      _log('[dsh-go] could not prepare DSH Computer Use helper: $error');
+    }
+  }
+
   Future<void> _ensureRuntimeLayout(Directory runtimeDir, Map<String, Object?> manifest) async {
     final home = Directory('${runtimeDir.path}/home');
     final dshHome = Directory('${home.path}/.dsh');
@@ -557,7 +577,7 @@ class MacRuntimeBridge implements RuntimeBridge {
     await etc.create(recursive: true);
     // overlay 里是绝对路径（bridge 在运行时的安装位置），所以每次启动前重写。
     final patch = File('${etc.path}/dsh-web.patch.yml');
-    await patch.writeAsString(macLaunchOverlay(runtimeDir.path, peekaboo: await peekabooHelperPath(runtimeDir)));
+    await patch.writeAsString(macLaunchOverlay(runtimeDir.path, cuaHelper: await cuaHelperPath(runtimeDir)));
     final safe = File('${etc.path}/safe-mode.patch.yml');
     await safe.writeAsString(macSafeOverlay);
   }
@@ -1152,6 +1172,97 @@ whenToUse: 用户在 DSH Go Mac 上遇到连接、引擎、手机连接或更新
     // macOS 不需要 Android 的 workspace index 恢复路径。
   }
 
+  File _profileFile(Directory dshHome, String profile) =>
+      File('${dshHome.path}/profiles/$profile/package.json');
+
+  static const _coreBundles = <String>{
+    '@deepseek-ai/dsh-base',
+    '@deepseek-ai/dsh-web-app',
+  };
+
+  @override
+  Future<List<String>> thirdPartyPlugins() async {
+    final dshHome = Directory('${(await _homeDir()).path}/.dsh');
+    final file = _profileFile(dshHome, 'web');
+    if (!await file.exists()) return const <String>[];
+    try {
+      final json = jsonDecode(await file.readAsString());
+      if (json is! Map) return const <String>[];
+      final dsh = json['dsh'];
+      if (dsh is! Map) return const <String>[];
+      final profile = dsh['profile'];
+      if (profile is! Map) return const <String>[];
+      final bundles = profile['bundles'];
+      if (bundles is! List) return const <String>[];
+      return [
+        for (final name in bundles)
+          if (name is String && name.isNotEmpty && !_coreBundles.contains(name)) name,
+      ];
+    } catch (_) {
+      return const <String>[];
+    }
+  }
+
+  @override
+  Future<List<String>> disableThirdPartyPlugins() async {
+    final dshHome = Directory('${(await _homeDir()).path}/.dsh');
+    final disabled = <String>[];
+    for (final profile in const ['web', 'dsh-app-safe']) {
+      final file = _profileFile(dshHome, profile);
+      if (!await file.exists()) continue;
+      try {
+        final json = jsonDecode(await file.readAsString());
+        if (json is! Map) continue;
+        final dsh = json['dsh'];
+        if (dsh is! Map) continue;
+        final profileNode = dsh['profile'];
+        if (profileNode is! Map) continue;
+        final bundles = profileNode['bundles'];
+        if (bundles is! List) continue;
+        final kept = <String>[];
+        final removed = <String>[];
+        for (final name in bundles) {
+          if (name is String && !_coreBundles.contains(name)) {
+            removed.add(name);
+          } else if (name is String) {
+            kept.add(name);
+          }
+        }
+        if (removed.isEmpty) continue;
+        profileNode['bundles'] = kept;
+        await file.writeAsString(const JsonEncoder.withIndent('  ').convert(json));
+        disabled.addAll(removed);
+      } catch (_) {
+        // 配置损坏时不动它：恢复流程会提示用户。
+      }
+    }
+    return disabled;
+  }
+
+  @override
+  Future<void> setWorkspaceShare(bool enabled) async {
+    // macOS 直接读写工作区，没有 Android 的 SAF 共享开关。
+  }
+
+  @override
+  Future<void> setRootMaintenance(bool enabled) async {
+    // macOS 不维护 rootfs。
+  }
+
+  @override
+  Future<bool> openDocumentsUi({String scope = 'workspace'}) async {
+    // macOS 用 Finder 打开工作区。
+    if (!Platform.isMacOS) return false;
+    final workspace = Directory('${(await _homeDir()).path}/workspace');
+    if (!await workspace.exists()) return false;
+    try {
+      await Process.run('open', [workspace.path]);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   @override
   Future<void> setTawcEngine(bool enabled) async {
     // tawcroot 只适用于 Android 的 PRoot 启动方式。
@@ -1236,14 +1347,15 @@ List<String> expandMacLaunchArgs(
   return args;
 }
 
-/// Peekaboo's Mac control helper, when this Mac can run it and the person
-/// turned Mac control on. The file sits next to the runtime directory.
-Future<String?> peekabooHelperPath(Directory runtimeDir) async {
+/// DSH's own Computer Use helper (`DSH Computer Use.app`), when this Mac can
+/// run it and the person turned Mac control on. The helper ships inside the
+/// bundled runtime's `@deepseek-ai/dsh-cua-macos` package.
+Future<String?> cuaHelperPath(Directory runtimeDir) async {
   if (!Platform.isMacOS) return null;
   final major =
       int.tryParse(RegExp(r'^Version\s+(\d+)').firstMatch(Platform.operatingSystemVersion)?.group(1) ?? '') ?? 0;
-  if (major < 15) return null;
-  final config = File('${runtimeDir.parent.path}/mac-peekaboo.json');
+  if (major < 14) return null;
+  final config = File('${runtimeDir.parent.path}/mac-cua.json');
   if (!await config.exists()) return null;
   try {
     final json = jsonDecode(await config.readAsString());
@@ -1251,33 +1363,39 @@ Future<String?> peekabooHelperPath(Directory runtimeDir) async {
   } catch (_) {
     return null;
   }
-  final helper = File('${runtimeDir.parent.path}/peekaboo/peekaboo');
-  if (!await helper.exists()) return null;
-  return helper.path;
+  final bin = Directory('${runtimeDir.path}/dsh/node_modules/@deepseek-ai/dsh-cua-macos/native/bin/darwin-arm64');
+  final current = File('${bin.path}/current.json');
+  if (!await current.exists()) return null;
+  try {
+    final json = jsonDecode(await current.readAsString());
+    final bundle = json is Map ? json['bundle'] : null;
+    if (bundle is! String) return null;
+    final helper = File('${bin.path}/$bundle/DSH Computer Use.app/Contents/MacOS/dsh-cua-native');
+    if (await helper.exists()) return helper.path;
+  } catch (_) {
+    return null;
+  }
+  return null;
 }
 
-/// 正常启动的 overlay：插件安装走镜像 + 官方源，并加载 dsh-go-bridge。
-String macLaunchOverlay(String runtimeDir, {String? peekaboo}) {
-  final helper = peekaboo;
-  final home = File(runtimeDir).parent.path;
+/// 正常启动的 overlay：插件安装走镜像 + 官方源，并加载 dsh-go-bridge 与 DSH 官方
+/// 自动电脑操作（Computer Use）。只有用户打开「Mac 操控」时才挂载 CUA 工具。
+String macLaunchOverlay(String runtimeDir, {String? cuaHelper}) {
+  final helper = cuaHelper;
   final extra = helper == null
       ? ''
       : '''
-    - id: mcp-peekaboo
-      name: '@deepseek-ai/dsh-mcp-client'
+    - id: cua-provider-registry
+      name: '@deepseek-ai/dsh-computer-use'
+    - id: cua-macos
+      name: '@deepseek-ai/dsh-cua-macos'
       config:
-        serverName: peekaboo
-        transport: stdio
-        command: '$helper'
-        args: [mcp]
-        env:
-          PEEKABOO_ALLOW_TOOLS: 'see,app,window,menu,click,type,set_value,action,scroll,press,verify_state,sleep'
-          PEEKABOO_DISABLE_TOOLS: 'shell,browser,agent,dialog_click,dialog_input,capture,paste,clipboard'
-          PEEKABOO_AI_PROVIDERS: ''
-          PEEKABOO_LOG_LEVEL: 'error'
-          PEEKABOO_CONFIG_DIR: '$home/peekaboo/config'
-          PEEKABOO_DAEMON_SOCKET: '$home/peekaboo/daemon.sock'
-        failOnStartupError: false
+        agentPreset: ptc
+        offerSkill: true
+        helperPath: '$helper'
+        # 默认后台操作；少数应用需要系统键鼠时再向用户申请。
+        blockSystemInput: false
+        requireSystemInputApproval: true
 ''';
   return '''
 # dsh-app: overlay for `dsh web`, written by DSH Go for macOS (edits here do not survive a restart).

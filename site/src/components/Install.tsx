@@ -19,7 +19,7 @@ export function Install() {
         <span className="kicker">05 / INSTALL</span>
         <RevealTitle>装上，<em>再评判</em>。</RevealTitle>
         <p className="install-note">
-          1.5.1 的内置引擎是 DSH 0.2.2-rc.1，同步上游 DSH Go 1.6.1。升级会替换运行时；对话、插件和设置保留，运行时里手动安装的依赖需要重装。macOS 15+ 可在「设置 › Mac 操控」开启由 Peekaboo 提供的本机操控。
+          2.0.0 的内置引擎是 DSH 0.3.0-rc.1，同步上游 DSH Go 1.9.2。升级会替换运行时；对话、插件和设置保留，运行时里手动安装的依赖需要重装。macOS 14+ 可在「设置 › Mac 操控」开启 DSH 官方的自动电脑操作（DSH Computer Use）。
         </p>
 
         <div className="install-grid">

@@ -1,4 +1,54 @@
-## 1.5.1 · 2026-12-04
+# 更新日志 · Changelog
+
+每个版本先中文、后英文。发版时把对应版本的正文（不含版本标题）作为 Release 正文，见 `docs/release.md`。
+
+## 2.0.0 · 2026-12-15
+
+### 中文
+
+macOS 版同步上游 DSH Go `1.6.1 → 1.9.2`，内置引擎升级到 **DSH 0.3.0-rc.1**（Node.js 24.22.3，运行时 `macos-r8`），并把 Mac 操控换成 DeepSeek 官方的 **Computer Use**：配合 **DeepSeek-V4.1-Flash-1214** 的电脑操作能力，DSH 现在能真正看见并操作这台 Mac 上的应用。
+
+#### 新功能
+
+- **官方自动电脑操作替换 Peekaboo。** 移除旧的 Peekaboo MCP 桥接，改用 DSH 自带的 `@deepseek-ai/dsh-cua-macos`（`DSH Computer Use.app`）：读取辅助功能树和截图，在后台点击、输入、滚动、操作菜单。第一次操作某个应用会请求授权（本次允许 / 始终允许），也可以随时在设置里重置。设置 → **Mac 操控** 提供总开关、屏幕录制与辅助功能权限状态、一键申请。
+- **适配 DeepSeek 新模型。** V4.1-Flash-1214 针对 computer use 做了训练；引擎 0.3 的并行工具调用与 CUA 工具接口让连续操作更快、更稳，长任务不容易在中途迷路。
+- **上游 1.7–1.9 的全部能力。** 时间线与「时间脉络」（任务暂停/恢复、优先级、留言）；连接器与 MCP 全部在 App 内管理（添加、编辑、测试、重连、账号登录）；执行主机（本机 / SSH 远程）；可视化交互卡片与聊天内 HTML 小应用；全屏编辑、按住说话、8–32 对话字号、年度热力图；精简模式；双源插件市场与双列创意工坊；伙伴门廊（串门是手机之间的能力，Mac 上保留本地界面）；官方下载渠道提示。
+- **升级与恢复更稳。** DSH 0.3 配置自动迁移、残留写锁接管、安全模式一键「停用第三方插件并重启」。
+
+#### macOS 适配
+
+- 运行时 `macos-r8`：DSH 0.3.0-rc.1 + Node 24.22.3，补丁链重新对齐；Computer Use helper 随包分发，安装时去掉隔离属性并校验签名。
+- 手机专属入口（手机操控快车道、实时活动、Android 根目录 / SAF、语音模型下载）在 Mac 上隐藏；语音继续走系统 `SFSpeechRecognizer`。
+- DMG 内仍是 `DSH Go Mac.app`，拖进「应用程序」可直接覆盖 1.5.x，数据与设置保留。
+
+#### 修复
+
+- 1.5.0 的 DMG 签名失效和应用名不一致（1.5.1 已修，2.0.0 保留）。
+- 宽窗口下的标题栏拖拽、页面返回和聊天头部布局。
+- macOS 的 SQLite 改用系统库，构建和测试不再依赖外网下载 dylib。
+
+### English
+
+The macOS port is synced with upstream DSH Go `1.6.1 → 1.9.2` and ships **DSH 0.3.0-rc.1** (Node.js 24.22.3, runtime `macos-r8`). Mac control is now DeepSeek's official **Computer Use**, which pairs with **DeepSeek-V4.1-Flash-1214** to actually see and operate apps on this Mac.
+
+#### New Features
+
+- **Official Computer Use replaces Peekaboo.** The old Peekaboo MCP bridge is gone. DSH now loads its own `@deepseek-ai/dsh-cua-macos` provider (`DSH Computer Use.app`): it reads the accessibility tree and screenshots, then clicks, types, scrolls and opens menus in the background. The first time it touches an app it asks for permission (once or always), and you can reset access later. **Settings → Mac control** has the master switch, Screen Recording and Accessibility status, and one-tap permission requests.
+- **Built for DeepSeek's new model.** V4.1-Flash-1214 is trained for computer use; DSH 0.3's parallel tool calls and CUA tool surface make long chains faster and steadier.
+- **Everything upstream shipped in 1.7–1.9.** Timeline and Activity Stream (pause/resume tasks, priority, notes); Connectors & MCP managed entirely in the app (add, edit, test, reconnect, sign in); execution hosts (local or SSH); visual reply cards and in-chat HTML mini-apps; full-screen composer, push-to-talk, 8–32 chat font size, yearly heatmap; Slim Mode; dual-source Plugin Market and the 2-column Creative Workshop; Companion Porch (visits are phone-to-phone, so the Mac keeps the local UI only); official download-channel notice.
+- **Safer upgrades and recovery.** DSH 0.3 config migration, stale writer-lock takeover, and one-tap **Disable third-party plugins and restart** in safe mode.
+
+#### macOS Adaptations
+
+- Runtime `macos-r8`: DSH 0.3.0-rc.1 + Node 24.22.3 with a rebased patch chain. The Computer Use helper ships inside the runtime; installation strips quarantine and verifies its signature.
+- Phone-only entry points (phone-control fast lane, Live Activities, Android root/SAF, voice model downloads) are hidden on the Mac; speech keeps using `SFSpeechRecognizer`.
+- The DMG still contains `DSH Go Mac.app`, so dragging it into Applications replaces 1.5.x and keeps your data and settings.
+
+#### Fixes
+
+- The broken signature and mismatched app name from the 1.5.0 DMG (fixed in 1.5.1 and kept here).
+- Title-bar dragging, page back, and chat-header layout in wide windows.
+- macOS now uses the system SQLite library, so builds and tests no longer download a dylib from the network.
 
 ### 中文
 

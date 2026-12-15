@@ -8,7 +8,7 @@
   <a href="https://github.com/BillWGong/dsh-go-mac/releases/latest"><img src="https://img.shields.io/github/v/release/BillWGong/dsh-go-mac?style=for-the-badge&label=release&color=35E0C8" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/macOS-12%2B%20%C2%B7%20Apple%20Silicon-0B1E2B?style=for-the-badge&logo=apple&logoColor=white" alt="macOS 12+ Apple Silicon">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-6AA8FF?style=for-the-badge" alt="AGPL-3.0"></a>
-  <a href="https://github.com/ccch1mneyyy/dsh-go"><img src="https://img.shields.io/badge/upstream-1.6.1-5EEAD4?style=for-the-badge&logo=github&logoColor=white" alt="Upstream 1.6.1"></a>
+  <a href="https://github.com/ccch1mneyyy/dsh-go"><img src="https://img.shields.io/badge/upstream-1.9.2-5EEAD4?style=for-the-badge&logo=github&logoColor=white" alt="Upstream 1.9.2"></a>
   <a href="https://github.com/BillWGong/dsh-go-mac/stargazers"><img src="https://img.shields.io/github/stars/BillWGong/dsh-go-mac?style=for-the-badge&color=FEBC2E&label=stars" alt="Stars"></a>
 </p>
 
@@ -34,23 +34,24 @@ DeepSeek Harness 的 macOS 原生客户端。同一套 Flutter 界面，整条�
 
 ---
 
-## v1.5.1：一次追平上游 1.0.16 → 1.6.1
+## v2.0.0：DSH 0.3 + 官方自动电脑操作
 
-macOS 版把上游这一个月的能力全部合入，内置运行时升级到 `macos-r7`（DSH 0.2.2-rc.1，229 个与 Android 同源的补丁）。
+macOS 版追平上游 `1.6.1 → 1.9.2`，内置运行时升级到 `macos-r8`（DSH `0.3.0-rc.1` + Node.js 24.22.3）。这一版最重要的是把 Mac 操控换成了 DeepSeek 官方的 **Computer Use**：配合 **DeepSeek-V4.1-Flash-1214** 的电脑操作能力，DSH 能看见并操作这台 Mac 上的应用。
 
 | | |
 | :--- | :--- |
-| **语音通话** | 顶栏一键通话，随时打断、实时字幕、可调结束停顿；macOS 用系统语音识别，不下载模型 |
-| **长按选字** | 跨屏选择、玻璃手柄，复制 / 引用 / 分享 / 朗读 / 全选 |
-| **远程主机** | 对话加密备份与恢复；主机支持时在 App 内打开 DSH 网页版 |
-| **酒馆** | 酒馆助手脚本、MVU 变量、网页对话导入、大卡加速、上下文整段裁剪 |
-| **信息页重做** | 用时、步骤、改动文件、tokens/秒、上下文占用；工作区 PR 的 CI 与评审直接可见 |
-| **伙伴小屋** | 完整模式：她可以在自己的 DSH 会话里工作，支持多个伙伴与通话 |
-| **声音与触感** | 发送、完成、审批、提问、出错各有节奏；macOS 降级为界面音效 |
-| **小鲸鱼启动动画** | 约 4 秒，轻点跳过；「减少动画」时显示静态图标 |
-| **更多** | 会话搜索、AI 做宠物、分享长图、插件市场风险提示、满月纪念卡、超长工具输出折叠 |
+| **自动电脑操作** | 官方 `DSH Computer Use`：辅助功能树 + 截图，后台点击 / 输入 / 滚动 / 菜单；按应用授权，可随时重置 |
+| **DeepSeek 新模型** | V4.1-Flash-1214 专为 computer use 训练，长链路操作更快更稳 |
+| **时间线** | 任务与「时间脉络」进度，暂停 / 恢复 / 调优先级 / 留言 |
+| **连接器与 MCP** | 全部在 App 内添加、编辑、测试、重连和登录账号 |
+| **执行主机** | 对话可指定在本机或已保存的 SSH 电脑上执行 |
+| **可视化回复** | 交互卡片、图表、聊天内 HTML 小应用 |
+| **输入与阅读** | 全屏编辑、按住说话、8–32 对话字号、年度热力图 |
+| **精简模式** | 按需收起伙伴小屋、酒馆、桌宠、鲸屿与社区 |
+| **插件市场** | DSH Go 市场 + 社区目录双源，安装量与口碑 |
+| **伙伴门廊** | 串门是手机之间的能力，Mac 保留本地界面与记忆 |
 
-完整列表见 [CHANGELOG](docs/changelog.md)。macOS 不提供的功能（实时活动、Android 手机操控、Android Shell、tawcroot、视频壁纸原生播放）会在界面中隐藏或降级。
+完整列表见 [CHANGELOG](docs/changelog.md)。macOS 不提供的功能（实时活动、Android 手机操控、Android Shell、tawcroot、SAF 目录共享、视频壁纸原生播放）会在界面中隐藏或降级。
 
 <p align="center"><img src="docs/images/demo.gif" alt="DSH Go Mac 真实录屏：思考、工具调用、运行详情" width="100%"></p>
 
@@ -79,7 +80,7 @@ macOS 版把上游这一个月的能力全部合入，内置运行时升级到 `
 | 方式 | 适合 | 说明 |
 | :--- | :--- | :--- |
 | **本地 DSH · 官方** | 已经装了 DeepSeek Harness | 直接连本机正在运行的官方 DSH，共享对话、模型和插件，不改官方数据 |
-| **本地 DSH · 自带** | 想开箱即用 | App 内置 Node 24 + DSH，首次点一下安装约 750 MB 运行时 |
+| **本地 DSH · 自带** | 想开箱即用 | App 内置 Node 24 + DSH，首次点一下安装约 1 GB 运行时 |
 | **远程** | 引擎在别的机器 | SSH / DSH Remote，和手机版一致；手机也可以反过来 SSH 接管这台 Mac 的内置引擎 |
 
 ## 安装
@@ -130,14 +131,14 @@ DSH Go Mac
 | 语音 | SpeechRecognizer | SFSpeechRecognizer + AVAudioEngine |
 | 桌宠 | 悬浮窗 | 无边框 NSPanel + 序列帧 |
 | 深链 | Intent filter | NSAppleEventManager / open urls |
-| Mac 操控 | 无障碍 | Peekaboo（macOS 15+，见 [说明](docs/macos/mac-control.md)） |
+| Mac 操控 | 无障碍 | DSH 官方 Computer Use（macOS 14+，见 [说明](docs/macos/mac-control.md)） |
 
 ## 状态
 
 | | |
 | :--- | :--- |
 | ✅ 可以日常用 | 本机引擎、官方直连、远程、通知审批、文件/PDF/语音、桌宠、手机连接、分享卡、应用内更新 |
-| ✅ v1.5.0 | 语音通话、长按选字、远程备份、酒馆脚本、信息页、PR 追踪、伙伴小屋完整模式、声音与触感、小鲸鱼启动动画 |
+| ✅ v2.0.0 | DSH 0.3、官方自动电脑操作、时间线、连接器与 MCP、执行主机、可视化回复、精简模式、新插件市场 |
 | 🚧 还没做 | 签名/公证、Intel 构建、视频壁纸原生播放 |
 | ❌ 不做 | Intel Mac、Windows |
 
@@ -146,15 +147,15 @@ DSH Go Mac
 
 **和官方客户端是什么关系？** 同一个引擎的另一个客户端。连官方时共用对话、模型和插件，不迁移数据。
 
-**为什么 App 约 290 MB，还要约 750 MB？** App 自带压缩的 Node + DSH 运行时和 macOS 15+ 的 Peekaboo helper；首次用内置引擎才解包运行时。Mac 操控走内置引擎，官方模式不安装这组工具。
+**为什么 App 约 350 MB，还要约 1 GB？** App 自带压缩的 Node + DSH 运行时和官方 `DSH Computer Use` helper；首次用内置引擎才解包运行时。Mac 操控走内置引擎，官方模式不加载这组工具。
 
 **SSH 主机保存失败？** 远程密钥使用 0600 文件存储（ad-hoc 签名没有 Keychain entitlement），路径在 `~/Library/Application Support/io.github.billwgong.dshgomac/remote-secrets.json`。
 
-**删除对话入口不见了？** 需要内置运行时 `macos-r7`。老用户在 `设置 › 本机引擎` 重新安装一次运行时（可保留对话）；官方模式不支持删除。
+**删除对话入口不见了？** 需要内置运行时 `macos-r8`。老用户在 `设置 › 本机引擎` 重新安装一次运行时（可保留对话）；官方模式不支持删除。
 
-**视频壁纸为什么不动？** 原生视频纹理尚未移植到 macOS，v1.5.0 显示首帧；图片壁纸和动态帧壁纸正常。
+**视频壁纸为什么不动？** 原生视频纹理尚未移植到 macOS，显示首帧；图片壁纸和动态帧壁纸正常。
 
-**提示「dsh_go 已损坏」？** 这是 1.5.0 的 DMG 问题：Peekaboo 在签名之后才放进 App，旧签名失效。请下载 1.5.1 或更新版本。1.5.1 起 DMG 里是「DSH Go Mac.app」，会直接覆盖旧版本，不必先删。
+**提示「dsh_go 已损坏」？** 这是 1.5.0 的 DMG 问题，1.5.1 已修复。请下载 2.0.0；DMG 里是「DSH Go Mac.app」，会直接覆盖旧版本，不必先删。
 
 </details>
 

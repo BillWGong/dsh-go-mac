@@ -79,7 +79,7 @@ tooling/build-macos.sh        一条命令出 .app / .dmg
 ```
 runtime/
   node/          Node v24.22.1 darwin-arm64（含 npm、pnpm 11）
-  dsh/           npm ci 出来的 DSH 0.2.2-rc.1 依赖树 + runtime/patches/*.diff
+  dsh/           npm ci 出来的 DSH 0.3.0-rc.1 依赖树 + runtime/patches/*.diff
   bridge/        dsh-go-bridge（插件清单 / 原生插件协议）
   etc/dsh-app/   启动 overlay（每次启动由 App 重写，里面是绝对路径）
   home/          引擎的 HOME（.dsh、工作区、插件都在这）
@@ -173,8 +173,8 @@ cd app && flutter run -d macos
 ```
 
 产物：`app/build/macos/Build/Products/Release/dsh_go.app`；DMG 里会以
-`DSH Go Mac.app` 的名字分发（拖进「应用程序」覆盖旧版本）。Peekaboo 是在
-Xcode 签名之后复制进 Resources 的，所以脚本最后会用 ad-hoc 身份重新签名并校验。
+`DSH Go Mac.app` 的名字分发（拖进「应用程序」覆盖旧版本）。Xcode 签名后不再往
+`.app` 里复制新文件；Computer Use helper 在运行时 tar 内，安装时去隔离并校验签名。
 
 本地未签名构建第一次打开会被 Gatekeeper 拦：右键 → 打开，或
 `xattr -dr com.apple.quarantine <app>`。分发给别人需要 Developer ID 签名 + 公证。
@@ -201,7 +201,7 @@ Xcode 签名之后复制进 Resources 的，所以脚本最后会用 ad-hoc 身�
 
 1. **官方 DSH 连接是实验性的**：依赖 `~/.dsh/.credentials.yaml` 的会话密钥；官方升级改了格式就会
    退回「未连上」，不会改官方数据。官方 App 退出后，本机官方 DSH 会显示未运行。
-2. **Mac 操控**：直接使用 Peekaboo（macOS 15+）；12–14 显示「未就绪」。设置、权限和工具策略见
+2. **Mac 操控**：直接使用 DSH 官方 Computer Use（macOS 14+）；12–13 显示「未就绪」。设置、权限和工具策略见
    `docs/macos/mac-control.md`。
 3. **应用内更新**：Mac 走 DMG；下载完成后打开安装包，由用户覆盖安装。
 4. **App Store**：当前关闭 App Sandbox（本机引擎要启动自带 Node、读写工作区）。上架需要

@@ -1,42 +1,53 @@
-# Pets
+# Pets and Workshop
 
-Pick a pet to keep you company in chats. When a turn finishes, fails, or waits for your approval or answer, it pops up a bubble. It can also float outside the app.
+Pick a status pet to keep you company in chats: when a turn finishes, fails or waits for your approval or answer, it pops up a bubble, and it can also float outside the app. For the Live2D Companion room, Porch visits and 3D Whale Island, see [Companion room, Porch and Whale Island](19-companion.md).
 
 ## Choose a pet
 
 <!-- nav: commonSettings,botsPets -->
 `Settings › Pets` · [Open](dshgo://open/pets)
 
-Tap **Pets** in the Appearance group of Settings, or touch and hold the pet in a chat and choose **Pet settings**. Choose a pet first; the other settings appear below it.
+Tap **Pets** in the Appearance group of Settings, or hold the pet in a chat and choose **Pet settings**. Pick a pet first to reveal the rest:
 
-- Choose **Deepy**, **Whale girl** or **None**.
-- **Size**: **Small**, **Standard** or **Large**. Standard by default.
+- Choose **Deepy**, **Whale girl**, **Pink fish** or **None**.
+- **Size**: **Small**, **Standard** (default), **Large** or **Custom** (50–300% slider, saved on release).
 - **Quiet mode**: animations only, no bubbles.
+- **Make a pet with AI**: turns GIFs, stickers or a theme into an importable pixel pet pack.
 
-The pet, size and Quiet mode apply both in and outside the app.
+Pet choice, size and Quiet mode apply both inside and outside the app.
 
 ## In chats
 
-- The pet sits above the composer; drag it left or right to move it.
+- The pet sits above the composer; drag left or right to move it.
 - Tap a bubble to jump to its chat; swipe up to dismiss it.
-- Touch and hold the pet for **Change pet**, **Hide for 1 hour** and **Pet settings**. While it's hidden, **Show now** appears on the pet page.
+- Hold the pet for **Change pet**, **Hide for 1 hour** and **Pet settings**. While hidden, **Show now** appears on the pet page.
 
-## Show outside the app
+## Show outside the app (Android)
 
-1. On the pet page, turn on **Show outside the app** (off by default).
-2. Allow "Display over other apps" when asked. If phone control's accessibility service is on, no extra permission is needed. Without permission, the switch turns itself off and shows **Not allowed**.
-3. Under **When to show**, choose **When active** (default) or **Always**. When active: shows while a reply is running, a bubble is up, or there was activity in the last 5 minutes.
+1. Turn on **Show outside the app** (off by default) and grant "Display over other apps" (not needed again if phone control's accessibility service is on; otherwise the switch turns off and shows **Not allowed**). On Android 13+, if the switch stays blocked, tap **Switch disabled** for brand steps to **Allow restricted settings**.
+2. Under **When to show**, pick **When active** (default: replying, showing a bubble or active in the last 5 minutes) or **Always**. Hides automatically while the app is in the foreground or during phone control tasks.
+3. Controls: tap once to play, double-tap to open the chat that needs you most, drag to snap to an edge; drag to × or hold and choose **Hide for today**, then tap **Restore** on the pet page when needed.
+4. Show the room companion instead: under **Show in the floating window**, pick **Room companion** (**Pixel pet** by default; requires a character in the Companion room, with **Framing** set to **Full body** or **Half body**). Tapping her head, face or body triggers different reactions; uses more battery than the pixel pet, pauses when hidden or screen-off, and falls back to the pixel pet if unsupported.
 
-The floating pet hides while the app is in the foreground and during phone control tasks.
+## Pet picture in picture on iPhone
 
-Floating pet: tap to open the chat that needs you most (approvals and questions first); drag it and it snaps to the edge and stays there; drag it onto the × or touch and hold and choose **Hide for today** to hide it for the day. Tap **Restore** on the pet page to bring it back.
+Under [Phone control settings](dshgo://open/phone), pet picture in picture is optional and off by default. When enabled, iOS shows the pixel pet in a standard PiP window (no Companion Live2D WebView) and may still suspend background tasks. Android's overlay window, action wheel and screenshot question do not apply on iPhone.
 
-On Android 13 and later, if the switch still won't turn on after visiting system settings, **Switch disabled** appears on the pet page. Tap it for brand-specific steps to **Allow restricted settings**.
+## Action wheel, screenshot questions and quick ask (Android)
 
-## Quick ask, bubble decisions and voice
+- Action wheel: hold the floating pet to fan out round buttons, slide to an action and release to run (slide back or outside to cancel; release in place to keep open and tap). Falls back to a scrollable list on small screens or large fonts.
+- **Screenshot & ask DSH-Go**: hides the pet and wheel, captures the screen and drops the image into a new-chat draft (never sends automatically or overwrites existing drafts; stored only in private temp cache, not the gallery). Requires Android 11+ and phone control accessibility; protected screens are not bypassed.
+- Quick ask and bubble decisions: hold the pet and pick Quick ask for a floating input bar (can switch to a new chat; reopen if the host changes). Its mic uses the offline speech model only. Ordinary tool approvals and simple single-choice questions can be answered in the bubble; complex or expired requests open the app.
 
-Long-press the floating pet and choose Quick ask to open its input bar. The target line names the conversation and host; switch to a new conversation if needed. Messages go through normal chat and appear in its history. If the host or connection changes, reopen the bar to confirm the target. Back or a tap outside closes the bar.
+## Workshop
 
-Approval bubbles show complete tool arguments when a request can be handled there. Missing or lengthy arguments and requests needing detailed interaction open the app instead. Simple single-choice questions can be answered in the bubble. Expired requests cannot be submitted.
+The Workshop hosts community-made theme packs, pixel pets and companions. Open it from "Theme Workshop" in theme settings, or **Workshop** in pet settings or the Companion room.
 
-The microphone uses the phone's installed offline speech model and does not fall back to a cloud provider. If the model is unavailable, follow the setup guidance. If Android blocks background recording or returns silence, a separate foreground recording dialog brings recognized text back to the input bar. Sending still requires your action, and an existing chat draft is preserved.
+- **Browse**: explore a two-column visual card grid; search by name, author, description, tags or category; filter by **Themes**, **Pixel pets** or **Companions**, then refine with **Sort** (**Default**, **Trending**, **Most installed**, **Most liked**, **Newest**), per-kind **Category** chips and popular tags (tap **Reset filters** if nothing matches). Cards show install and like counts; item details show cover, description, author (with a Whale Island number badge if claimed), license, size and clickable tags. Without signing in, tap **Like** or pick up to 2 tags under **Community impressions** (**Great look**, **Polished**, **Fun**, **Well adapted**, **Reliable**, **Useful**). Theme packs offer **Preview theme** (**Chat**/**New chat** in **Light**/**Dark**, or **Try across the app** without saving settings or leaving temporary files; closing or tapping **Exit preview** restores automatically, or tap **Install now**). Tap **Get** to install (asks before overwriting local items); browsing, liking, previewing and installing need no sign-in.
+- **Installed**: manage items installed from the Workshop, update or uninstall, and see withdrawn notices; works offline. Tap **Share my setup** to pack installed Workshop creations (and optional plugins) into a link, QR code or file; recipients can install the Workshop items even with no host connected.
+- **My uploads**: requires GitHub sign-in; shows **Creator stats** (**Approved works**, **Total installs**, **Total likes**), unlocks the **Workshop Creator** keepsake badge on your first approved work, triggers Companion room milestone greetings, and lets you **Withdraw** any submission.
+
+Submitting and account notes:
+
+- Uploading: tap **Submit** in **Browse** or **My uploads** to pick a local theme pack, imported pet or active companion, or tap **Choose a file** for a ZIP directly. Only one name is required (blank optional fields auto-fill); pick a **Category** and **Suggested tags** (local theme packs pre-fill description and tags), review the cover and bundle, tick **I confirm I have the right to share this**, and submit — items passing format checks list right away. If a broken local draft record won't clear, **Let go of this record** clears only the local record without cancelling what the Workshop already received.
+- GitHub sign-in and reports: submitting, viewing uploads and **Report** require **Sign in with GitHub** (reads only public username and ID, never touches repositories; sign out in **My uploads** or revoke under GitHub Applications). First use asks to **Agree and continue** sending your GitHub credential to the Workshop for identity verification; browsing and installing work without agreeing. Reports are reviewed manually and never trigger automatic takedowns.
