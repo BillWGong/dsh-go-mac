@@ -9,6 +9,8 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import '../../l10n/l10n.dart';
+import '../../macos/window_chrome.dart';
+import '../../macos/window_mode.dart';
 import '../shell/adaptive/adaptive_layout.dart' show WindowClass;
 import '../theme/glass.dart';
 import '../theme/motion.dart';
@@ -90,6 +92,20 @@ Future<T?> showAppSheet<T>(
   final short = MediaQuery.sizeOf(context).height < WindowClass.compactHeight;
   final navigator = Navigator.of(context);
   final localizations = MaterialLocalizations.of(context);
+  // macOS 桌面：底部抽屉是触屏习惯；改为居中的玻璃对话框（宽 ≤ 560，可点遮罩/
+  // Esc 关闭时同样遵守 dismissal 策略）。手机竖屏版式仍走底部弹层。
+  if (macDesktopUi && MacWindow.mode.value != MacWindowMode.phone) {
+    return _showMacAppSheet<T>(
+      context,
+      navigator: navigator,
+      localizations: localizations,
+      builder: builder,
+      heightFactor: heightFactor,
+      glass: glass,
+      draggable: draggable,
+      scoped: scoped,
+    );
+  }
   final route = _AppSheetRoute<T>(
     onRouteChanged: onRouteChanged,
     capturedThemes: InheritedTheme.capture(from: context, to: navigator.context),
@@ -139,6 +155,116 @@ Future<T?> showAppSheet<T>(
   // Capture the exact route before push makes the owning page non-current.
   onRouteChanged?.call(route, null);
   return navigator.push(route).whenComplete(() => onRouteChanged?.call(route, null));
+}
+
+Future<T?> _showMacAppSheet<T>(
+  BuildContext context, {
+  required NavigatorState navigator,
+  required MaterialLocalizations localizations,
+  required WidgetBuilder builder,
+  required double? heightFactor,
+  required bool glass,
+  required bool draggable,
+  required Widget Function(Widget child) scoped,
+}) {
+  final route = _MacAppSheetRoute<T>(
+    barrierDismissible: draggable,
+    barrierLabel: localizations.scrimLabel,
+    barrierColor: Theme.of(context).bottomSheetTheme.modalBarrierColor ?? Colors.black54,
+    heightFactor: heightFactor,
+    capturedThemes: InheritedTheme.capture(from: context, to: navigator.context),
+    builder: (context, animation, maxWidth, maxHeight) {
+      final content = Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [Flexible(child: Builder(builder: builder))],
+      );
+      final Widget body = glass
+          ? GlassSurface(
+              tier: GlassTier.sheet,
+              borderRadius: BorderRadius.circular(AppShape.xl),
+              child: Material(type: MaterialType.transparency, child: content),
+            )
+          : Material(
+              color: Theme.of(context).bottomSheetTheme.backgroundColor ?? Theme.of(context).colorScheme.surfaceContainerHigh,
+              borderRadius: BorderRadius.circular(AppShape.xl),
+              clipBehavior: Clip.antiAlias,
+              child: content,
+            );
+      return SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: maxWidth, maxHeight: maxHeight),
+            child: scoped(body),
+          ),
+        ),
+      );
+    },
+  );
+  return navigator.push(route);
+}
+
+typedef _MacSheetBuilder<T> =
+    Widget Function(BuildContext context, Animation<double> animation, double maxWidth, double maxHeight);
+
+/// 桌面弹层：居中、限宽限高、淡入轻微放大；点击遮罩 / Esc 关闭由
+/// [PopupRoute] 与 [barrierDismissible] 处理。
+class _MacAppSheetRoute<T> extends PopupRoute<T> {
+  _MacAppSheetRoute({
+    required this.builder,
+    this.barrierColor,
+    this.barrierLabel,
+    this.barrierDismissible = true,
+    this.heightFactor,
+    this.capturedThemes,
+  });
+
+  final _MacSheetBuilder<T> builder;
+  final double? heightFactor;
+  final CapturedThemes? capturedThemes;
+
+  @override
+  final Color? barrierColor;
+
+  @override
+  final String? barrierLabel;
+
+  @override
+  final bool barrierDismissible;
+
+  @override
+  Duration get transitionDuration => const Duration(milliseconds: 180);
+
+  @override
+  Duration get reverseTransitionDuration => const Duration(milliseconds: 140);
+
+  @override
+  Widget buildPage(BuildContext context, Animation<double> animation, Animation<double> secondaryAnimation) {
+    final media = MediaQuery.of(context);
+    final maxWidth = math.min(560.0, media.size.width - 48);
+    final factor = heightFactor ?? 0.78;
+    final desired = media.size.height * (heightFactor == null ? factor : math.min(factor, 0.86));
+    final maxHeight = math.min(desired, media.size.height - 96).clamp(200.0, media.size.height);
+    final child = builder(context, animation, maxWidth, maxHeight);
+    return capturedThemes?.wrap(child) ?? child;
+  }
+
+  @override
+  Widget buildTransitions(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    final curved = animation.drive(CurveTween(curve: Curves.easeOutCubic));
+    return FadeTransition(
+      opacity: curved,
+      child: ScaleTransition(
+        scale: Tween<double>(begin: 0.97, end: 1).animate(curved),
+        alignment: Alignment.center,
+        child: child,
+      ),
+    );
+  }
 }
 
 /// Only an opted-in owner observes this sheet, including a later route above

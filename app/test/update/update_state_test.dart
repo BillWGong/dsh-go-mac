@@ -136,11 +136,13 @@ void main() {
       expect(state.check, UpdateCheckPhase.available);
       expect(state.latest!.version.name, '1.2.0');
       expect(state.asset!.name, 'dsh-go-1.2.0-arm64.apk');
-      expect(http.urls, [_api, _manifest]);
+      // The GitHub release manifest is the official source asked first; the
+      // API is only spent when the manifest is unavailable.
+      expect(http.urls, [_manifest]);
 
       now = now.add(const Duration(hours: 5));
       expect(await controller.autoCheckIfDue(), isFalse);
-      expect(http.requests, hasLength(2), reason: 'throttled');
+      expect(http.requests, hasLength(1), reason: 'throttled');
 
       now = now.add(const Duration(hours: 20));
       http.requests.clear();

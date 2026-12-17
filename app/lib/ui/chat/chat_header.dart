@@ -14,6 +14,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../l10n/l10n.dart';
 import '../../macos/macos_support.dart';
 import '../../macos/window_chrome.dart';
+import '../../macos/window_mode.dart';
 import '../../state/agents_state.dart' show headerAgentsProvider;
 import '../../state/header_schedule_state.dart';
 import '../../state/sessions_state.dart' show currentSessionProvider;
@@ -111,7 +112,20 @@ class ChatHeader extends ConsumerStatefulWidget {
 
   static double barHeightOf(BuildContext context) => math.max(barHeight, pillHeightOf(context) + 12);
 
-  static double heightOf(BuildContext context) => MediaQuery.paddingOf(context).top + barHeightOf(context) + 8;
+  /// macOS 桌面版：内容顶栏让出红黄绿窗口按钮那一条（28），并改用 44 高的
+  /// 紧凑顶栏，与侧栏/导航轨的首行对齐；手机竖屏版式有系统标题栏，不额外留白。
+  /// 测试默认关闭（[macDesktopUi]），既有手机形状 golden 保持不变。
+  static double macTitleInset(BuildContext context) =>
+      macDesktopUi && isMacDesktop && MacWindow.mode.value != MacWindowMode.phone ? MacWindowChrome.titleBarHeight : 0.0;
+
+  static double barHeightFor(BuildContext context) =>
+      isMacDesktop ? 44.0 : barHeightOf(context);
+
+  static double heightOf(BuildContext context) =>
+      MediaQuery.paddingOf(context).top +
+      macTitleInset(context) +
+      (macDesktopUi && isMacDesktop ? 44.0 : barHeightOf(context)) +
+      8;
 
   @override
   ConsumerState<ChatHeader> createState() => _ChatHeaderState();
@@ -146,8 +160,9 @@ class _ChatHeaderState extends ConsumerState<ChatHeader> {
     final themeStyle = DshThemeStyle.of(context);
     final headerButtonStyle = themeStyle.headerGlass(colors);
     final mac = isMacDesktop;
-    final top = MediaQuery.paddingOf(context).top;
-    final barHeight = mac ? 44.0 : ChatHeader.barHeightOf(context);
+    final macInset = ChatHeader.macTitleInset(context);
+    final top = MediaQuery.paddingOf(context).top + macInset;
+    final barHeight = ChatHeader.barHeightFor(context);
     final pillHeight = ChatHeader.pillHeightOf(context);
     final baseTitleStyle = theme.textTheme.titleSmall?.copyWith(fontSize: 15, height: 1.3);
     final titleStyle = baseTitleStyle == null ? null : themeStyle.headerTitleTextStyle(baseTitleStyle);
@@ -209,10 +224,11 @@ class _ChatHeaderState extends ConsumerState<ChatHeader> {
                 ),
         ),
         Padding(
-          padding: EdgeInsets.fromLTRB(12, mac ? 0 : top, 12, 0),
+          padding: EdgeInsets.fromLTRB(12, mac ? macInset : top, 12, 0),
           child: GestureDetector(
             behavior: HitTestBehavior.translucent,
             onPanStart: mac ? (_) => MacWindowChrome.drag() : null,
+            onDoubleTap: mac ? () => MacWindowChrome.zoom() : null,
             child: BackdropGroup(
               child: SizedBox(
                 key: const ValueKey('chat-header-bar'),

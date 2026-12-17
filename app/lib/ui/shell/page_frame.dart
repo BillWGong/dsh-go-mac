@@ -290,6 +290,7 @@ class _AppPageState extends State<AppPage> {
             child: GestureDetector(
               behavior: HitTestBehavior.translucent,
               onPanStart: isMacDesktop ? (_) => MacWindowChrome.drag() : null,
+              onDoubleTap: isMacDesktop ? () => MacWindowChrome.zoom() : null,
               child: BackdropGroup(
                 child: Padding(
                   padding: EdgeInsets.symmetric(horizontal: 12 + inset),

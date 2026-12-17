@@ -26,6 +26,20 @@ class MacL10nZh extends L10nZh {
   String get hubAbout => '关于 DSH Go Mac';
 
   @override
+  String get shellWelcomeMessage => '把 DeepSeek 智能体\n带上桌面';
+
+  @override
+  String get shellUsageTermsBody =>
+      'DSH Go Mac 是基于 DSH Go 与 DeepSeek Harness 的非官方开源移植（AGPL-3.0）。你所选的模型、远程主机和插件适用各自条款。';
+
+  @override
+  String get shellUsageDisclaimerBody => 'AI 也会出错。运行命令、改文件或操控这台 Mac 前请核对关键操作，只给必要权限。在法律允许范围内，软件按现状提供，不影响你依法享有的权利。';
+
+  @override
+  String get shellUsagePrivacyStats =>
+      'DSH Insights 产品分析默认关闭，可在「设置 › 隐私与分享」中自行选择是否参与；不含对话、文件和账号信息。上游匿名统计在 Mac 移植版暂不发送。';
+
+  @override
   String get hubSettingsStorageTitle => '让 AI 访问这台 Mac 上的文件？';
 
   @override
@@ -255,6 +269,21 @@ class MacL10nEn extends L10nEn {
 
   @override
   String get hubAbout => 'About DSH Go Mac';
+
+  @override
+  String get shellWelcomeMessage => 'Put the DeepSeek agent\non your desktop';
+
+  @override
+  String get shellUsageTermsBody =>
+      'DSH Go Mac is an unofficial open-source port built on DSH Go and DeepSeek Harness (AGPL-3.0). Models, remote hosts and plugins you choose are governed by their own terms.';
+
+  @override
+  String get shellUsageDisclaimerBody =>
+      'AI can make mistakes. Check important actions before running commands, changing files or controlling this Mac, and grant only the permissions you need. To the extent permitted by law, the software is provided as is without affecting your statutory rights.';
+
+  @override
+  String get shellUsagePrivacyStats =>
+      'DSH Insights product analytics is off by default; opt in from Settings › Privacy & Sharing. It never includes chats, files or account info. Upstream anonymous usage stats are paused in this Mac port.';
 
   @override
   String get hubSettingsStorageTitle => 'Let AI access files on this Mac?';

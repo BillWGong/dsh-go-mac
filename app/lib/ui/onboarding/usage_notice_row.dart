@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
+import '../../macos/window_chrome.dart';
 import '../../state/android_features.dart';
 import '../../usage/usage_stats.dart';
 import '../settings/settings_widgets.dart';
@@ -43,6 +44,9 @@ class _UsageNoticeRowState extends ConsumerState<UsageNoticeRow> {
   Widget build(BuildContext context) {
     // Nothing goes out on HarmonyOS yet, so there is nothing to agree to.
     if (ref.watch(operatingSystemProvider) == 'ohos') return const SizedBox.shrink();
+    // Mac 移植版：上游匿名统计已暂停发送；DSH Insights 是默认关闭的独立授权，
+    // 在 设置 › 隐私与分享 中由用户主动选择，不在这里默认勾选。
+    if (macDesktopUi) return const SizedBox.shrink();
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final enabled = ref.watch(usageStatsProvider.select((s) => s.enabled));

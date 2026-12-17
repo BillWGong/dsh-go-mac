@@ -119,6 +119,9 @@ final class MacHost: NSObject {
         window?.performDrag(with: event)
       }
       result(nil)
+    case "zoom":
+      window?.performZoom(nil)
+      result(nil)
     default:
       result(FlutterMethodNotImplemented)
     }
@@ -243,6 +246,10 @@ final class MacHost: NSObject {
     appItem.submenu = appMenu
     appMenu.addItem(withTitle: "关于 \(appName)", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
     appMenu.addItem(.separator())
+    let settings = NSMenuItem(title: "设置…", action: #selector(openSettingsMenu(_:)), keyEquivalent: ",")
+    settings.target = self
+    appMenu.addItem(settings)
+    appMenu.addItem(.separator())
     let phone = NSMenuItem(title: "竖屏版式", action: #selector(togglePhoneMode(_:)), keyEquivalent: "m")
     phone.keyEquivalentModifierMask = [.command, .shift]
     phone.target = self
@@ -315,6 +322,13 @@ final class MacHost: NSObject {
     NSApp.helpMenu = help
 
     NSApp.mainMenu = main
+  }
+
+  /// ⌘, — the standard macOS way into Settings. Goes through the same
+  /// `dshgo://open/settings` page link the in-app links use.
+  @objc private func openSettingsMenu(_ sender: NSMenuItem) {
+    showMainWindow()
+    deliver(uri: "dshgo://open/settings")
   }
 
   @objc private func togglePhoneMode(_ sender: NSMenuItem) {

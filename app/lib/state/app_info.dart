@@ -7,11 +7,11 @@ import '../update/update_config.dart' show updateMirrorOrigin, updateRepo;
 /// constant kept in sync with `pubspec.yaml` (checked by tooling tests). Release builds can
 /// override it with `--dart-define=DSH_APP_VERSION=1.2.0+7`.
 abstract final class AppInfo {
-  static const version = String.fromEnvironment('DSH_APP_VERSION', defaultValue: '2.0.0+1');
+  static const version = String.fromEnvironment('DSH_APP_VERSION', defaultValue: '2.0.1+2');
 
-  /// Telemetry identity for this Mac port. The app's own version stays 2.0.0;
-  /// only the usage-telemetry label carries the `-mac` suffix.
-  static const telemetryVersion = '2.0.0-mac';
+  /// Telemetry identity for this Mac port (two fields, so DSH Insights can
+  /// tell releases apart): `2.0.1-mac` while the app version is `2.0.1`.
+  static const telemetryVersion = '2.0.1-mac';
 
   /// "1.0.0 (1)" for display.
   static String get displayVersion {
@@ -39,10 +39,13 @@ abstract final class AppInfo {
   /// DSH Go Mac 的作者与仓库。
   static const author = 'BillWGong';
   static const repoUrl = 'https://github.com/BillWGong/dsh-go-mac';
+  static const releasesUrl = '$repoUrl/releases';
+  static const releasesHost = 'github.com/BillWGong/dsh-go-mac/releases';
 
   /// 上游 DSH Go（Android）的作者、仓库与个人主页：支持原作者用。
   static const upstreamAuthor = 'ccch1mneyyy';
   static const upstreamUrl = 'https://github.com/ccch1mneyyy/dsh-go';
+  static const upstreamAuthorGithubUrl = 'https://github.com/ccch1mneyyy';
 
   /// Required wording: the app is built on DSH but is not an official DeepSeek product.
   /// Shown on the About and licence pages.
@@ -65,7 +68,7 @@ abstract final class AppInfo {
   static const authorBilibiliUrl = 'https://b23.tv/9WBns6Y';
   static const authorXHandle = '@cccch1mneyyyy';
   static const authorXUrl = 'https://x.com/cccch1mneyyyy';
-  static const authorGithubUrl = 'https://github.com/ccch1mneyyy';
+  static const authorGithubUrl = 'https://github.com/$author';
 
   static const deepseekPlatform = 'https://platform.deepseek.com/api_keys';
   static const remoteConsole = 'https://dsh.r2049.cn/app';

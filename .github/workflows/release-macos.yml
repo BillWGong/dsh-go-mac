@@ -1,134 +1,163 @@
 name: release-macos
 
+# Publishes the exact DMG artifact produced by an accepted build-macos run.
+# It NEVER builds: pushing a tag does not trigger it; run it manually with
+# the accepted run id and SHA-256 after the developer has verified the app.
+#
+#   gh workflow run release-macos.yml -f tag=v2.0.1 -f run_id=<build run id> -f sha256=<64 hex>
+#
+# The workflow verifies:
+#   - the tag commit equals the build run's commit;
+#   - the tag exists and matches app/pubspec.yaml's version;
+#   - build-meta.json (commit, version, asset, sha256) matches the artifact;
+#   - the DMG's actual SHA-256 equals SHA256SUMS and the supplied sha256.
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
     inputs:
       tag:
-        description: '要发布到的 tag（例如 v1.0.7）'
+        description: '要发布的 tag（例如 v2.0.1，必须先推到已验收的提交）'
+        required: true
+      run_id:
+        description: '已验收的 build-macos 运行 ID'
+        required: true
+      sha256:
+        description: '已验收 DMG 的 SHA-256（64 位十六进制）'
         required: true
 
 permissions:
   contents: write
+  actions: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.tag }}
   cancel-in-progress: false
 
 jobs:
-  build:
+  publish:
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 20
 
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: 3.47.7
-          channel: stable
-          cache: true
-
-      # macos-15 defaults to an older Xcode whose SDK predates APIs that
-      # current plugins use (connectivity_plus needs NWPath.isUltraConstrained).
-      # DEVELOPER_DIR is what build-macos.sh and flutter honour; switching
-      # xcode-select alone still resolved MacOSX15.5.sdk in the compile step.
-      - name: select the newest Xcode
-        run: |
-          ls -d /Applications/Xcode*.app
-          newest="$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
-          echo "using $newest"
-          sudo xcode-select -s "$newest"
-          echo "DEVELOPER_DIR=$newest/Contents/Developer" >> "$GITHUB_ENV"
-          DEVELOPER_DIR="$newest/Contents/Developer" xcodebuild -version
-          DEVELOPER_DIR="$newest/Contents/Developer" xcrun --sdk macosx --show-sdk-version
-
-      - name: version must match tag
-        run: |
-          tag="${{ inputs.tag || github.ref_name }}"
-          version="$(grep -m1 '^version:' app/pubspec.yaml | awk '{print $2}' | cut -d+ -f1)"
-          echo "tag=$tag version=$version"
-          if [[ "${tag#v}" != "$version" ]]; then
-            echo "::error::tag ${tag} 与 app/pubspec.yaml 的版本 ${version} 不一致"
-            exit 1
-          fi
-
-      - name: Cache SwiftPM
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/Library/Caches/org.swift.swiftpm
-            app/build/macos/SourcePackages
-          key: spm-${{ runner.os }}-${{ hashFiles('app/pubspec.lock') }}
-          restore-keys: |
-            spm-${{ runner.os }}-
-
-      - name: Cache runtime archive
-        uses: actions/cache@v4
-        with:
-          path: |
-            app/assets/runtime-macos/runtime-arm64.tar.gz
-            app/assets/runtime-macos/manifest.json
-          key: runtime-macos-r8-${{ hashFiles('runtime/build-runtime-macos.sh', 'runtime/locks/**', 'runtime/patches/**', 'runtime/bridge/**') }}
-          restore-keys: |
-            runtime-macos-r8-
-
-      - name: build dmg
-        run: |
-          echo "DEVELOPER_DIR=$DEVELOPER_DIR"
-          xcrun --sdk macosx --show-sdk-path
-          # A restored archive from the previous engine must not be packaged.
-          manifest=app/assets/runtime-macos/manifest.json
-          if [[ ! -f "$manifest" ]] || ! grep -q '"dshVersion": "0.3.0-rc.1"' "$manifest" || ! grep -q '"runtimeVersion": "macos-r8"' "$manifest"; then
-            bash runtime/build-runtime-macos.sh
-          fi
-          grep -q '"dshVersion": "0.3.0-rc.1"' "$manifest"
-          grep -q '"runtimeVersion": "macos-r8"' "$manifest"
-          bash tooling/build-macos.sh --dmg
-        env:
-          DEVELOPER_DIR: ${{ env.DEVELOPER_DIR }}
-
-      - name: checksums
-        working-directory: app/build/macos
-        run: |
-          shasum -a 256 ./*.dmg | tee SHA256SUMS
-          ls -lh ./*.dmg
-
-      - name: release notes
-        run: |
-          {
-            echo '未签名构建。首次打开会被 Gatekeeper 拦：右键 →「打开」，或'
-            echo ''
-            echo '```bash'
-            echo 'xattr -dr com.apple.quarantine "/Applications/DSH Go Mac.app"'
-            echo '```'
-            echo ''
-            echo '需要 Apple Silicon / macOS 12+。Mac 操控（DSH Computer Use）需要 macOS 14+，'
-            echo '并在「设置 › Mac 操控」中授予屏幕录制与辅助功能权限。'
-          } > "$RUNNER_TEMP/notes.md"
-
-      - name: publish draft release
+      - name: verify build run and tag commit
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag || github.ref_name }}
+          TAG: ${{ inputs.tag }}
+          RUN_ID: ${{ inputs.run_id }}
+          EXPECTED_SHA: ${{ inputs.sha256 }}
         run: |
-          shopt -s nullglob
-          assets=(app/build/macos/*.dmg app/build/macos/SHA256SUMS)
-          if ((${#assets[@]} == 0)); then
-            echo "::error::没有构建产物"
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$ ]] || { echo "::error::bad tag $TAG"; exit 1; }
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::bad sha256"; exit 1; }
+          run_json="$(gh run view "$RUN_ID" --repo "$GITHUB_REPOSITORY" --json conclusion,headSha,workflowName,event,status)"
+          echo "$run_json"
+          conclusion="$(jq -r '.conclusion' <<<"$run_json")"
+          head_sha="$(jq -r '.headSha' <<<"$run_json")"
+          workflow="$(jq -r '.workflowName' <<<"$run_json")"
+          [[ "$conclusion" == "success" ]] || { echo "::error::build run $RUN_ID is not successful"; exit 1; }
+          [[ "$workflow" == "build-macos" ]] || { echo "::error::run $RUN_ID is not a build-macos run"; exit 1; }
+          tag_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.sha' 2>/dev/null || true)"
+          if [[ -z "$tag_sha" ]]; then
+            echo "::error::tag $TAG does not exist; push the tag on the accepted commit first"
             exit 1
           fi
+          # Annotated tags point at a tag object; peel to the commit.
+          tag_commit="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$tag_sha" --jq '.object.sha' 2>/dev/null || echo "$tag_sha")"
+          echo "tag=$TAG tag_commit=$tag_commit build_commit=$head_sha"
+          [[ "$tag_commit" == "$head_sha" ]] || { echo "::error::tag $TAG is not on the accepted build commit $head_sha"; exit 1; }
+          echo "HEAD_SHA=$head_sha" >> "$GITHUB_ENV"
+          echo "TAG_COMMIT=$tag_commit" >> "$GITHUB_ENV"
 
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+          fetch-depth: 0
+
+      - name: download accepted artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          set -euo pipefail
+          rm -rf dist && mkdir -p dist
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" -n dsh-go-mac-dmg -D dist
+          find dist -maxdepth 3 -type f -print
+
+      - name: verify commit version and checksums
+        env:
+          TAG: ${{ inputs.tag }}
+          EXPECTED_SHA: ${{ inputs.sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$TAG_COMMIT" ]] || { echo "::error::checkout is not the tag commit"; exit 1; }
+          version="$(grep -m1 '^version:' app/pubspec.yaml | awk '{print $2}' | cut -d+ -f1)"
+          echo "tag=$TAG version=$version"
+          [[ "${TAG#v}" == "$version" ]] || { echo "::error::tag $TAG does not match pubspec version $version"; exit 1; }
+          meta="$(find dist -name build-meta.json -print -quit)"
+          dmg="$(find dist -name '*.dmg' -print -quit)"
+          sums="$(find dist -name SHA256SUMS -print -quit)"
+          [[ -f "$meta" && -f "$dmg" && -f "$sums" ]] || { echo "::error::artifact is incomplete"; exit 1; }
+          cat "$meta"; echo; cat "$sums"
+          python3 - "$meta" "$dmg" "$sums" "$version" "$TAG_COMMIT" "$EXPECTED_SHA" <<'PY'
+          import hashlib, json, os, re, sys
+          meta_path, dmg_path, sums_path, version, commit, expected = sys.argv[1:]
+          meta = json.load(open(meta_path, encoding='utf-8'))
+          assert meta['commit'] == commit, (meta['commit'], commit)
+          assert meta['version'] == version, (meta['version'], version)
+          assert os.path.basename(dmg_path) == meta['asset'] == f'dsh-go-mac-{version}-macos-arm64.dmg', (os.path.basename(dmg_path), meta['asset'])
+          digest = hashlib.sha256(open(dmg_path, 'rb').read()).hexdigest()
+          assert digest == meta['sha256'], ('build-meta sha mismatch', digest, meta['sha256'])
+          assert digest == expected, ('artifact does not match the accepted DMG', digest, expected)
+          sums = open(sums_path, encoding='utf-8').read()
+          m = re.search(r'^([0-9a-f]{64})\s+\*?(\S+)$', sums, re.M)
+          assert m and m.group(1) == digest and os.path.basename(m.group(2)) == meta['asset'], sums
+          print('verified', meta['asset'], digest)
+          PY
+          mkdir -p upload
+          cp "$dmg" "$sums" upload/
+          echo "DMG_NAME=$(basename "$dmg")" >> "$GITHUB_ENV"
+
+      - name: build release notes
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          python3 - "$version" > "$RUNNER_TEMP/notes.md" <<'PY'
+          import re, sys
+          version = sys.argv[1]
+          text = open('docs/changelog.md', encoding='utf-8').read()
+          m = re.search(rf'^## {re.escape(version)}\b.*$(.*?)(?=^## |\Z)', text, re.M | re.S)
+          if not m:
+              raise SystemExit(f'changelog entry for {version} not found')
+          print(m.group(0).strip())
+          print()
+          print('---')
+          print()
+          print('未签名构建。首次打开会被 Gatekeeper 拦：右键 →「打开」，或')
+          print()
+          print('```bash')
+          print('xattr -dr com.apple.quarantine "/Applications/DSH Go Mac.app"')
+          print('```')
+          print()
+          print('需要 Apple Silicon / macOS 12+。Mac 操控（DSH Computer Use）需要 macOS 14+，')
+          print('并在「设置 › Mac 操控」中授予屏幕录制与辅助功能权限。')
+          print()
+          print(f'安装包 SHA-256 见 `SHA256SUMS` 与下方资产校验值。')
+          PY
+          cat "$RUNNER_TEMP/notes.md"
+
+      - name: publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
           if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "release $TAG 已存在，更新资产"
-            gh release upload "$TAG" "${assets[@]}" --clobber
-          else
-            echo "创建 draft release $TAG"
-            gh release create "$TAG" "${assets[@]}" \
-              --title "DSH Go Mac ${TAG#v}" \
-              --draft \
-              --notes-file "$RUNNER_TEMP/notes.md"
+            echo "::error::release $TAG already exists; refusing to overwrite historical assets"
+            exit 1
           fi
+          gh release create "$TAG" upload/*.dmg upload/SHA256SUMS \
+            --verify-tag \
+            --title "DSH Go Mac ${TAG#v}" \
+            --notes-file "$RUNNER_TEMP/notes.md"
+          gh release view "$TAG" --json tagName,isDraft,isPrerelease,publishedAt,url,assets

@@ -12614,6 +12614,59 @@ class L10nEn extends L10n {
   String get hubAboutNewVersion => 'Update available';
 
   @override
+  String get hubMacProjectSection => 'DSH Go Mac project';
+
+  @override
+  String get hubMacRepo => 'GitHub repository';
+
+  @override
+  String get hubMacReleases => 'Releases & updates';
+
+  @override
+  String get hubMacMaintainerSection => 'Port maintainer';
+
+  @override
+  String get hubMacUpstreamNote =>
+      'Upstream DSH Go (Android) is created by @ccch1mneyyy. This app is an independently maintained third-party macOS port, not the same project.';
+
+  @override
+  String get hubMacBackgroundTitle => 'Running in the background';
+
+  @override
+  String get hubMacBackgroundIntro =>
+      'Closing the window keeps DSH Go Mac running in the Dock, so active tasks continue.';
+
+  @override
+  String get hubMacBackgroundRowClose => 'Closing the window isn’t quitting';
+
+  @override
+  String get hubMacBackgroundRowCloseHint =>
+      'The red button only hides the window; reopen it from the Dock, the Window menu, or by launching the app again.';
+
+  @override
+  String get hubMacBackgroundRowQuit => 'Quitting asks first';
+
+  @override
+  String get hubMacBackgroundRowQuitHint =>
+      'Pressing ⌘Q during a running turn asks first; choose Keep running in background to cancel.';
+
+  @override
+  String get hubMacBackgroundRowSleep => 'Sleep pauses tasks';
+
+  @override
+  String get hubMacBackgroundRowSleepHint => 'When the Mac sleeps, the engine and tasks pause and resume after wake.';
+
+  @override
+  String get hubMacAccessIntro =>
+      'macOS asks for permissions the first time a feature needs them; manage them anytime in System Settings › Privacy & Security.';
+
+  @override
+  String get hubMacAccessCua => 'Mac control (Screen Recording, Accessibility)';
+
+  @override
+  String get hubMacAccessCuaHint => 'Review and grant in Settings › Mac control';
+
+  @override
   String get hubValueSet => 'Set';
 
   @override
@@ -23790,6 +23843,38 @@ class L10nEn extends L10n {
 
   @override
   String get shellOfficialChannelsContinue => 'I understand, continue';
+
+  @override
+  String get shellMacSourceTitle => 'Download source check';
+
+  @override
+  String get shellMacSourceMessage =>
+      'DSH Go Mac is an independently maintained, third-party macOS port. It is not an official DeepSeek product and not the official release of the upstream DSH Go (Android) project. Please get the installer from this project’s GitHub repository.';
+
+  @override
+  String get shellMacSourceDownloadSection => 'Official download channel';
+
+  @override
+  String get shellMacSourceReleases => 'Download installer';
+
+  @override
+  String get shellMacSourceDownloadNote =>
+      'Installers are published only through this repository’s GitHub Releases. Compare the download with SHA256SUMS after downloading, and avoid third-party repacks, mirror shares or unknown sources.';
+
+  @override
+  String get shellMacSourceProjectSection => 'Project & upstream credit';
+
+  @override
+  String get shellMacSourceMacProject => 'DSH Go Mac (this app)';
+
+  @override
+  String get shellMacSourceMacProjectRole => 'Third-party macOS port · maintained by @BillWGong';
+
+  @override
+  String get shellMacSourceUpstream => 'Upstream project: DSH Go (Android)';
+
+  @override
+  String get shellMacSourceUpstreamRole => 'Independent project · original author @ccch1mneyyy';
 
   @override
   String get shellUsagePrivacyNotice => 'Use and privacy notice';

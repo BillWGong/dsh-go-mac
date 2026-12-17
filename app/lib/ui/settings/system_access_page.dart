@@ -7,12 +7,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
+import '../../macos/window_chrome.dart';
 import '../../state/access_state.dart';
 import '../../state/android_features.dart';
 import '../access/access_text.dart';
 import '../access/access_widgets.dart';
 import '../access/system_access_route.dart';
+import '../phone/phone_control_screen.dart';
 import '../shell/page_frame.dart';
+import '../theme/app_icons.dart';
 import 'settings_widgets.dart';
 
 /// ```
@@ -56,6 +59,7 @@ class _SystemAccessPageState extends ConsumerState<SystemAccessPage> {
 
   @override
   Widget build(BuildContext context) {
+    if (macDesktopUi) return const _MacSystemAccessPage();
     final l10n = context.l10n;
     final readings = ref.watch(accessReadingsProvider).value;
     final visited = ref.watch(accessVisitedProvider);
@@ -88,6 +92,36 @@ class _SystemAccessPageState extends ConsumerState<SystemAccessPage> {
                 title: feature.title(l10n),
                 children: rows,
               ),
+      ],
+    );
+  }
+}
+
+/// macOS：权限由系统按需询问并集中在「系统设置 › 隐私与安全性」；这里只给出
+/// 最相关的 Mac 操控入口，不展示 Android 的权限清单。
+class _MacSystemAccessPage extends ConsumerWidget {
+  const _MacSystemAccessPage();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
+    return AppPage.list(
+      title: l10n.accessPageTitle,
+      subtitle: Text(l10n.hubMacAccessIntro),
+      children: [
+        SettingsSection(
+          children: [
+            SettingsTile(
+              icon: AppIcons.phoneControl,
+              title: l10n.hubMacAccessCua,
+              subtitle: l10n.hubMacAccessCuaHint,
+              titleMaxLines: 2,
+              onTap: () => Navigator.of(
+                context,
+              ).push<void>(MaterialPageRoute<void>(builder: (_) => const PhoneControlScreen())),
+            ),
+          ],
+        ),
       ],
     );
   }

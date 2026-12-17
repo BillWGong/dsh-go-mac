@@ -34,6 +34,22 @@ A native macOS client for DeepSeek Harness. The same Flutter UI, the platform la
 
 ---
 
+## v2.0.1 — macOS desktop polish & download-source notice
+
+A desktop-experience and delivery fix release, with no large features:
+
+| | |
+| :--- | :--- |
+| **Window & top bars** | First-run, settings and chat bars clear the traffic lights and align with the sidebar; drag, double-click zoom and ⌘, Settings |
+| **Desktop sheets** | In wide windows every in-app sheet is a centered glass dialog instead of a bottom sheet |
+| **Settings cleanup** | Android-only background keep-alive, system permissions and local OCR entries are hidden, replaced by Mac background and permission notes |
+| **Project credit** | First-run download-source notice and About separate DSH Go Mac, its maintainer and the upstream DSH Go original author |
+| **Telemetry & updates** | DSH Insights telemetry label is `2.0.1-mac`; usage statistics no longer count or send before the notice is seen |
+
+Downloads are on [Releases](https://github.com/BillWGong/dsh-go-mac/releases); checksums are in `SHA256SUMS`.
+
+---
+
 ## v2.0.0 — DSH 0.3 and official Computer Use
 
 The macOS port is caught up with upstream `1.6.1 → 1.9.2`, and the bundled runtime moves to `macos-r8` (DSH `0.3.0-rc.1` + Node.js 24.22.3). The headline is Mac control: it is now DeepSeek's official **Computer Use**, which pairs with **DeepSeek-V4.1-Flash-1214** to see and operate apps on this Mac.
@@ -132,6 +148,7 @@ Each capability is mapped, not translated:
 | | |
 | :--- | :--- |
 | ✅ Daily driver | local engine, official link, remote, notification approvals, files/PDF/speech, pet, phone link, share cards, in-app updates |
+| ✅ v2.0.1 | macOS desktop UI, centered sheets, redesigned download-source notice, settings & credit cleanup |
 | ✅ v2.0.0 | DSH 0.3, official Computer Use, Timeline, Connectors & MCP, execution hosts, visual replies, Slim Mode, new Plugin Market |
 | 🚧 Not yet | signing/notarization, Intel builds, native video wallpaper |
 | ❌ Out of scope | Intel Macs, Windows |
@@ -149,7 +166,7 @@ Each capability is mapped, not translated:
 
 **Why doesn't a video wallpaper play?** The native video texture is not ported to macOS yet; it shows the first frame. Image and frame wallpapers work.
 
-**“dsh_go is damaged”?** That was the 1.5.0 DMG, fixed in 1.5.1. Download 2.0.0; the disk image contains “DSH Go Mac.app”, which replaces the old install directly.
+**“dsh_go is damaged”?** That was the 1.5.0 DMG, fixed in 1.5.1. Download 2.0.1; the disk image contains “DSH Go Mac.app”, which replaces the old install directly.
 
 </details>
 

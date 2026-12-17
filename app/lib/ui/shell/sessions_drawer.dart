@@ -256,17 +256,18 @@ class SessionsDrawer extends ConsumerWidget {
     );
 
     const radius = BorderRadius.only(topRight: Radius.circular(AppShape.xl), bottomRight: Radius.circular(AppShape.xl));
+    final macTitleBar = isMacDesktop && MacWindow.mode.value != MacWindowMode.phone;
     final content = Material(
       type: MaterialType.transparency,
       child: SafeArea(
         right: false,
-        child: Padding(
-          padding: EdgeInsets.only(
-            top: isMacDesktop && MacWindow.mode.value != MacWindowMode.phone ? MacWindowChrome.titleBarHeight : 0,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
+        child: Stack(
+          children: [
+            Padding(
+              padding: EdgeInsets.only(top: macTitleBar ? MacWindowChrome.titleBarHeight : 0),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
               if (short)
                 Expanded(
                   child: NestedScrollView(
@@ -340,8 +341,22 @@ class SessionsDrawer extends ConsumerWidget {
                   ],
                 ),
               ),
-            ],
-          ),
+                ],
+              ),
+            ),
+            if (macTitleBar)
+              Positioned(
+                left: 0,
+                right: 0,
+                top: 0,
+                height: MacWindowChrome.titleBarHeight,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onPanStart: (_) => MacWindowChrome.drag(),
+                  onDoubleTap: () => MacWindowChrome.zoom(),
+                ),
+              ),
+          ],
         ),
       ),
     );

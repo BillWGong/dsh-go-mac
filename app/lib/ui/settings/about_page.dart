@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
+import '../../macos/window_chrome.dart';
 import '../../state/app_info.dart';
 import '../../state/easter_egg_state.dart';
 import '../../links/link_opener.dart';
@@ -38,6 +39,7 @@ class AboutPage extends ConsumerWidget {
     final theme = Theme.of(context);
     final colors = DshColors.of(context);
     final version = installedVersionLabel(ref);
+    final mac = macDesktopUi;
     return AppPage.list(
       title: l10n.hubAbout,
       children: [
@@ -61,19 +63,57 @@ class AboutPage extends ConsumerWidget {
             ),
           ],
         ),
+        if (mac) ...[
+          SettingsSection(
+            title: l10n.hubMacProjectSection,
+            children: [
+              _authorLink(
+                context,
+                ref,
+                'about-mac-repo',
+                l10n.hubMacRepo,
+                AppInfo.officialRepoHost,
+                AppInfo.repoUrl,
+              ),
+              _authorLink(
+                context,
+                ref,
+                'about-mac-releases',
+                l10n.hubMacReleases,
+                AppInfo.releasesHost,
+                AppInfo.releasesUrl,
+              ),
+            ],
+          ),
+          SettingsSection(
+            title: l10n.hubMacMaintainerSection,
+            children: [
+              _authorLink(
+                context,
+                ref,
+                'about-maintainer-github',
+                l10n.hubAboutGithub,
+                '@${AppInfo.author}',
+                AppInfo.authorGithubUrl,
+              ),
+            ],
+          ),
+        ],
         SettingsSection(
           title: l10n.hubAboutAuthor,
+          footer: mac ? Text(l10n.hubMacUpstreamNote) : null,
           children: [
-            const _AuthorKnockTile(),
-            _authorLink(
-              context,
-              ref,
-              'about-author-website',
-              l10n.hubAboutWebsite,
-              AppInfo.authorWebsiteHost,
-              AppInfo.authorWebsiteUrl,
-              onVisited: () => ref.read(easterEggProvider.notifier).markHorizonVisited(),
-            ),
+            _AuthorKnockTile(name: mac ? AppInfo.upstreamAuthor : null),
+            if (!mac)
+              _authorLink(
+                context,
+                ref,
+                'about-author-website',
+                l10n.hubAboutWebsite,
+                AppInfo.authorWebsiteHost,
+                AppInfo.authorWebsiteUrl,
+                onVisited: () => ref.read(easterEggProvider.notifier).markHorizonVisited(),
+              ),
             _authorLink(
               context,
               ref,
@@ -89,7 +129,7 @@ class AboutPage extends ConsumerWidget {
               'about-author-github',
               l10n.hubAboutGithub,
               '@${AppInfo.upstreamAuthor}',
-              AppInfo.authorGithubUrl,
+              AppInfo.upstreamAuthorGithubUrl,
             ),
           ],
         ),
@@ -179,7 +219,10 @@ class AboutPage extends ConsumerWidget {
 /// escalating in haptic crispness up to the 10th knock. Once unlocked, wears
 /// a subtle keepsake pill that opens the Deep-Sea Keepsake Cabinet directly.
 class _AuthorKnockTile extends ConsumerStatefulWidget {
-  const _AuthorKnockTile();
+  const _AuthorKnockTile({this.name});
+
+  /// Shown in place of the port maintainer's name (macOS credits the upstream author).
+  final String? name;
 
   @override
   ConsumerState<_AuthorKnockTile> createState() => _AuthorKnockTileState();
@@ -265,7 +308,7 @@ class _AuthorKnockTileState extends ConsumerState<_AuthorKnockTile> {
 
     return SettingsTile(
       key: const ValueKey('about-author-name'),
-      title: AppInfo.author,
+      title: widget.name ?? AppInfo.author,
       chevron: egg.isUnlocked && _knocks == 0,
       value: AnimatedSwitcher(
         duration: AppMotion.of(context, AppMotion.quick),

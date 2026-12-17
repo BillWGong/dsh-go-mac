@@ -1,6 +1,9 @@
 // macOS 窗口与顶栏的合并：隐藏原生标题栏文字，让 Flutter 内容铺到顶部，
 // 交通灯浮在内容上；Dart 侧按这里给的常量给顶栏留安全区并支持拖拽。
 
+import 'dart:io' show Platform;
+
+import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:flutter/services.dart';
 
 class MacWindowChrome {
@@ -18,4 +21,21 @@ class MacWindowChrome {
       await _channel.invokeMethod<void>('drag');
     } catch (_) {}
   }
+
+  /// 双击顶栏空白处缩放窗口（macOS 的「连按标题栏以缩放」）。
+  static Future<void> zoom() async {
+    try {
+      await _channel.invokeMethod<void>('zoom');
+    } catch (_) {}
+  }
 }
+
+/// 是否启用 macOS 桌面版专属的界面适配（标题栏安全区、居中弹层、桌面文案等）。
+///
+/// `flutter test` 下默认关闭，既有的手机形状 golden 与测试断言保持原样；
+/// macOS 桌面 UI 测试用 [debugForceMacChrome] 打开。
+bool get macDesktopUi =>
+    !kIsWeb && Platform.isMacOS && (Platform.environment['FLUTTER_TEST'] != 'true' || debugForceMacChrome);
+
+@visibleForTesting
+bool debugForceMacChrome = false;

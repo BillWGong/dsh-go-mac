@@ -2,6 +2,40 @@
 
 每个版本先中文、后英文。发版时把对应版本的正文（不含版本标题）作为 Release 正文，见 `docs/release.md`。
 
+## 2.0.1 · 2026-12-17
+
+### 中文
+
+本次是 macOS 桌面体验与安装包交付的修复版本：没有新增大型功能，重点是把手机端遗留的界面与交互改成 Mac 习惯，并让首次启动的下载来源说明与本项目归属保持一致。DSH Insights 的 `client` 遥测标识同步升级为 `2.0.1-mac`，可与 2.0.0 区分。
+
+#### 桌面体验
+
+- **窗口与标题栏。** 首次启动、设置与聊天顶栏为红黄绿窗口按钮让出安全区并支持拖动；聊天顶栏在宽窗口中与侧栏/导航轨对齐；侧边栏顶部可拖动；双击顶栏空白处缩放窗口；新增标准「设置…」（⌘,）菜单项。
+- **弹窗桌面化。** 所有应用内弹层在 macOS 宽窗口中改为居中的玻璃对话框（限制宽高、淡入缩放、点击遮罩关闭），不再从屏幕底部升起；手机竖屏版式仍保留底部弹层。
+- **设置与归属。** 移除 Mac 上不适用的 Android 后台保活/系统权限/本地 OCR 入口，提供 Mac 专属的后台运行说明与权限说明；「关于」页明确区分 DSH Go Mac 项目、移植维护者与上游 DSH Go 原作者，并修正了维护者链接；欢迎页改为桌面措辞，不再显示已暂停的上游匿名统计开关。
+- **首次启动下载来源提示。** 重做为 Mac 版：明确 DSH Go Mac 是独立维护的第三方 macOS 移植（非 DeepSeek 官方产品，也非上游 Android 版），只信任本仓库 GitHub Releases；并排展示官方下载渠道、项目归属与上游署名；最矮窗口下按钮无需滚动即可见。
+
+#### 修复
+
+- 上游匿名统计在用户看到开关之前不再计时或发送（未确认前不计入本地账本，也不发起请求）。
+- 聊天与侧栏在 macOS 桌面版式下的顶栏错位：聊天顶栏现在与导航轨首行、侧边栏内容对齐。
+
+### English
+
+A macOS desktop polish and packaging release. No large features: phone-era UI and interactions were brought in line with Mac habits, and the first-run download-source notice now states project ownership correctly. The DSH Insights `client` telemetry label is now `2.0.1-mac`, distinct from 2.0.0.
+
+#### Desktop experience
+
+- **Window & title bar.** First-run, settings and chat top bars reserve space for the traffic lights and support dragging; the chat header aligns with the sidebar/rail in wide windows; the sidebar top band drags; double-clicking the top bar zooms the window; a standard Settings… (⌘,) menu item opens Settings.
+- **Desktop sheets.** In wide macOS windows, in-app sheets open as centered glass dialogs (bounded width/height, fade+scale, barrier tap to dismiss) instead of rising from the bottom; phone portrait mode keeps bottom sheets.
+- **Settings & credit.** Android-only background keep-alive, system permissions and local OCR entries are hidden on Mac, replaced by Mac-specific background and permissions pages; About now separates the DSH Go Mac project, its maintainer and the upstream DSH Go original author, fixes the maintainer link, and the welcome page uses desktop wording without the paused upstream stats switch.
+- **First-run download-source notice.** Redesigned for Mac: DSH Go Mac is an independently maintained third-party macOS port (not an official DeepSeek product or the upstream Android release); trust this repository's GitHub Releases only; official download channel, project ownership and upstream credit are shown side by side, with the Continue button visible at the minimum window size.
+
+#### Fixes
+
+- Upstream anonymous usage statistics no longer count or send anything before the person has seen the switch.
+- Chat header misalignment against the rail/sidebar in macOS desktop layout.
+
 ## 2.0.0 · 2026-12-15
 
 ### 中文

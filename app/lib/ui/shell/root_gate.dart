@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
 import '../../launch/launch_state.dart';
+import '../../macos/window_chrome.dart';
 import '../../launch/startup_trace.dart';
 import '../../runtime/local_footprint.dart';
 import '../../diagnostics/diagnostics_publish.dart';
@@ -81,6 +82,8 @@ OnboardingStep? initialOnboardingStep({
     return switch (resume) {
       SetupStep.slim => OnboardingStep.slim,
       SetupStep.appearance => OnboardingStep.appearance,
+      // macOS 没有 Android 那套权限走查；该步在桌面版直接进入连接/收尾。
+      SetupStep.access when macDesktopUi => !connected ? OnboardingStep.apiKey : (needsRuntime ? OnboardingStep.finishing : null),
       SetupStep.access => OnboardingStep.access,
       SetupStep.connect when !connected => OnboardingStep.apiKey,
       _ => needsRuntime ? OnboardingStep.finishing : null,
@@ -233,6 +236,7 @@ class _RootGateState extends ConsumerState<RootGate> {
   }
 
   void _afterAppearance() {
+    if (macDesktopUi) return _afterAccess();
     unawaited(_prefs.setSetupStep(SetupStep.access));
     _goTo(OnboardingStep.access);
   }

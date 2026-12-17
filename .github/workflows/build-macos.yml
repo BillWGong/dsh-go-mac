@@ -1,5 +1,7 @@
 name: build-macos
 
+# Builds the macOS DMG once for a commit. The accepted artifact is later
+# published as-is by release-macos.yml (which never rebuilds).
 on:
   workflow_dispatch:
 
@@ -43,20 +45,50 @@ jobs:
           path: |
             app/assets/runtime-macos/runtime-arm64.tar.gz
             app/assets/runtime-macos/manifest.json
-          key: runtime-${{ hashFiles('runtime/build-runtime-macos.sh', 'runtime/locks/**', 'runtime/bridge/**') }}
+          key: runtime-macos-r8-${{ hashFiles('runtime/build-runtime-macos.sh', 'runtime/locks/**', 'runtime/patches/**', 'runtime/bridge/**') }}
           restore-keys: |
-            runtime-
+            runtime-macos-r8-
 
       - name: build dmg
         run: |
-          test -f app/assets/runtime-macos/manifest.json || bash runtime/build-runtime-macos.sh
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR"
+          xcrun --sdk macosx --show-sdk-path
+          # A restored archive from the previous engine must not be packaged.
+          manifest=app/assets/runtime-macos/manifest.json
+          if [[ ! -f "$manifest" ]] || ! grep -q '"dshVersion": "0.3.0-rc.1"' "$manifest" || ! grep -q '"runtimeVersion": "macos-r8"' "$manifest"; then
+            bash runtime/build-runtime-macos.sh
+          fi
+          grep -q '"dshVersion": "0.3.0-rc.1"' "$manifest"
+          grep -q '"runtimeVersion": "macos-r8"' "$manifest"
           bash tooling/build-macos.sh --dmg
+        env:
+          DEVELOPER_DIR: ${{ env.DEVELOPER_DIR }}
 
-      - name: checksums
+      - name: checksums and build metadata
         working-directory: app/build/macos
         run: |
           shasum -a 256 ./*.dmg | tee SHA256SUMS
           ls -lh ./*.dmg
+          python3 - <<'PY'
+          import glob, hashlib, json, os, re
+          dmg = glob.glob('*.dmg')
+          assert len(dmg) == 1, dmg
+          version = re.search(r'^version:\s*([^\s+]+)', open('../../../pubspec.yaml', encoding='utf-8').read(), re.M).group(1)
+          digest = hashlib.sha256(open(dmg[0], 'rb').read()).hexdigest()
+          meta = {
+              'workflow': 'build-macos',
+              'commit': os.environ['GITHUB_SHA'],
+              'ref': os.environ['GITHUB_REF'],
+              'runId': os.environ['GITHUB_RUN_ID'],
+              'version': version,
+              'asset': dmg[0],
+              'size': os.path.getsize(dmg[0]),
+              'sha256': digest,
+          }
+          with open('build-meta.json', 'w', encoding='utf-8') as f:
+              json.dump(meta, f, ensure_ascii=False, indent=2, sort_keys=True)
+          print(json.dumps(meta, ensure_ascii=False, indent=2, sort_keys=True))
+          PY
 
       - uses: actions/upload-artifact@v4
         with:
@@ -64,5 +96,6 @@ jobs:
           path: |
             app/build/macos/*.dmg
             app/build/macos/SHA256SUMS
+            app/build/macos/build-meta.json
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 14

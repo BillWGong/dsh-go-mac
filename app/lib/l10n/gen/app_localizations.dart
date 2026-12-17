@@ -22176,6 +22176,102 @@ abstract class L10n {
   /// **'有新版本'**
   String get hubAboutNewVersion;
 
+  /// No description provided for @hubMacProjectSection.
+  ///
+  /// In zh, this message translates to:
+  /// **'DSH Go Mac 项目'**
+  String get hubMacProjectSection;
+
+  /// No description provided for @hubMacRepo.
+  ///
+  /// In zh, this message translates to:
+  /// **'GitHub 仓库'**
+  String get hubMacRepo;
+
+  /// No description provided for @hubMacReleases.
+  ///
+  /// In zh, this message translates to:
+  /// **'发布与更新'**
+  String get hubMacReleases;
+
+  /// No description provided for @hubMacMaintainerSection.
+  ///
+  /// In zh, this message translates to:
+  /// **'移植维护者'**
+  String get hubMacMaintainerSection;
+
+  /// No description provided for @hubMacUpstreamNote.
+  ///
+  /// In zh, this message translates to:
+  /// **'上游 DSH Go（Android）由 @ccch1mneyyy 创作；本应用是独立维护的第三方 macOS 移植项目，与上游并非同一项目。'**
+  String get hubMacUpstreamNote;
+
+  /// No description provided for @hubMacBackgroundTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'后台运行'**
+  String get hubMacBackgroundTitle;
+
+  /// No description provided for @hubMacBackgroundIntro.
+  ///
+  /// In zh, this message translates to:
+  /// **'关闭窗口后，DSH Go Mac 会继续留在程序坞中运行，正在进行的任务不会中断。'**
+  String get hubMacBackgroundIntro;
+
+  /// No description provided for @hubMacBackgroundRowClose.
+  ///
+  /// In zh, this message translates to:
+  /// **'关闭窗口不等于退出'**
+  String get hubMacBackgroundRowClose;
+
+  /// No description provided for @hubMacBackgroundRowCloseHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'左上角红色按钮只隐藏窗口；点程序坞图标、「窗口」菜单或再次启动即可恢复。'**
+  String get hubMacBackgroundRowCloseHint;
+
+  /// No description provided for @hubMacBackgroundRowQuit.
+  ///
+  /// In zh, this message translates to:
+  /// **'退出前会确认'**
+  String get hubMacBackgroundRowQuit;
+
+  /// No description provided for @hubMacBackgroundRowQuitHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'任务运行中按 ⌘Q 退出会先提示，可选择「继续后台运行」取消退出。'**
+  String get hubMacBackgroundRowQuitHint;
+
+  /// No description provided for @hubMacBackgroundRowSleep.
+  ///
+  /// In zh, this message translates to:
+  /// **'休眠时暂停'**
+  String get hubMacBackgroundRowSleep;
+
+  /// No description provided for @hubMacBackgroundRowSleepHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'合上屏幕或 Mac 休眠时引擎与任务会暂停，唤醒后继续。'**
+  String get hubMacBackgroundRowSleepHint;
+
+  /// No description provided for @hubMacAccessIntro.
+  ///
+  /// In zh, this message translates to:
+  /// **'macOS 的权限由系统在首次使用时询问，可随时在「系统设置 › 隐私与安全性」中管理。'**
+  String get hubMacAccessIntro;
+
+  /// No description provided for @hubMacAccessCua.
+  ///
+  /// In zh, this message translates to:
+  /// **'Mac 操控（屏幕录制、辅助功能）'**
+  String get hubMacAccessCua;
+
+  /// No description provided for @hubMacAccessCuaHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'在 设置 › Mac 操控 中查看并授权'**
+  String get hubMacAccessCuaHint;
+
   /// No description provided for @hubValueSet.
   ///
   /// In zh, this message translates to:
@@ -41573,6 +41669,66 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'我已了解，继续'**
   String get shellOfficialChannelsContinue;
+
+  /// No description provided for @shellMacSourceTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'下载来源确认'**
+  String get shellMacSourceTitle;
+
+  /// No description provided for @shellMacSourceMessage.
+  ///
+  /// In zh, this message translates to:
+  /// **'DSH Go Mac 是独立维护的第三方 macOS 移植项目，不是 DeepSeek 官方产品，也不是上游 DSH Go（Android）的官方版本。请从本项目的 GitHub 仓库获取安装包。'**
+  String get shellMacSourceMessage;
+
+  /// No description provided for @shellMacSourceDownloadSection.
+  ///
+  /// In zh, this message translates to:
+  /// **'官方下载渠道'**
+  String get shellMacSourceDownloadSection;
+
+  /// No description provided for @shellMacSourceReleases.
+  ///
+  /// In zh, this message translates to:
+  /// **'下载安装包'**
+  String get shellMacSourceReleases;
+
+  /// No description provided for @shellMacSourceDownloadNote.
+  ///
+  /// In zh, this message translates to:
+  /// **'安装包只通过本仓库的 GitHub Releases 发布；下载后可对照 SHA256SUMS 校验文件。请勿使用第三方改包、网盘转载或来源不明的安装包。'**
+  String get shellMacSourceDownloadNote;
+
+  /// No description provided for @shellMacSourceProjectSection.
+  ///
+  /// In zh, this message translates to:
+  /// **'项目归属与上游署名'**
+  String get shellMacSourceProjectSection;
+
+  /// No description provided for @shellMacSourceMacProject.
+  ///
+  /// In zh, this message translates to:
+  /// **'DSH Go Mac（本应用）'**
+  String get shellMacSourceMacProject;
+
+  /// No description provided for @shellMacSourceMacProjectRole.
+  ///
+  /// In zh, this message translates to:
+  /// **'第三方 macOS 移植 · 维护者 @BillWGong'**
+  String get shellMacSourceMacProjectRole;
+
+  /// No description provided for @shellMacSourceUpstream.
+  ///
+  /// In zh, this message translates to:
+  /// **'上游原项目 DSH Go（Android）'**
+  String get shellMacSourceUpstream;
+
+  /// No description provided for @shellMacSourceUpstreamRole.
+  ///
+  /// In zh, this message translates to:
+  /// **'独立项目 · 原作者 @ccch1mneyyy'**
+  String get shellMacSourceUpstreamRole;
 
   /// No description provided for @shellUsagePrivacyNotice.
   ///

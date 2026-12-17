@@ -405,7 +405,8 @@ class UsageStatsController extends Notifier<UsageStatsState> {
     final at = _now();
     unawaited(
       _loaded.then((_) {
-        if (!ref.mounted || !state.collecting) return;
+        // 没看到开关之前不计也不发（首次启动的欢迎页 / 设置页展示后才算“告知”）。
+        if (!ref.mounted || !state.collecting || !state.noticed) return;
         change(_ledger, at);
         _scheduleSave();
       }),
@@ -471,7 +472,7 @@ class UsageStatsController extends Notifier<UsageStatsState> {
     if (!UsageBuild.active) return;
     await _loaded;
     if (!ref.mounted) return;
-    final full = state.collecting;
+    final full = state.collecting && state.noticed;
     if (full) {
       _ledger.touch(_now());
       _save();

@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../l10n/l10n.dart';
+import '../../macos/window_chrome.dart';
+import '../../macos/window_mode.dart';
 import '../theme/theme.dart';
 import 'setup_progress.dart';
 
@@ -55,13 +57,22 @@ class OnboardingProgress extends InheritedWidget {
 /// holds its capsule, centred; the row keeps its height whether the capsule
 /// shows or not, and steps aside for the keyboard.
 class OnboardingScaffold extends StatelessWidget {
-  const OnboardingScaffold({super.key, required this.children, this.leading, this.showRuntime = true});
+  const OnboardingScaffold({
+    super.key,
+    required this.children,
+    this.leading,
+    this.showRuntime = true,
+    this.maxWidth = 440,
+  });
 
   /// Laid out in a full-height column; use [Spacer]s to distribute space.
   final List<Widget> children;
 
   /// Optional widget pinned at the top-left (the back button).
   final Widget? leading;
+
+  /// Width of the reading column; wider on macOS for denser desktop pages.
+  final double maxWidth;
 
   /// False on a page that shows the unpack itself (a big halo): no capsule.
   final bool showRuntime;
@@ -74,6 +85,18 @@ class OnboardingScaffold extends StatelessWidget {
     final theme = Theme.of(context);
     final progress = OnboardingProgress.maybeOf(context);
     final capsule = showRuntime && (progress?.runtime ?? false) && MediaQuery.viewInsetsOf(context).bottom == 0;
+    // macOS：全尺寸内容下红黄绿窗口按钮浮在左上角，顶部留出标题栏高度并作为拖动区；
+    // 手机竖屏版式有系统标题栏，不需要额外留白。
+    final macChrome = macDesktopUi && MacWindow.mode.value != MacWindowMode.phone;
+    final macInset = macChrome ? MacWindowChrome.titleBarHeight : 0.0;
+    Widget dragArea(Widget child) => macChrome
+        ? GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onPanStart: (_) => MacWindowChrome.drag(),
+            onDoubleTap: () => MacWindowChrome.zoom(),
+            child: child,
+          )
+        : child;
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: dshSystemOverlay(theme.brightness),
       child: AppBackdrop(
@@ -85,27 +108,30 @@ class OnboardingScaffold extends StatelessWidget {
             // full tablet width would under-estimate the column and overflow.
             child: Center(
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 440),
+                constraints: BoxConstraints(maxWidth: maxWidth),
                 child: Column(
                   children: [
+                    if (macInset > 0) dragArea(SizedBox(height: macInset, width: double.infinity)),
                     // Fixed above the scrolling content, like a page's top bar:
                     // the back key 12 in, the step bar centred on the screen.
-                    SizedBox(
-                      height: 56,
-                      width: double.infinity,
-                      child: Stack(
-                        alignment: Alignment.center,
-                        children: [
-                          if (progress != null)
-                            OnboardingStepBar(
-                              step: progress.step,
-                              steps: progress.steps,
-                              animate:
-                                  progress.since != null &&
-                                  DateTime.now().difference(progress.since!) < const Duration(milliseconds: 400),
-                            ),
-                          if (leading case final leading?) Positioned(left: 12, child: leading),
-                        ],
+                    dragArea(
+                      SizedBox(
+                        height: 56,
+                        width: double.infinity,
+                        child: Stack(
+                          alignment: Alignment.center,
+                          children: [
+                            if (progress != null)
+                              OnboardingStepBar(
+                                step: progress.step,
+                                steps: progress.steps,
+                                animate:
+                                    progress.since != null &&
+                                    DateTime.now().difference(progress.since!) < const Duration(milliseconds: 400),
+                              ),
+                            if (leading case final leading?) Positioned(left: 12, child: leading),
+                          ],
+                        ),
                       ),
                     ),
                     Expanded(

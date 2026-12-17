@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
+import '../../macos/window_chrome.dart';
 import '../../remote/remote_background.dart';
 import '../../runtime/background_net.dart';
 import '../../runtime/background_protection.dart';
@@ -17,14 +18,56 @@ import '../theme/theme.dart';
 import 'settings_widgets.dart';
 import '../common/row_marks.dart';
 import '../common/smooth_size.dart';
+import '../theme/app_icons.dart';
 
 /// Platform-specific background guidance and opt-in native protection.
 class BackgroundGuidePage extends ConsumerWidget {
   const BackgroundGuidePage({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) =>
-      ref.watch(androidSystemFeaturesProvider) ? const _KeepRunningGuide() : const _SuspendedPage();
+  Widget build(BuildContext context, WidgetRef ref) => macDesktopUi
+      ? const _MacBackgroundGuide()
+      : ref.watch(androidSystemFeaturesProvider)
+      ? const _KeepRunningGuide()
+      : const _SuspendedPage();
+}
+
+/// macOS：关窗留在程序坞、退出前确认与休眠行为，而不是 Android 的电池/自启动清单。
+class _MacBackgroundGuide extends StatelessWidget {
+  const _MacBackgroundGuide();
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return AppPage.list(
+      title: l10n.hubMacBackgroundTitle,
+      subtitle: Text(l10n.hubMacBackgroundIntro),
+      children: [
+        SettingsSection(
+          children: [
+            SettingsTile(
+              icon: AppIcons.keepAlive,
+              title: l10n.hubMacBackgroundRowClose,
+              subtitle: l10n.hubMacBackgroundRowCloseHint,
+              titleMaxLines: 2,
+            ),
+            SettingsTile(
+              icon: AppIcons.engine,
+              title: l10n.hubMacBackgroundRowQuit,
+              subtitle: l10n.hubMacBackgroundRowQuitHint,
+              titleMaxLines: 2,
+            ),
+            SettingsTile(
+              icon: AppIcons.power,
+              title: l10n.hubMacBackgroundRowSleep,
+              subtitle: l10n.hubMacBackgroundRowSleepHint,
+              titleMaxLines: 2,
+            ),
+          ],
+        ),
+      ],
+    );
+  }
 }
 
 /// Keeping conversations running in the background: this phone maker's own

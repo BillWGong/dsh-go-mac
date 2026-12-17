@@ -4,6 +4,7 @@
 // there.
 
 import '../../../l10n/l10n.dart';
+import '../../../macos/window_chrome.dart';
 import '../../features/feature_catalog.dart' show FeatureItem, FeatureSection;
 import '../index/spots.dart';
 
@@ -145,10 +146,13 @@ class SettingsSearchIndex {
     bool ios = false,
   }) {
     final harmony = !androidFeatures && !ios;
+    const macHiddenPages = {SettingsPageId.background, SettingsPageId.systemAccess};
     for (final spot in spots) {
       if (!androidFeatures && SettingsIndex.androidOnly(spot) && !(ios && spot.iosToo)) continue;
       if ((androidFeatures || ios) && spot.ohosOnly) continue;
       if (ios && spot.iosLacks) continue;
+      // macOS 桌面：Android 专属的电池保活与系统权限页不在设置里出现。
+      if (macDesktopUi && macHiddenPages.contains(spot.isEntry ? spot.opens : spot.page)) continue;
       _spots.add((
         spot: spot,
         langs: [

@@ -11958,6 +11958,54 @@ class L10nZh extends L10n {
   String get hubAboutNewVersion => '有新版本';
 
   @override
+  String get hubMacProjectSection => 'DSH Go Mac 项目';
+
+  @override
+  String get hubMacRepo => 'GitHub 仓库';
+
+  @override
+  String get hubMacReleases => '发布与更新';
+
+  @override
+  String get hubMacMaintainerSection => '移植维护者';
+
+  @override
+  String get hubMacUpstreamNote => '上游 DSH Go（Android）由 @ccch1mneyyy 创作；本应用是独立维护的第三方 macOS 移植项目，与上游并非同一项目。';
+
+  @override
+  String get hubMacBackgroundTitle => '后台运行';
+
+  @override
+  String get hubMacBackgroundIntro => '关闭窗口后，DSH Go Mac 会继续留在程序坞中运行，正在进行的任务不会中断。';
+
+  @override
+  String get hubMacBackgroundRowClose => '关闭窗口不等于退出';
+
+  @override
+  String get hubMacBackgroundRowCloseHint => '左上角红色按钮只隐藏窗口；点程序坞图标、「窗口」菜单或再次启动即可恢复。';
+
+  @override
+  String get hubMacBackgroundRowQuit => '退出前会确认';
+
+  @override
+  String get hubMacBackgroundRowQuitHint => '任务运行中按 ⌘Q 退出会先提示，可选择「继续后台运行」取消退出。';
+
+  @override
+  String get hubMacBackgroundRowSleep => '休眠时暂停';
+
+  @override
+  String get hubMacBackgroundRowSleepHint => '合上屏幕或 Mac 休眠时引擎与任务会暂停，唤醒后继续。';
+
+  @override
+  String get hubMacAccessIntro => 'macOS 的权限由系统在首次使用时询问，可随时在「系统设置 › 隐私与安全性」中管理。';
+
+  @override
+  String get hubMacAccessCua => 'Mac 操控（屏幕录制、辅助功能）';
+
+  @override
+  String get hubMacAccessCuaHint => '在 设置 › Mac 操控 中查看并授权';
+
+  @override
   String get hubValueSet => '已设置';
 
   @override
@@ -22589,6 +22637,38 @@ class L10nZh extends L10n {
 
   @override
   String get shellOfficialChannelsContinue => '我已了解，继续';
+
+  @override
+  String get shellMacSourceTitle => '下载来源确认';
+
+  @override
+  String get shellMacSourceMessage =>
+      'DSH Go Mac 是独立维护的第三方 macOS 移植项目，不是 DeepSeek 官方产品，也不是上游 DSH Go（Android）的官方版本。请从本项目的 GitHub 仓库获取安装包。';
+
+  @override
+  String get shellMacSourceDownloadSection => '官方下载渠道';
+
+  @override
+  String get shellMacSourceReleases => '下载安装包';
+
+  @override
+  String get shellMacSourceDownloadNote =>
+      '安装包只通过本仓库的 GitHub Releases 发布；下载后可对照 SHA256SUMS 校验文件。请勿使用第三方改包、网盘转载或来源不明的安装包。';
+
+  @override
+  String get shellMacSourceProjectSection => '项目归属与上游署名';
+
+  @override
+  String get shellMacSourceMacProject => 'DSH Go Mac（本应用）';
+
+  @override
+  String get shellMacSourceMacProjectRole => '第三方 macOS 移植 · 维护者 @BillWGong';
+
+  @override
+  String get shellMacSourceUpstream => '上游原项目 DSH Go（Android）';
+
+  @override
+  String get shellMacSourceUpstreamRole => '独立项目 · 原作者 @ccch1mneyyy';
 
   @override
   String get shellUsagePrivacyNotice => '使用与隐私说明';
