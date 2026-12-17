@@ -12893,6 +12893,9 @@ class L10nEn extends L10n {
   String get whaleIslandSettingsEntryTitle => 'Whale Island · 3D Diorama';
 
   @override
+  String get whaleIslandStaticPreview => '3D render preview · live scene isn’t ported to Mac yet';
+
+  @override
   String get whaleIslandSettingsEntryUnlit => 'Your 3D cabin';
 
   @override
@@ -12954,7 +12957,7 @@ class L10nEn extends L10n {
 
   @override
   String get insightsFooter =>
-      'A separate, opt-in product analytics pipeline, fully independent from the upstream usage statistics above (own consent, install ID, queue and server). It only measures authorized installs: feature usage, version, platform, coarse region, model category, update funnel and standardized error categories. It never collects chats, prompts, replies, code, file paths, commands, keys, serial numbers or raw logs. Counts describe authorized installs, not natural persons.';
+      'A separate, on-by-default product analytics pipeline, fully independent from the upstream usage statistics above (own consent, install ID, queue and server). It only measures installs that keep it on: feature usage, version, platform, coarse region, model category, update funnel and standardized error categories. It never collects chats, prompts, replies, code, file paths, commands, keys, serial numbers or raw logs. Counts describe installs, not natural persons. Turn it off and delete data below at any time.';
 
   @override
   String get insightsStatusUndecided => 'Off';
@@ -12963,20 +12966,22 @@ class L10nEn extends L10n {
   String get insightsStatusGranted => 'On';
 
   @override
-  String get insightsStatusDenied => 'Declined';
+  String get insightsStatusDenied => 'Off';
 
   @override
   String get insightsToggleTitle => 'Join DSH Insights';
 
   @override
-  String get insightsToggleSubtitle => 'Off by default. Nothing is collected or sent until you join.';
+  String get insightsToggleSubtitle =>
+      'On by default; turn it off anytime. While off, nothing is collected or sent and the local queue is cleared.';
 
   @override
   String get insightsToggleOnSubtitle =>
       'Anonymous analytics for authorized installs. You can revoke anytime and clear the queue.';
 
   @override
-  String get insightsToggleDeniedSubtitle => 'Declined; no Insights data is collected or sent.';
+  String get insightsToggleDeniedSubtitle =>
+      'Off; no Insights data is collected or sent. You can turn it back on anytime.';
 
   @override
   String get insightsViewData => 'View local queued data';
@@ -13017,7 +13022,7 @@ class L10nEn extends L10n {
 
   @override
   String get insightsDeleteConfirmBody =>
-      'This erases the stats uploaded for this install and the local ID. You would need to opt in again to resume reporting. This cannot be undone.';
+      'This erases the stats uploaded for this install and the local ID, and keeps analytics off on this Mac. Reporting resumes only if you turn it on again. This cannot be undone.';
 
   @override
   String get insightsDeletePending => 'Delete request incomplete; tap to retry';

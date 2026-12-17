@@ -58,7 +58,7 @@ void main() {
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getString(InsightsController.installIdKey), isNull);
     expect(container.read(insightsProvider).hasIdentity, isFalse);
-    expect(container.read(insightsProvider).consent, InsightsConsent.undecided);
+    expect(container.read(insightsProvider).consent, InsightsConsent.denied);
     expect(controller.queuedItems(), isEmpty);
   }, skip: live ? false : 'set DSH_INSIGHTS_LIVE_TEST=1 to run the production round-trip');
 }

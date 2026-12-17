@@ -294,6 +294,7 @@
     }
   },
   "whaleIslandSettingsEntryTitle": "Whale Island · 3D Diorama",
+  "whaleIslandStaticPreview": "3D render preview · live scene isn’t ported to Mac yet",
   "whaleIslandSettingsEntryUnlit": "Your 3D cabin",
   "whaleIslandEntryValueUnlit": "Star to claim",
   "whaleIslandSettingsEntryLit": "Island #{serial} · Enter 360° diorama",

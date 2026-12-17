@@ -170,6 +170,27 @@ class InsightsController extends Notifier<InsightsState> {
       if (consent == InsightsConsent.granted && _acceptedPrivacy != insightsPrivacyVersion) {
         consent = InsightsConsent.undecided;
       }
+      // 默认开启：新安装与从旧版本升级、从未做过选择的用户自动加入 DSH Insights；
+      // 明确关闭过（denied）或需要重新确认新隐私版本的保持关闭，可在设置中随时关闭/删除。
+      var autoEnrolled = false;
+      if (consentRaw == null) {
+        if (!_hasIdentity) {
+          _installId = _newId(16);
+          _deleteToken = _newId(32);
+        }
+        _acceptedPrivacy = insightsPrivacyVersion;
+        consent = InsightsConsent.granted;
+        autoEnrolled = true;
+      }
+      if (autoEnrolled) {
+        final id = _installId!;
+        final token = _deleteToken!;
+        await prefs.setString(consentKey, 'granted');
+        await prefs.setString(privacyKey, insightsPrivacyVersion);
+        await prefs.setString(installIdKey, id);
+        await prefs.setString(deleteTokenKey, token);
+        await prefs.remove(lastRunVersionKey);
+      }
       if (ref.mounted) {
         state = InsightsState(
           loaded: true,
@@ -345,8 +366,9 @@ class InsightsController extends Notifier<InsightsState> {
     final token = _deleteToken;
     if (id == null || token == null) {
       await _clearLocalIdentity();
+      await _write((prefs) => prefs.setString(consentKey, 'denied'));
       _deleteInFlight = false;
-      _syncState(consent: InsightsConsent.undecided, hasIdentity: false, deleteStatus: InsightsDeleteStatus.none);
+      _syncState(consent: InsightsConsent.denied, hasIdentity: false, deleteStatus: InsightsDeleteStatus.none);
       return;
     }
     try {
@@ -363,7 +385,9 @@ class InsightsController extends Notifier<InsightsState> {
           ..failures = 0
           ..lastAttemptAt = null;
         _sessionRecorded = false;
-        _syncState(consent: InsightsConsent.undecided, hasIdentity: false, deleteStatus: InsightsDeleteStatus.none);
+        // Deleted data stays off until the person opts in again (never resurrected on next launch).
+        await _write((prefs) => prefs.setString(consentKey, 'denied'));
+        _syncState(consent: InsightsConsent.denied, hasIdentity: false, deleteStatus: InsightsDeleteStatus.none);
       } else {
         await _write((prefs) => prefs.setBool(deletePendingKey, true));
         _syncState(deleteStatus: InsightsDeleteStatus.failed);

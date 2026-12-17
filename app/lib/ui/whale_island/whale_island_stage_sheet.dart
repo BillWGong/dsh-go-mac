@@ -22,6 +22,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
+import '../../macos/macos_support.dart';
 import '../../state/easter_egg_state.dart';
 import '../../state/workshop_account_state.dart';
 import '../../whale_island/whale_island_dna.dart';
@@ -269,12 +270,20 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
   Timer? _captureTimer;
   WhaleIslandPreviewKey? _lastCapturedKey;
 
+  /// macOS 桌面：webview_flutter 没有 macOS 实现，实时 3D 场景无法挂载；显示随包的
+  /// 3D 渲染封面作为预览（同主题、零额外依赖），避免停在「暂时打不开」。
+  bool get _staticStage => isMacDesktop && !_inFlutterTest;
+
   @override
   void initState() {
     super.initState();
     _pendingUnlockFx = widget.triggerUnlockCeremony;
     if (widget.triggerUnlockCeremony) {
       _celebrationSerialNo = ref.read(easterEggProvider).stargazer?.serialNo;
+    }
+    if (_staticStage) {
+      _stageReady = true;
+      _loadingFadedOut = true;
     }
     WidgetsBinding.instance.addObserver(this);
   }
@@ -561,6 +570,8 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
           )
         : stageBuilder != null
         ? stageBuilder(context, _controller, events)
+        : _staticStage
+        ? _WhaleIslandStaticStage(theme: dna.theme)
         : _WhaleIslandWebViewStage(
             key: ValueKey('whale-island-stage-$_stageRun'),
             controller: _controller,
@@ -740,6 +751,21 @@ class _WhaleIslandStageSheetState extends ConsumerState<WhaleIslandStageSheet> w
                         ),
                         const SizedBox(height: 10),
                       ],
+                      if (_staticStage)
+                        Container(
+                          key: const ValueKey('whale-island-static-preview'),
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.34),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            l10n.whaleIslandStaticPreview,
+                            textAlign: TextAlign.center,
+                            style: theme.textTheme.labelSmall?.copyWith(color: Colors.white.withValues(alpha: 0.76)),
+                          ),
+                        )
+                      else
                       GlassSurface(
                         tier: GlassTier.chrome,
                         grouped: true,
@@ -1144,6 +1170,27 @@ class _StageFallbackView extends StatelessWidget {
       ),
     ),
   );
+}
+
+/// 随包的 3D 主题渲染图：macOS 上替代暂时不可用的实时 WebView 场景。
+class _WhaleIslandStaticStage extends StatelessWidget {
+  const _WhaleIslandStaticStage({required this.theme});
+
+  final WhaleIslandTheme theme;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox.expand(
+      key: const ValueKey('whale-island-static-stage'),
+      child: Image.asset(
+        'assets/whale_island/covers/${theme.wireId}.webp',
+        fit: BoxFit.cover,
+        alignment: Alignment.center,
+        gaplessPlayback: true,
+        errorBuilder: (_, _, _) => DecoratedBox(decoration: BoxDecoration(gradient: _stageBackdrop(theme))),
+      ),
+    );
+  }
 }
 
 /// Real WebView host backed by [WhaleIslandServer] over `127.0.0.1` loopback.

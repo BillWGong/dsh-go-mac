@@ -91,21 +91,23 @@ _Harness _harness({Map<String, Object> initialPrefs = const {}, String version =
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('default off: undecided consent creates no identity, queue or request', () async {
+  test('default on: fresh install and upgraded installs without a choice auto-enroll', () async {
     final h = _harness();
     await h.settle();
-    expect(h.state.consent, InsightsConsent.undecided);
+    expect(h.state.consent, InsightsConsent.granted);
+    expect(h.state.hasIdentity, isTrue);
     await h.controller.start();
     await h.controller.appForeground();
     h.controller.recordFeature(InsightsFeature.chat);
     h.controller.recordModel('openai', 'gpt-5-super-private');
     await h.controller.flush(force: true);
-    expect(h.transport.calls, isEmpty);
+    expect(h.transport.calls, isNotEmpty);
     final prefs = await SharedPreferences.getInstance();
-    expect(prefs.getString(InsightsController.installIdKey), isNull);
-    expect(prefs.getString(InsightsController.deleteTokenKey), isNull);
-    expect(prefs.getString(InsightsController.queueKey), isNull);
-    expect(h.state.hasIdentity, isFalse);
+    expect(prefs.getString(InsightsController.consentKey), 'granted');
+    expect(prefs.getString(InsightsController.privacyKey), insightsPrivacyVersion);
+    expect(prefs.getString(InsightsController.installIdKey), isNotNull);
+    expect(prefs.getString(InsightsController.deleteTokenKey), isNotNull);
+    expect(h.state.hasIdentity, isTrue);
   });
 
   test('denied consent creates no identity and sends nothing', () async {
@@ -216,16 +218,17 @@ void main() {
     expect(deleteCalls.last.json, {'installId': installId, 'deleteToken': token});
     expect(h.state.deleteStatus, InsightsDeleteStatus.none);
     expect(h.state.hasIdentity, isFalse);
-    expect(h.state.consent, InsightsConsent.undecided);
+    expect(h.state.consent, InsightsConsent.denied);
     for (final key in [
       InsightsController.installIdKey,
       InsightsController.deleteTokenKey,
       InsightsController.queueKey,
       InsightsController.deletePendingKey,
-      InsightsController.consentKey,
+      InsightsController.privacyKey,
     ]) {
       expect(prefs.getString(key), isNull, reason: key);
     }
+    expect(prefs.getString(InsightsController.consentKey), 'denied');
   });
 
   test('offline failures back off, retry after the gap, and drop refused batches', () async {
@@ -233,7 +236,8 @@ void main() {
     await h.settle();
     await h.controller.start();
     h.transport.throwPost = true;
-    await h.controller.enable();
+    h.controller.recordFeature(InsightsFeature.chat);
+    await h.controller.flush(force: true);
     final baseline = h.transport.calls.length;
     expect(h.state.lastError, 'network_unavailable');
     // A second flush right away is skipped by the backoff.

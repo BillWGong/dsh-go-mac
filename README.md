@@ -44,7 +44,7 @@ DeepSeek Harness 的 macOS 原生客户端。同一套 Flutter 界面，整条�
 | **桌面弹窗** | 宽窗口下所有应用内弹层改为居中玻璃对话框，不再从底部升起 |
 | **设置清理** | 隐藏 Android 专属的后台保活、系统权限与本地 OCR 入口，换成 Mac 后台运行与权限说明 |
 | **项目归属** | 首次启动下载来源页与「关于」明确区分 DSH Go Mac、移植维护者与上游 DSH Go 原作者 |
-| **统计与更新** | DSH Insights 遥测标识升级为 `2.0.1-mac`；修复未看到匿名统计开关前就计数/发送的问题 |
+| **统计与更新** | DSH Insights 遥测标识升级为 `2.0.1-mac`，默认开启（可在 设置 › 隐私与分享 关闭并删除数据）；上游匿名统计在 Mac 版保持暂停；修复未看到开关前就计数/发送的问题 |
 
 下载请见 [Releases](https://github.com/BillWGong/dsh-go-mac/releases)，安装包与校验值见 `SHA256SUMS`。
 

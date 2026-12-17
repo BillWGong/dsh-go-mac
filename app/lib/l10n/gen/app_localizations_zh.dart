@@ -12214,6 +12214,9 @@ class L10nZh extends L10n {
   String get whaleIslandSettingsEntryTitle => '鲸屿 · 专属 3D 小屋';
 
   @override
+  String get whaleIslandStaticPreview => '3D 渲染预览 · 实时场景暂未移植到 Mac';
+
+  @override
   String get whaleIslandSettingsEntryUnlit => '专属 3D 小屋';
 
   @override
@@ -12274,7 +12277,7 @@ class L10nZh extends L10n {
 
   @override
   String get insightsFooter =>
-      '独立的、默认关闭的产品分析，与上面的上游统计完全分开（独立授权、安装标识、队列和服务器）。仅统计授权安装实例的功能使用、版本、平台、粗粒度地区、模型类别、更新漏斗和标准化错误类别；不收集对话、提示词、回复、代码、文件路径、命令、密钥、设备序列号或原始日志。统计的是授权安装实例，不是真实自然人数。';
+      '独立的、默认开启的产品分析，与上面的上游统计完全分开（独立授权、安装标识、队列和服务器）。仅统计开启统计的安装实例的功能使用、版本、平台、粗粒度地区、模型类别、更新漏斗和标准化错误类别；不收集对话、提示词、回复、代码、文件路径、命令、密钥、设备序列号或原始日志。统计的是安装实例，不是真实自然人数。可在下方随时关闭并删除数据。';
 
   @override
   String get insightsStatusUndecided => '未开启';
@@ -12283,19 +12286,19 @@ class L10nZh extends L10n {
   String get insightsStatusGranted => '已开启';
 
   @override
-  String get insightsStatusDenied => '已拒绝';
+  String get insightsStatusDenied => '已关闭';
 
   @override
   String get insightsToggleTitle => '加入 DSH Insights';
 
   @override
-  String get insightsToggleSubtitle => '默认关闭。开启前不会创建统计标识，也不会发送任何数据。';
+  String get insightsToggleSubtitle => '默认开启，可随时关闭；关闭后不再收集或发送，并清理本地队列。';
 
   @override
   String get insightsToggleOnSubtitle => '授权安装实例的匿名产品分析，可随时撤回并清理本地队列。';
 
   @override
-  String get insightsToggleDeniedSubtitle => '已拒绝；不会收集或发送任何 Insights 数据。';
+  String get insightsToggleDeniedSubtitle => '已关闭；不会收集或发送任何 Insights 数据，可随时重新开启。';
 
   @override
   String get insightsViewData => '查看本地暂存数据';
@@ -12334,7 +12337,7 @@ class L10nZh extends L10n {
   String get insightsDeleteConfirmTitle => '删除 DSH Insights 数据？';
 
   @override
-  String get insightsDeleteConfirmBody => '将清除这台安装已上传的统计和本地标识。删除后需要重新选择加入才会重新统计，此操作不可撤销。';
+  String get insightsDeleteConfirmBody => '将清除这台安装已上传的统计和本地标识，并在本地保持关闭；之后重新开启才会重新统计，此操作不可撤销。';
 
   @override
   String get insightsDeletePending => '删除请求未完成，点击重试';

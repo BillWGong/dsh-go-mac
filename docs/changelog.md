@@ -6,7 +6,7 @@
 
 ### 中文
 
-本次是 macOS 桌面体验与安装包交付的修复版本：没有新增大型功能，重点是把手机端遗留的界面与交互改成 Mac 习惯，并让首次启动的下载来源说明与本项目归属保持一致。DSH Insights 的 `client` 遥测标识同步升级为 `2.0.1-mac`，可与 2.0.0 区分。
+本次是 macOS 桌面体验与安装包交付的修复版本：没有新增大型功能，重点是把手机端遗留的界面与交互改成 Mac 习惯，并让首次启动的下载来源说明与本项目归属保持一致。DSH Insights 的 `client` 遥测标识同步升级为 `2.0.1-mac`，可与 2.0.0 区分；DSH Insights 改为默认开启（新安装与升级用户自动加入，可在 设置 › 隐私与分享 随时关闭并删除数据，之前明确关闭过的保持关闭）。
 
 #### 桌面体验
 
@@ -15,6 +15,7 @@
 - **设置与归属。** 移除 Mac 上不适用的 Android 后台保活/系统权限/本地 OCR 入口，提供 Mac 专属的后台运行说明与权限说明；「关于」页明确区分 DSH Go Mac 项目、移植维护者与上游 DSH Go 原作者，并修正了维护者链接；欢迎页改为桌面措辞，不再显示已暂停的上游匿名统计开关。
 - **首次启动下载来源提示。** 重做为 Mac 版：明确 DSH Go Mac 是独立维护的第三方 macOS 移植（非 DeepSeek 官方产品，也非上游 Android 版），只信任本仓库 GitHub Releases；并排展示官方下载渠道、项目归属与上游署名；最矮窗口下按钮无需滚动即可见。
 - **手机端残留文案清理。** 伙伴小屋、执行主机、工坊、分享卡、备份与语音等界面里的「这台手机 / 手机上」统一改为「这台 Mac」，并移除鲸屿入口里已失效的「点 Star 领取」提示。
+- **鲸屿 3D 小屋。** macOS 暂未移植实时 WebView 场景，现在显示随包的主题 3D 渲染图作为预览，不再停在「暂时打不开」。
 
 #### 修复
 
@@ -23,7 +24,7 @@
 
 ### English
 
-A macOS desktop polish and packaging release. No large features: phone-era UI and interactions were brought in line with Mac habits, and the first-run download-source notice now states project ownership correctly. The DSH Insights `client` telemetry label is now `2.0.1-mac`, distinct from 2.0.0.
+A macOS desktop polish and packaging release. No large features: phone-era UI and interactions were brought in line with Mac habits, and the first-run download-source notice now states project ownership correctly. The DSH Insights `client` telemetry label is now `2.0.1-mac`, distinct from 2.0.0; DSH Insights is on by default for fresh installs and upgrades, and can be turned off or deleted anytime in Settings › Privacy & Sharing (an explicit previous opt-out stays off).
 
 #### Desktop experience
 
@@ -32,6 +33,7 @@ A macOS desktop polish and packaging release. No large features: phone-era UI an
 - **Settings & credit.** Android-only background keep-alive, system permissions and local OCR entries are hidden on Mac, replaced by Mac-specific background and permissions pages; About now separates the DSH Go Mac project, its maintainer and the upstream DSH Go original author, fixes the maintainer link, and the welcome page uses desktop wording without the paused upstream stats switch.
 - **First-run download-source notice.** Redesigned for Mac: DSH Go Mac is an independently maintained third-party macOS port (not an official DeepSeek product or the upstream Android release); trust this repository's GitHub Releases only; official download channel, project ownership and upstream credit are shown side by side, with the Continue button visible at the minimum window size.
 - **Phone-era copy cleaned up.** Companion, execution hosts, Workshop, share cards, backups and speech screens now say “this Mac” instead of “this phone”; the stale “Star to claim” label on Whale Island is gone.
+- **Whale Island 3D cabin.** The live WebView scene isn’t ported to macOS yet; the sheet now shows the bundled themed 3D render as a preview instead of an unavailable error.
 
 #### Fixes
 

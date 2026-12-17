@@ -44,7 +44,7 @@ A desktop-experience and delivery fix release, with no large features:
 | **Desktop sheets** | In wide windows every in-app sheet is a centered glass dialog instead of a bottom sheet |
 | **Settings cleanup** | Android-only background keep-alive, system permissions and local OCR entries are hidden, replaced by Mac background and permission notes |
 | **Project credit** | First-run download-source notice and About separate DSH Go Mac, its maintainer and the upstream DSH Go original author |
-| **Telemetry & updates** | DSH Insights telemetry label is `2.0.1-mac`; usage statistics no longer count or send before the notice is seen |
+| **Telemetry & updates** | DSH Insights label is `2.0.1-mac` and on by default (turn it off or delete data in Settings › Privacy & Sharing); upstream usage stats stay paused on Mac; usage statistics no longer count or send before the notice is seen |
 
 Downloads are on [Releases](https://github.com/BillWGong/dsh-go-mac/releases); checksums are in `SHA256SUMS`.
 
