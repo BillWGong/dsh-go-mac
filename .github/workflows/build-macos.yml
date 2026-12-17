@@ -73,7 +73,7 @@ jobs:
           import glob, hashlib, json, os, re
           dmg = glob.glob('*.dmg')
           assert len(dmg) == 1, dmg
-          version = re.search(r'^version:\s*([^\s+]+)', open('../../../pubspec.yaml', encoding='utf-8').read(), re.M).group(1)
+          version = re.search(r'^version:\s*([^\s+]+)', open('../../pubspec.yaml', encoding='utf-8').read(), re.M).group(1)
           digest = hashlib.sha256(open(dmg[0], 'rb').read()).hexdigest()
           meta = {
               'workflow': 'build-macos',
