@@ -14,6 +14,7 @@
 - **弹窗桌面化。** 所有应用内弹层在 macOS 宽窗口中改为居中的玻璃对话框（限制宽高、淡入缩放、点击遮罩关闭），不再从屏幕底部升起；手机竖屏版式仍保留底部弹层。
 - **设置与归属。** 移除 Mac 上不适用的 Android 后台保活/系统权限/本地 OCR 入口，提供 Mac 专属的后台运行说明与权限说明；「关于」页明确区分 DSH Go Mac 项目、移植维护者与上游 DSH Go 原作者，并修正了维护者链接；欢迎页改为桌面措辞，不再显示已暂停的上游匿名统计开关。
 - **首次启动下载来源提示。** 重做为 Mac 版：明确 DSH Go Mac 是独立维护的第三方 macOS 移植（非 DeepSeek 官方产品，也非上游 Android 版），只信任本仓库 GitHub Releases；并排展示官方下载渠道、项目归属与上游署名；最矮窗口下按钮无需滚动即可见。
+- **手机端残留文案清理。** 伙伴小屋、执行主机、工坊、分享卡、备份与语音等界面里的「这台手机 / 手机上」统一改为「这台 Mac」，并移除鲸屿入口里已失效的「点 Star 领取」提示。
 
 #### 修复
 
@@ -30,6 +31,7 @@ A macOS desktop polish and packaging release. No large features: phone-era UI an
 - **Desktop sheets.** In wide macOS windows, in-app sheets open as centered glass dialogs (bounded width/height, fade+scale, barrier tap to dismiss) instead of rising from the bottom; phone portrait mode keeps bottom sheets.
 - **Settings & credit.** Android-only background keep-alive, system permissions and local OCR entries are hidden on Mac, replaced by Mac-specific background and permissions pages; About now separates the DSH Go Mac project, its maintainer and the upstream DSH Go original author, fixes the maintainer link, and the welcome page uses desktop wording without the paused upstream stats switch.
 - **First-run download-source notice.** Redesigned for Mac: DSH Go Mac is an independently maintained third-party macOS port (not an official DeepSeek product or the upstream Android release); trust this repository's GitHub Releases only; official download channel, project ownership and upstream credit are shown side by side, with the Continue button visible at the minimum window size.
+- **Phone-era copy cleaned up.** Companion, execution hosts, Workshop, share cards, backups and speech screens now say “this Mac” instead of “this phone”; the stale “Star to claim” label on Whale Island is gone.
 
 #### Fixes
 

@@ -261,6 +261,117 @@ class MacL10nZh extends L10nZh {
 
   @override
   String get searchNeedsPhoneControl => '开启 Mac 操控后可用';
+
+  @override
+  String get whaleIslandEntryValueUnlit => '本地纪念小屋';
+
+  @override
+  String get stargazerBadgeHint => '旧版本点亮星星的记录会保留在这里，不再需要 GitHub Star 验证。';
+
+  @override
+  String get companionPrivacyLine => '素材只存在这台 Mac 上，聊天走当前主机。';
+
+  @override
+  String get companionMenuRemoveConfirm => '只删这台 Mac 上的角色素材，聊天记录完好。下次进来重新导入就行。';
+
+  @override
+  String get companionRosterRemove => '从这台 Mac 移除';
+
+  @override
+  String companionRosterRemoveConfirm(String name) => '把「$name」从这台 Mac 上移除？她的文件会删掉，记忆和提醒还在。';
+
+  @override
+  String get companionLookupNotHere => '这个不是在这台 Mac 上查的，在这儿我只能给你看看结果。';
+
+  @override
+  String get companionReminderNotHere => '这条不是在这台 Mac 上设的，我在这儿改不了也撤不了。';
+
+  @override
+  String get companionReminderPlatformUnavailable => '现在看不到这台 Mac 上的提醒，等会儿再看看？';
+
+  @override
+  String get companionVoiceKeyHelper => '存在这台 Mac 的安全存储里';
+
+  @override
+  String companionVoiceKeyWhere(String site) => '在 $site 申请；存在这台 Mac 的安全存储里';
+
+  @override
+  String get companionMemorySearchDescription => '下载约 24 MB 的本地模型，直接在这台 Mac 上搜相近的记忆。';
+
+  @override
+  String get companionVoiceUnavailable => '这台 Mac 还没装中文语音，去系统设置 › 朗读内容 装一个就能开。';
+
+  @override
+  String get companionMemoryWaiting => '这次还没整理好，原话已保存在这台 Mac 上。';
+
+  @override
+  String get companionMemoryDeleteSourceHint => '只删这台 Mac 上这句原话和依赖它的记忆，主机旧对话和另存副本不受影响。';
+
+  @override
+  String get companionLogOnDevice => '这台 Mac 上的记录';
+
+  @override
+  String get companionPhoneRunStopped => '这台 Mac 上的事做到一半断了，我怕重复操作就先停在这儿。你看一眼现在的样子，要接着来就再跟我说一声。';
+
+  @override
+  String get companionMemoryPausedKey => '轻量模式要先在这台 Mac 上填好模型的 key';
+
+  @override
+  String get execHostLocalPhone => '这台 Mac';
+
+  @override
+  String get execHostLocalPhoneHint => '命令和文件读写都在这台 Mac 上';
+
+  @override
+  String get execHostEmptyLocal => '在「远程」里添加的电脑会出现在这里。选中之后，命令在那台电脑上跑，对话还留在这台 Mac 上。';
+
+  @override
+  String get easterEggTicketBody => '谢谢你一路点到这里。DSH Go 是一条在 Mac 里自己游起来的小飞鱼，愿它陪你把奇思妙想都变成现实。';
+
+  @override
+  String get backupOnPhone => '这台 Mac 上的备份';
+
+  @override
+  String get backupEmpty => '这里空空的，还没有备份。备份只存在这台 Mac 上，卸载 App 会一起丢掉。';
+
+  @override
+  String get backupDeleteConfirm => '删掉这台 Mac 上的这条备份及恢复记录？主机上的原对话不会受影响。';
+
+  @override
+  String get workshopInstalledRemoveMessage => '会删掉这台 Mac 上的这一份。想再用，要回工坊重新获取。';
+
+  @override
+  String workshopPublishLetGoAccount(String worker) => '只删除这台 Mac 上这个 GitHub 账号在 $worker 的未完成记录。';
+
+  @override
+  String get workshopErrorStorage => '没能读写这台 Mac 上的文件。';
+
+  @override
+  String get tavernChannelHeadersNote => '每行一个，写成「名称: 值」。和 Key 一样存在这台 Mac 的安全存储里。';
+
+  @override
+  String get voiceCloudFooter => '录音会发给这个服务识别。Key 只存在这台 Mac 上。';
+
+  @override
+  String get pluginsPhoneSkillNotCarried => '已导入文件；手机技能不会随分享生效，要在这台 Mac 上重新学';
+
+  @override
+  String get botsPetOverlayUnavailable => '这台 Mac 暂时请不出她';
+
+  @override
+  String get botsPetImportStorage => '没能存到这台 Mac 上，再试一次';
+
+  @override
+  String get remotePairNeedsDeepSeekBody => '请先在 DSH Go 登录 DeepSeek 账号。\n\n配对只附带账号 ID 来标记这台 Mac，不传密码、Cookie 或 Token。';
+
+  @override
+  String get updateDowngradeBlockedMessage => '这台 Mac 上的 DSH 比这个安装包还新。';
+
+  @override
+  String get viewShareBrandLine => 'Mac 上的 DSH · 扫码获取';
+
+  @override
+  String get viewShareBrandLineNoQr => 'Mac 上的 DSH';
 }
 
 /// English macOS wording.
@@ -525,4 +636,115 @@ class MacL10nEn extends L10nEn {
 
   @override
   String get searchNeedsPhoneControl => 'Available once Mac control is on';
+
+  @override
+  String get whaleIslandEntryValueUnlit => 'Local keepsake';
+
+  @override
+  String get stargazerBadgeHint => 'Keepsakes from earlier versions stay here; no GitHub Star verification is needed anymore.';
+
+  @override
+  String get companionPrivacyLine => 'Assets stay on this Mac. Chats go through the current host.';
+
+  @override
+  String get companionMenuRemoveConfirm => 'Deletes character assets on this Mac only; chats stay intact. Re-import anytime.';
+
+  @override
+  String get companionRosterRemove => 'Remove from this Mac';
+
+  @override
+  String companionRosterRemoveConfirm(String name) => 'Remove “$name” from this Mac? Her files are deleted; memories and reminders stay.';
+
+  @override
+  String get companionLookupNotHere => 'This wasn’t looked up on this Mac, so I can only show you what I found.';
+
+  @override
+  String get companionReminderNotHere => 'This one wasn’t set on this Mac, so I can’t change or cancel it here.';
+
+  @override
+  String get companionReminderPlatformUnavailable => 'I can’t see this Mac’s reminders right now. Check back in a bit?';
+
+  @override
+  String get companionVoiceKeyHelper => 'Kept in this Mac’s secure storage';
+
+  @override
+  String companionVoiceKeyWhere(String site) => 'Get one at $site; kept in this Mac’s secure storage';
+
+  @override
+  String get companionMemorySearchDescription => 'Download an ~24 MB model to search related memories right on this Mac.';
+
+  @override
+  String get companionVoiceUnavailable => 'No Chinese voice installed on this Mac. Add one under Spoken Content in System Settings.';
+
+  @override
+  String get companionMemoryWaiting => 'Memory extraction is waiting. Your original words are saved on this Mac.';
+
+  @override
+  String get companionMemoryDeleteSourceHint => 'Deletes this Mac copy and memories relying solely on it; host chats and other copies stay safe.';
+
+  @override
+  String get companionLogOnDevice => 'On-device history';
+
+  @override
+  String get companionPhoneRunStopped => 'Work on this Mac stopped partway, so I paused rather than repeat a step. Check how it looks now, and tell me if I should carry on.';
+
+  @override
+  String get companionMemoryPausedKey => 'Light mode needs a model key on this Mac first';
+
+  @override
+  String get execHostLocalPhone => 'This Mac';
+
+  @override
+  String get execHostLocalPhoneHint => 'Commands and files stay on this Mac';
+
+  @override
+  String get execHostEmptyLocal => 'Computers you add under Remote show up here. Pick one and commands run there while the conversation stays on this Mac.';
+
+  @override
+  String get easterEggTicketBody => 'Thanks for tapping all the way down here. DSH Go is a little flying fish swimming on your Mac—may it help turn your wildest ideas into reality.';
+
+  @override
+  String get backupOnPhone => 'Backups on this Mac';
+
+  @override
+  String get backupEmpty => 'No backups yet. They live only on this Mac and are removed if you uninstall the app.';
+
+  @override
+  String get backupDeleteConfirm => 'Delete this local backup and its restore records? The chat on your host stays safe.';
+
+  @override
+  String get workshopInstalledRemoveMessage => 'This deletes the copy on this Mac. To use it again, get it from the Workshop again.';
+
+  @override
+  String workshopPublishLetGoAccount(String worker) => 'Removes only this Mac’s pending record for this GitHub account on $worker.';
+
+  @override
+  String get workshopErrorStorage => 'Couldn’t read or write files on this Mac.';
+
+  @override
+  String get tavernChannelHeadersNote => 'One per line, as “Name: value”. Kept in this Mac’s secure storage, like the key.';
+
+  @override
+  String get voiceCloudFooter => 'Recordings are sent to this service. The key stays on this Mac.';
+
+  @override
+  String get pluginsPhoneSkillNotCarried => 'Files imported. Phone skills don’t carry over; this Mac has to learn it again';
+
+  @override
+  String get botsPetOverlayUnavailable => 'This Mac can’t show your companion right now';
+
+  @override
+  String get botsPetImportStorage => 'Couldn’t save it on this Mac. Try again';
+
+  @override
+  String get remotePairNeedsDeepSeekBody => 'Sign in to DeepSeek in DSH Go first.\n\nPairing only sends your account ID to label this Mac—never your password, cookie, or token.';
+
+  @override
+  String get updateDowngradeBlockedMessage => 'DSH on this Mac is newer than this installer.';
+
+  @override
+  String get viewShareBrandLine => 'DSH on your Mac · Scan to get it';
+
+  @override
+  String get viewShareBrandLineNoQr => 'DSH on your Mac';
 }
