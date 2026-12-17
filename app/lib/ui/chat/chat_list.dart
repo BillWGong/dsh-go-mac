@@ -33,6 +33,7 @@ import '../../state/reply_versions_state.dart';
 import '../../state/sessions_state.dart';
 import '../../state/settings_state.dart';
 import '../common/app_dialog.dart';
+import '../common/progressive_blur.dart';
 import '../common/bleed.dart';
 import '../common/fluid_bits.dart';
 import '../common/smooth_size.dart';
@@ -653,6 +654,11 @@ class _ChatListState extends ConsumerState<ChatList> with TickerProviderStateMix
   }
 
   bool _onScroll(ScrollNotification n) {
+    if (n is ScrollUpdateNotification) {
+      ProgressiveBlur.noteScroll(true);
+    } else if (n is ScrollEndNotification || (n is UserScrollNotification && n.direction == ScrollDirection.idle)) {
+      ProgressiveBlur.noteScroll(false);
+    }
     if (n.depth != 0) return false;
     if (n is UserScrollNotification && n.direction != ScrollDirection.idle) _openingVersion = null;
     // Dismiss the keyboard only for this list's own drag and a focused text

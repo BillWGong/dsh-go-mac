@@ -10,6 +10,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../insights/insights_controller.dart';
+import '../../insights/insights_models.dart';
 import '../../l10n/l10n.dart';
 import '../../state/market_stats.dart';
 import '../../state/workshop_catalog_state.dart';
@@ -43,6 +45,12 @@ class WorkshopScreen extends ConsumerStatefulWidget {
 class _WorkshopScreenState extends ConsumerState<WorkshopScreen> {
   late WorkshopTab _tab = widget.initialTab;
   bool _refreshing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    ref.read(insightsProvider.notifier).recordFeature(InsightsFeature.workshop);
+  }
 
   Future<void> _refresh() async {
     if (_refreshing) return;

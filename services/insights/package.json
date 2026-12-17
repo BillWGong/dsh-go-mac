@@ -1,0 +1,20 @@
+{
+  "name": "dshgo-insights",
+  "private": true,
+  "description": "DSH Insights: privacy-minimal product analytics for DSH Go Mac (services/insights).",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.ts",
+    "dev": "node --experimental-strip-types src/server.ts",
+    "hash-password": "node scripts/hash-password.mjs",
+    "dashboard:build": "npm --prefix dashboard run build",
+    "dashboard:dev": "npm --prefix dashboard run dev"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.1",
+    "esbuild": "0.25.12",
+    "typescript": "5.9.3"
+  }
+}

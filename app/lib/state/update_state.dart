@@ -2,11 +2,14 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart' show appFlavor;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../insights/insights_controller.dart';
+import '../insights/insights_models.dart';
 import '../update/checker.dart';
 import '../update/downloader.dart';
 import '../update/installer.dart';
@@ -29,6 +32,16 @@ final updateClockProvider = Provider<DateTime Function()>((ref) => DateTime.now)
 
 /// Flutter's `appFlavor` (`--flavor arm64`); the native ABI is the fallback.
 final updateFlavorNameProvider = Provider<String?>((ref) => appFlavor);
+
+/// macOS desktop builds only accept a DMG installer, never an Android APK.
+/// Android flavor builds and tests that override [updateFlavorNameProvider]
+/// keep the APK behavior.
+final updateDesktopDiskImageOnlyProvider = Provider<bool>((ref) {
+  final flavor = ref.watch(updateFlavorNameProvider);
+  // Tests run on a Mac host too; keep Android contract tests on the APK path.
+  final isTest = Platform.environment['FLUTTER_TEST'] == 'true';
+  return flavor == null && !kIsWeb && Platform.isMacOS && !isTest && AppInfo.isMacPort;
+});
 
 /// Where APKs are downloaded (app cache, so the system may reclaim it).
 final updateDirectoryProvider = Provider<Future<Directory> Function()>(
@@ -288,13 +301,18 @@ class AppUpdateController extends Notifier<AppUpdateState> {
       _userAgent = updaterUserAgent(version: name, build: app?.versionCode, abi: app?.androidAbi);
     }
     final current = AppVersion.tryParse(app?.versionName)?.withBuild(app?.versionCode) ?? state.current;
-    final flavor = ApkFlavor.fromName(ref.read(updateFlavorNameProvider)) ?? ApkFlavor.fromAbi(app?.abi);
+    final diskImageOnly = ref.read(updateDesktopDiskImageOnlyProvider);
+    final flavor = diskImageOnly
+        ? null
+        : ApkFlavor.fromName(ref.read(updateFlavorNameProvider)) ?? ApkFlavor.fromAbi(app?.abi);
     ReleaseInfo? cached;
     try {
       final raw = prefs.getString(_latestKey);
       if (raw != null) cached = parseUpdateManifest(jsonDecode(raw));
     } catch (_) {}
-    final latest = cached != null && cached.version.isNewerThan(current) ? cached : null;
+    final latest = cached != null && cached.version.isNewerThan(current) && (!diskImageOnly || cached.diskImage != null)
+        ? cached
+        : null;
     if (latest == null) {
       // Updated (or nothing pending): drop the offer and any leftover APK.
       unawaited(prefs.remove(_latestKey));
@@ -362,7 +380,13 @@ class AppUpdateController extends Notifier<AppUpdateState> {
       case CheckFound(:final release, :final endpoint):
         unawaited(prefs?.setString(_endpointKey, endpoint.id));
         if (endpoint.mirrorId case final mirror?) unawaited(prefs?.setString(_mirrorKey, mirror));
-        var offer = release.version.isNewerThan(state.current) ? release : null;
+        final diskImageOnly = ref.read(updateDesktopDiskImageOnlyProvider);
+        var offer = release.version.isNewerThan(state.current) && (!diskImageOnly || release.diskImage != null)
+            ? release
+            : null;
+        if (offer != null) {
+          ref.read(insightsProvider.notifier).recordUpdate(InsightsUpdateStage.detected, offer.version.toString());
+        }
         final answer = _compare(state.latest, offer);
         final changed = answer == _Answer.changed;
         if (changed && (run != _run || state.busy)) {
@@ -390,6 +414,9 @@ class AppUpdateController extends Notifier<AppUpdateState> {
         );
         if (answer == _Answer.conflict) await _conflicted();
       case CheckFailed(:final failure):
+        if (state.latest == null) {
+          ref.read(insightsProvider.notifier).recordErrorCategory(InsightsErrorCategory.update);
+        }
         // A cached offer stays on screen; the check just couldn't refresh it.
         state = state.copyWith(
           check: state.hasUpdate ? UpdateCheckPhase.available : UpdateCheckPhase.unavailable,
@@ -490,6 +517,7 @@ class AppUpdateController extends Notifier<AppUpdateState> {
     final release = state.latest;
     final asset = state.asset;
     if (!ref.mounted || release == null || asset == null || state.busy) return;
+    ref.read(insightsProvider.notifier).recordUpdate(InsightsUpdateStage.clicked, release.version.toString());
     final run = ++_run;
     bool owns() => ref.mounted && run == _run;
     final cancel = _cancel = CancelToken();
@@ -603,6 +631,16 @@ class AppUpdateController extends Notifier<AppUpdateState> {
   Future<bool> installWithSystem() async {
     final apk = _apk;
     if (!ref.mounted || apk == null || state.busy || !apk.isFor(state) || !await apk.file.exists()) return false;
+    // The DMG is opened for dragging into Applications rather than installed
+    // in-app, so re-hash the bytes right before handing it over.
+    if (state.asset?.isDiskImage == true) {
+      final digest = await _digest(apk.file);
+      if (!ref.mounted) return false;
+      if (digest != apk.sha256 || !apk.isFor(state)) {
+        state = state.copyWith(task: UpdateTaskPhase.failed, problem: () => UpdateProblem.checksum);
+        return false;
+      }
+    }
     return _installer.openWithSystemInstaller(apk.file.path);
   }
 

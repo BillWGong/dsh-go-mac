@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
 import '../../state/android_features.dart';
+import '../../state/app_info.dart';
 import '../../usage/usage_stats.dart';
 import 'settings_widgets.dart';
 
@@ -33,18 +34,23 @@ class _UsageStatsSectionState extends ConsumerState<UsageStatsSection> {
     // Its report isn't in a shape the server takes yet: every day would be dropped.
     final os = ref.watch(operatingSystemProvider);
     final ohos = os == 'ohos';
+    // The Mac port is not protocol-compatible with the upstream collector
+    // (no Android SDK/ABI exists here). The switch and its stored preference
+    // stay, but nothing is sent until a compatible protocol is agreed.
+    final macPaused = AppInfo.isMacPort;
+    final locked = ohos || macPaused;
     return SettingsSection(
       title: l10n.usageStatsSection,
       footer: Text(switch (os) {
         'ohos' => l10n.harmonyUsageNotSent,
         'android' => l10n.usageStatsAndroidFooter,
-        _ => l10n.usageStatsFooter,
+        _ => macPaused ? l10n.usageStatsMacPaused : l10n.usageStatsFooter,
       }),
       children: [
         SettingsSwitchTile(
           spot: Spots.usageStats,
-          value: enabled && !ohos,
-          onChanged: ohos ? null : (on) => unawaited(ref.read(usageStatsProvider.notifier).setEnabled(on)),
+          value: enabled && !locked,
+          onChanged: locked ? null : (on) => unawaited(ref.read(usageStatsProvider.notifier).setEnabled(on)),
         ),
       ],
     );

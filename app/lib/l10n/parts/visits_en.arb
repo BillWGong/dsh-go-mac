@@ -36,15 +36,6 @@
       }
     }
   },
-  "visitStarsLine": "{stars} stars on GitHub",
-  "@visitStarsLine": {
-    "placeholders": {
-      "stars": {
-        "type": "int",
-        "format": "decimalPattern"
-      }
-    }
-  },
   "talkHeatPastYear": "Conversations this past year",
   "talkHeatTurnsUnit": "{count, plural, =1{turn} other{turns}}",
   "@talkHeatTurnsUnit": {

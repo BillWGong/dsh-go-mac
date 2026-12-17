@@ -26,9 +26,6 @@ class MacL10nZh extends L10nZh {
   String get hubAbout => '关于 DSH Go Mac';
 
   @override
-  String get starSettingsTitle => '给 DSH Go Mac 点个 star';
-
-  @override
   String get hubSettingsStorageTitle => '让 AI 访问这台 Mac 上的文件？';
 
   @override
@@ -258,9 +255,6 @@ class MacL10nEn extends L10nEn {
 
   @override
   String get hubAbout => 'About DSH Go Mac';
-
-  @override
-  String get starSettingsTitle => 'Star DSH Go Mac';
 
   @override
   String get hubSettingsStorageTitle => 'Let AI access files on this Mac?';

@@ -11,11 +11,10 @@ import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../state/app_info.dart';
 import '../../state/easter_egg_state.dart';
-import '../../state/star_prompt.dart' show starLinkOpenerProvider;
+import '../../links/link_opener.dart';
 import '../../state/update_state.dart';
 import '../shell/brand_mark.dart';
 import '../shell/page_frame.dart';
-import '../star/star_prompt_dialog.dart' show openStarProject;
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import '../update/update_tiles.dart';
@@ -50,13 +49,6 @@ class AboutPage extends ConsumerWidget {
               value: Text(version, style: AppType.tabular(theme.textTheme.bodyMedium!)),
             ),
             const AppUpdateTiles(),
-            SettingsTile(
-              key: const ValueKey('settings-star'),
-              spot: Spots.star,
-              onTap: () => unawaited(
-                openStarProject(ProviderScope.containerOf(context, listen: false), ScaffoldMessenger.maybeOf(context)),
-              ),
-            ),
             SettingsTile(
               spot: Spots.licenses,
               onTap: () => showLicensePage(
@@ -165,7 +157,7 @@ class AboutPage extends ConsumerWidget {
     final l10n = context.l10n;
     final messenger = ScaffoldMessenger.maybeOf(context);
     try {
-      if (await ref.read(starLinkOpenerProvider)(url)) return;
+      if (await ref.read(externalLinkOpenerProvider)(url)) return;
     } catch (_) {
       // As with the project's link, fall back to copying when no browser opens.
     }
@@ -220,10 +212,7 @@ class _AuthorKnockTileState extends ConsumerState<_AuthorKnockTile> {
       final notifier = ref.read(easterEggProvider.notifier);
       await notifier.ready;
       final signals = await notifier.readAmbientSignals();
-      notifier.unlockFromKnocks(
-        hasCompanion: signals.hasCompanion,
-        hasRemoteHost: signals.hasRemoteHost,
-      );
+      notifier.unlockFromKnocks(hasCompanion: signals.hasCompanion, hasRemoteHost: signals.hasRemoteHost);
       if (mounted) {
         await showEasterEggTicketDialog(context, ref);
       }
@@ -269,9 +258,7 @@ class _AuthorKnockTileState extends ConsumerState<_AuthorKnockTile> {
         l10n.easterEggKeepsakePill(egg.unlockedCount, total),
         key: const ValueKey('author-keepsake-pill'),
         style: AppType.tabular(
-          (theme.textTheme.bodyMedium ?? const TextStyle(fontSize: 14)).copyWith(
-            color: colors.textTertiary,
-          ),
+          (theme.textTheme.bodyMedium ?? const TextStyle(fontSize: 14)).copyWith(color: colors.textTertiary),
         ),
       );
     }

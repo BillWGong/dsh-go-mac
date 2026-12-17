@@ -19,21 +19,64 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../insights/insights_models.dart';
 import '../runtime/background_protection.dart';
+import '../state/app_info.dart';
 import '../runtime/runtime_bridge.dart';
 import 'official_dsh.dart';
 import 'official_proxy.dart';
 
+/// Redacts credentials from a log line before it can reach the log buffer,
+/// the event stream, failure reports or diagnostics. Handshake tokens and
+/// key/secret/password/bearer values never leave this function intact.
+String redactRuntimeLine(String line) {
+  var out = line.replaceAll(RegExp(r'token\s*=\s*[A-Za-z0-9._~+/=-]+', caseSensitive: false), 'token=<redacted>');
+  // Bearer first: the generic key=value rule below would consume the word
+  // "Bearer" as the value and leave the token behind.
+  out = out.replaceAll(RegExp(r'\bBearer\s+[A-Za-z0-9._~+/=-]+', caseSensitive: false), 'Bearer <redacted>');
+  out = out.replaceAllMapped(
+    RegExp(r'''\b(key|secret|password|passwd|authorization|api[_-]?key)\s*([:=])\s*[^\s"',;]+''', caseSensitive: false),
+    (match) => '${match[1]}=<redacted>',
+  );
+  return out;
+}
+
+/// Bounded single line entry for logs: redact first, then cap length so a
+/// pasted token can't be split into a recognizable prefix by truncation.
+String _safeLogLine(String line, {int maxChars = 2000}) {
+  final redacted = redactRuntimeLine(line);
+  if (redacted.length <= maxChars) return redacted;
+  return '${redacted.substring(0, maxChars)}…<truncated>';
+}
+
 /// macOS 上的一条本机引擎。
 class MacRuntimeBridge implements RuntimeBridge {
-  MacRuntimeBridge({String? appSupportPath, bool official = false})
-    : _appSupportOverride = appSupportPath,
-      _official = official; // ignore: prefer_initializing_formals
+  MacRuntimeBridge({
+    String? appSupportPath,
+    bool official = false,
+    @visibleForTesting Map<String, Object?>? manifestOverride,
+    @visibleForTesting File? archiveFileOverride,
+    @visibleForTesting
+    Future<Process> Function(List<String> argv, Map<String, String> env, String cwd)? processStarterOverride,
+    @visibleForTesting String? userHomeOverride,
+  }) : _appSupportOverride = appSupportPath,
+       _official = official, // ignore: prefer_initializing_formals
+       _manifestOverride = manifestOverride,
+       _archiveFileOverride = archiveFileOverride,
+       _processStarterOverride = processStarterOverride,
+       _userHomeOverride = userHomeOverride;
 
   final String? _appSupportOverride;
+  final Map<String, Object?>? _manifestOverride;
+  final File? _archiveFileOverride;
+  final Future<Process> Function(List<String> argv, Map<String, String> env, String cwd)? _processStarterOverride;
+  final String? _userHomeOverride;
+
+  String? get _userHome => _userHomeOverride ?? Platform.environment['HOME'];
 
   /// 用「正在运行的官方 DSH」而不是内置运行时。
   bool _official;
@@ -73,11 +116,28 @@ class MacRuntimeBridge implements RuntimeBridge {
   DateTime? _healthyAt;
   int _generation = 0;
 
+  static const int _maxLogLines = 500;
+  static const String _keepStagingPrefix = 'kept';
+
   Process? _process;
   int? _port;
   bool _stopping = false;
   bool _starting = false;
+  bool _installing = false;
+  bool _resetting = false;
   Timer? _healthTimer;
+
+  /// Lifecycle generation: bumped by stop/reset/install so an in-flight start
+  /// (or its readiness probe) notices it is stale and cleans itself up.
+  int _epoch = 0;
+  Completer<void>? _startAttempt;
+  Completer<void>? _exitHandled;
+  Future<void>? _stoppingFuture;
+
+  /// Managed skill installs: cancelled requests never commit.
+  final Set<String> _cancelledSkillRequests = <String>{};
+  final Map<String, Future<ManagedSkillInstallResponse>> _skillInstalls =
+      <String, Future<ManagedSkillInstallResponse>>{};
 
   /// 官方模式的手机连接代理（手机连它，它注入官方 cookie）。
   OfficialProxy? _phoneProxy;
@@ -257,9 +317,12 @@ class MacRuntimeBridge implements RuntimeBridge {
 
   void _log(String line, [String stream = 'stdout']) {
     if (line.isEmpty) return;
-    _logs.add(line);
-    if (_logs.length > 1000) _logs.removeRange(0, _logs.length - 1000);
-    _emit(RuntimeLogEvent(line, stream));
+    // Single choke point: everything stored, emitted or reported as a log is
+    // redacted and length-bounded here, before any consumer can see it.
+    final safe = _safeLogLine(line);
+    _logs.add(safe);
+    if (_logs.length > _maxLogLines) _logs.removeRange(0, _logs.length - _maxLogLines);
+    _emit(RuntimeLogEvent(safe, stream));
   }
 
   void _progress(String step, int done, int total) => _emit(RuntimeProgressEvent(step: step, done: done, total: total));
@@ -271,6 +334,13 @@ class MacRuntimeBridge implements RuntimeBridge {
 
   Future<Map<String, Object?>?> _loadManifest() async {
     if (_manifest != null) return _manifest;
+    if (_manifestOverride case final override?) {
+      _manifest = override;
+      _bundledVersion = (override['runtimeVersion'] as String?) ?? 'macos';
+      _dshVersion = override['dshVersion'] as String?;
+      _nodeVersion = override['nodeVersion'] as String?;
+      return _manifest;
+    }
     try {
       final raw = await rootBundle.loadString(_manifestAsset);
       final decoded = jsonDecode(raw);
@@ -352,138 +422,153 @@ class MacRuntimeBridge implements RuntimeBridge {
     if (_official) {
       throw PlatformException(code: 'official', message: '官方 DSH 由它自己管理，不需要安装运行环境。');
     }
-    if (_phase == RuntimePhase.installing) {
+    if (_installing || _resetting || _phase == RuntimePhase.installing) {
       throw PlatformException(code: 'install_busy');
     }
-    final manifest = await _loadManifest();
-    if (manifest == null) {
-      _phase = RuntimePhase.error;
-      _error = 'install failed: runtime manifest missing ($_manifestAsset)';
-      _emit();
-      throw PlatformException(code: 'install_failed', message: _error);
-    }
-    _phase = RuntimePhase.installing;
-    _error = null;
-    _emit();
-    final runtimeDir = await _runtimeDir();
-    final staging = Directory('${runtimeDir.path}.staging');
-    final backup = Directory('${runtimeDir.path}.old');
+    _installing = true;
+    _epoch += 1;
     try {
-      if (await staging.exists()) await staging.delete(recursive: true);
-      await staging.create(recursive: true);
-
-      final archive = File('${staging.path}/runtime.tar.gz');
-      await _materializeArchive(manifest, archive);
-      final expected = (manifest['archiveSha256'] as String?) ?? '';
-      if (expected.isNotEmpty) {
-        _log('[dsh-go] verifying runtime archive');
-        final digest = await sha256.bind(archive.openRead()).first;
-        if (digest.toString() != expected) {
-          throw StateError('archive checksum mismatch');
-        }
+      // Never swap the runtime directory under a live or starting engine.
+      if (_starting || _process != null) await stop();
+      final manifest = await _loadManifest();
+      if (manifest == null) {
+        _phase = RuntimePhase.error;
+        _error = 'install failed: runtime manifest missing ($_manifestAsset)';
+        _emit();
+        throw PlatformException(code: 'install_failed', message: _error);
       }
-
-      final unpack = Directory('${staging.path}/unpack');
-      await unpack.create(recursive: true);
-      final total = (manifest['uncompressedBytes'] as num?)?.toInt() ?? 0;
-      _progress('extract', 0, total);
-      final tar = await Process.start('/usr/bin/tar', <String>['-xzf', archive.path, '-C', unpack.path]);
-      tar.stdout.transform(utf8.decoder).listen((s) => _log(s, 'stdout'));
-      tar.stderr.transform(utf8.decoder).listen((s) => _log(s, 'stderr'));
-      Timer? poll;
-      if (total > 0) {
-        poll = Timer.periodic(const Duration(milliseconds: 400), (_) async {
-          try {
-            final du = await Process.run('/usr/bin/du', <String>['-sk', unpack.path]);
-            final kb = int.tryParse((du.stdout as String).trim().split(RegExp(r'\s+')).first) ?? 0;
-            _progress('extract', (kb * 1024).clamp(0, total), total);
-          } catch (_) {}
-        });
-      }
-      final code = await tar.exitCode;
-      poll?.cancel();
-      if (code != 0) throw StateError('tar exited with $code');
-
-      // tar 里有一个顶层目录 runtime/；把它挪成正式的 runtime/。
-      final root = Directory('${unpack.path}/runtime');
-      final source = await root.exists() ? root : unpack;
-
-      // A crash between moving the old runtime aside and installing the new
-      // one leaves only the backup. Put it back before doing anything else.
-      if (await backup.exists()) {
-        if (await runtimeDir.exists()) {
-          await backup.delete(recursive: true);
-        } else {
-          await _moveDirectory(backup, runtimeDir);
-        }
-      }
-      final hadRuntime = await runtimeDir.exists();
-      Directory? homeKeep;
-      if (hadRuntime) {
-        // Move the old runtime aside and delete it only after the new one is in place.
-        await _moveDirectory(runtimeDir, backup);
-        final oldHome = Directory('${backup.path}/home');
-        if (await oldHome.exists()) {
-          // Keep only home; the old node/dsh binaries are disposable.
-          // APFS clone keeps this nearly free.
-          homeKeep = Directory('${staging.path}/old-home');
-          await _cloneDirectory(oldHome, homeKeep);
-        }
-      }
-      await _moveDirectory(source, runtimeDir);
-      await _prepareCuaHelper(runtimeDir);
-
-      if (homeKeep != null) {
-        final newHome = Directory('${runtimeDir.path}/home');
-        if (await newHome.exists()) await newHome.delete(recursive: true);
-        await _moveDirectory(homeKeep, newHome);
-        _log('[dsh-go] kept the previous engine home');
-      }
-
-      // Put reset-kept UI, skills, plugins and settings back into .dsh.
-      final pending = Directory('${(await _supportDir()).path}/pending-keep');
-      if (await pending.exists()) {
-        if (dropKept) {
-          await pending.delete(recursive: true);
-        } else {
-          try {
-            final dshHome = Directory('${runtimeDir.path}/home/.dsh');
-            await dshHome.create(recursive: true);
-            await _copyDirectory(pending, dshHome);
-            await pending.delete(recursive: true);
-          } catch (error) {
-            throw StateError('keep: $error');
-          }
-        }
-      }
-
-      _progress('extract', total, total);
-      await _ensureRuntimeLayout(runtimeDir, manifest);
-      _installedVersion = _bundledVersion ?? (manifest['runtimeVersion'] as String?) ?? 'macos';
-      _dshVersion = manifest['dshVersion'] as String?;
-      _nodeVersion = manifest['nodeVersion'] as String?;
-      _phase = RuntimePhase.installed;
-      _safeState = SafeModeState.off;
-      _strikes = 0;
-      await _saveState();
+      _phase = RuntimePhase.installing;
+      _error = null;
       _emit();
-      _log('[dsh-go] runtime $_installedVersion installed');
-      try {
-        if (await backup.exists()) await backup.delete(recursive: true);
-      } catch (_) {}
-    } catch (error) {
-      // The new runtime did not install: remove the partial tree and restore the old one.
-      try {
-        if (await runtimeDir.exists()) await runtimeDir.delete(recursive: true);
-        if (await backup.exists()) await _moveDirectory(backup, runtimeDir);
-      } catch (_) {}
-      _phase = RuntimePhase.error;
-      _error = 'install failed: $error';
-      _emit();
+      final support = await _supportDir();
+      final runtimeDir = await _runtimeDir();
+      final staging = Directory('${runtimeDir.path}.staging');
+      final backup = Directory('${runtimeDir.path}.old');
+      var committed = false;
       try {
         if (await staging.exists()) await staging.delete(recursive: true);
-      } catch (_) {}
-      throw PlatformException(code: 'install_failed', message: '$error');
+        await staging.create(recursive: true);
+
+        final archive = File('${staging.path}/runtime.tar.gz');
+        await _materializeArchive(manifest, archive);
+        final expected = (manifest['archiveSha256'] as String?) ?? '';
+        if (expected.isNotEmpty) {
+          _log('[dsh-go] verifying runtime archive');
+          final digest = await sha256.bind(archive.openRead()).first;
+          if (digest.toString() != expected) {
+            throw StateError('archive checksum mismatch');
+          }
+        }
+
+        final unpack = Directory('${staging.path}/unpack');
+        await unpack.create(recursive: true);
+        final total = (manifest['uncompressedBytes'] as num?)?.toInt() ?? 0;
+        _progress('extract', 0, total);
+        final tar = await Process.start('/usr/bin/tar', <String>['-xzf', archive.path, '-C', unpack.path]);
+        tar.stdout.transform(utf8.decoder).listen((s) => _log(s, 'stdout'));
+        tar.stderr.transform(utf8.decoder).listen((s) => _log(s, 'stderr'));
+        Timer? poll;
+        if (total > 0) {
+          var scanning = false;
+          poll = Timer.periodic(const Duration(milliseconds: 400), (_) async {
+            // Single-flight: a slow `du` on a cold disk must not overlap itself.
+            if (scanning) return;
+            scanning = true;
+            try {
+              final du = await Process.run('/usr/bin/du', <String>['-sk', unpack.path]);
+              final kb = int.tryParse((du.stdout as String).trim().split(RegExp(r'\s+')).first) ?? 0;
+              _progress('extract', (kb * 1024).clamp(0, total), total);
+            } catch (_) {
+            } finally {
+              scanning = false;
+            }
+          });
+        }
+        final code = await tar.exitCode;
+        poll?.cancel();
+        if (code != 0) throw StateError('tar exited with $code');
+
+        // tar 里有一个顶层目录 runtime/；把它挪成正式的 runtime/。
+        final root = Directory('${unpack.path}/runtime');
+        final source = await root.exists() ? root : unpack;
+
+        // A crash between moving the old runtime aside and installing the new
+        // one leaves only the backup. Put it back before doing anything else.
+        if (await backup.exists() && !await runtimeDir.exists()) {
+          await _moveDirectory(backup, runtimeDir);
+        }
+        final hadRuntime = await runtimeDir.exists();
+        Directory? homeKeep;
+        if (hadRuntime) {
+          // Move the old runtime aside and delete it only after the new one is in place.
+          if (await backup.exists()) await backup.delete(recursive: true);
+          await _moveDirectory(runtimeDir, backup);
+          final oldHome = Directory('${backup.path}/home');
+          if (await oldHome.exists()) {
+            // Keep only home; the old node/dsh binaries are disposable.
+            // APFS clone keeps this nearly free.
+            homeKeep = Directory('${staging.path}/old-home');
+            await _cloneDirectory(oldHome, homeKeep);
+          }
+        }
+        await _moveDirectory(source, runtimeDir);
+        await _prepareCuaHelper(runtimeDir);
+
+        if (homeKeep != null) {
+          final newHome = Directory('${runtimeDir.path}/home');
+          if (await newHome.exists()) await newHome.delete(recursive: true);
+          await _moveDirectory(homeKeep, newHome);
+          _log('[dsh-go] kept the previous engine home');
+        }
+
+        _progress('extract', total, total);
+        await _ensureRuntimeLayout(runtimeDir, manifest);
+        // Everything the new runtime needs is in place: from here on a
+        // failure must not roll back the new tree or the kept data.
+        committed = true;
+        _installedVersion = _bundledVersion ?? (manifest['runtimeVersion'] as String?) ?? 'macos';
+        _dshVersion = manifest['dshVersion'] as String?;
+        _nodeVersion = manifest['nodeVersion'] as String?;
+        _phase = RuntimePhase.installed;
+        _safeState = SafeModeState.off;
+        _strikes = 0;
+        await _saveState();
+        _emit();
+        _log('[dsh-go] runtime $_installedVersion installed');
+
+        // Restore reset-kept data only after the new runtime is committed and
+        // saved. A restore failure keeps the journal + stash for retry and
+        // never rolls the new runtime back.
+        final keepError = await _restorePendingKeeps(support, runtimeDir, dropKept: dropKept);
+        try {
+          if (await backup.exists()) await backup.delete(recursive: true);
+        } catch (_) {}
+        if (keepError != null) {
+          InsightsErrorBus.report(InsightsErrorCategory.storage);
+          _notice('部分保留数据未能恢复，原数据已保留，稍后会重试。');
+          throw PlatformException(code: 'keep_failed', message: keepError);
+        }
+      } catch (error) {
+        if (committed) rethrow;
+        // The new runtime did not commit: remove the partial tree and restore the old one.
+        try {
+          if (await runtimeDir.exists()) await runtimeDir.delete(recursive: true);
+        } catch (_) {}
+        try {
+          if (await backup.exists() && !await runtimeDir.exists()) await _moveDirectory(backup, runtimeDir);
+        } catch (_) {}
+        await _syncInstalledFromDisk();
+        _phase = RuntimePhase.error;
+        _error = 'install failed: $error';
+        InsightsErrorBus.report(InsightsErrorCategory.storage);
+        _emit();
+        try {
+          if (await staging.exists()) await staging.delete(recursive: true);
+        } catch (_) {}
+        throw PlatformException(code: 'install_failed', message: '$error');
+      }
+    } finally {
+      _installing = false;
     }
   }
 
@@ -503,6 +588,11 @@ class MacRuntimeBridge implements RuntimeBridge {
   }
 
   Future<void> _materializeArchive(Map<String, Object?> manifest, File target) async {
+    if (_archiveFileOverride case final override?) {
+      await override.copy(target.path);
+      _log('[dsh-go] using test runtime archive');
+      return;
+    }
     // 优先用 App 里带的包；没有就看 manifest 有没有下载地址。
     final onDisk = await _bundledArchiveOnDisk();
     if (onDisk != null) {
@@ -600,23 +690,39 @@ class MacRuntimeBridge implements RuntimeBridge {
       _emitMap(_officialStatusMap(found));
       return;
     }
-    if (_starting || _process != null) return;
+    if (_starting || _process != null || _installing || _resetting) return;
     // 占位必须在第一个 await 之前：自动启动可能从 build 和 listener 各来一次。
     _starting = true;
-    await _loadInstalledState();
-    if (_installedVersion == null) {
+    final epoch = _epoch;
+    final attempt = _startAttempt = Completer<void>();
+    bool stale() => _epoch != epoch;
+    void cancelled() {
+      if (_process == null) _syncIdlePhase();
       _starting = false;
-      throw PlatformException(code: 'not_installed', message: 'runtime is not installed');
     }
-    if (mode != null) _mode = mode;
-    _phase = RuntimePhase.starting;
-    _error = null;
-    _failure = null;
-    _baseUrl = null;
-    _token = null;
-    _emit();
+
     try {
+      await _loadInstalledState();
+      if (stale()) {
+        cancelled();
+        return;
+      }
+      if (_installedVersion == null) {
+        _starting = false;
+        throw PlatformException(code: 'not_installed', message: 'runtime is not installed');
+      }
+      if (mode != null) _mode = mode;
+      _phase = RuntimePhase.starting;
+      _error = null;
+      _failure = null;
+      _baseUrl = null;
+      _token = null;
+      _emit();
       final manifest = await _loadManifest();
+      if (stale()) {
+        cancelled();
+        return;
+      }
       if (manifest == null) throw StateError('runtime manifest missing');
       final runtimeDir = await _runtimeDir();
       final home = await _homeDir();
@@ -624,10 +730,26 @@ class MacRuntimeBridge implements RuntimeBridge {
       // 覆盖层里写的是绝对路径：App 被移动、运行时被手工替换后，启动前都要重写，
       // 否则 dsh-app-boot 会因读不到 overlay 直接崩溃。
       await _ensureRuntimeLayout(runtimeDir, manifest);
+      if (stale()) {
+        cancelled();
+        return;
+      }
       // 上次退出没能收掉的引擎（崩溃、强制退出）不能占着端口。
       await _reapStale(runtimeDir);
+      if (stale()) {
+        cancelled();
+        return;
+      }
       await _ensureSupportSkill(await _dshHome());
+      if (stale()) {
+        cancelled();
+        return;
+      }
       final port = await _pickPort();
+      if (stale()) {
+        cancelled();
+        return;
+      }
       _port = port;
 
       final safe = _safeState != SafeModeState.off;
@@ -651,40 +773,110 @@ class MacRuntimeBridge implements RuntimeBridge {
         launchEnv['${entry.key}'] = value;
       }
       await Directory(launchEnv['TMPDIR']!).create(recursive: true);
-      await Process.run('/usr/bin/xattr', <String>['-dr', 'com.apple.quarantine', runtimeDir.path]);
+      // Stripping quarantine every launch walks the whole runtime tree; once
+      // per installed runtime version is enough.
+      await _stripQuarantineOnce(runtimeDir);
+      if (stale()) {
+        cancelled();
+        return;
+      }
 
       _log('[dsh-go] starting ${argv.join(' ')}');
-      final process = await Process.start(
-        argv.first,
-        argv.sublist(1),
-        environment: launchEnv,
-        workingDirectory: home.path,
-      );
+      if (stale()) {
+        cancelled();
+        return;
+      }
+      final process = _processStarterOverride != null
+          ? await _processStarterOverride(argv, launchEnv, home.path)
+          : await Process.start(argv.first, argv.sublist(1), environment: launchEnv, workingDirectory: home.path);
+      if (stale()) {
+        // Stop/reset/exit arrived while spawning: reclaim the late process so
+        // it can never become a duplicate or orphan.
+        await _reclaimLateProcess(process);
+        cancelled();
+        return;
+      }
       _process = process;
+      _stopping = false;
+      _exitHandled = Completer<void>();
       try {
         await File('${runtimeDir.path}/tmp/dsh-web.pid').writeAsString('${process.pid}');
       } catch (_) {}
       _starting = false;
-      _stopping = false;
 
       process.stdout.transform(utf8.decoder).transform(const LineSplitter()).listen((line) {
-        if (identical(_process, process)) _onLine(line, 'stdout');
+        if (identical(_process, process) && !stale()) _onLine(line, 'stdout', process, epoch);
       }, onError: (Object e) => _log('[dsh-go] stdout: $e', 'stderr'));
       process.stderr.transform(utf8.decoder).transform(const LineSplitter()).listen((line) {
-        if (identical(_process, process)) _onLine(line, 'stderr');
+        if (identical(_process, process) && !stale()) _onLine(line, 'stderr', process, epoch);
       }, onError: (Object e) => _log('[dsh-go] stderr: $e', 'stderr'));
       unawaited(
         process.exitCode.then((code) {
-          if (identical(_process, process)) _onExit(code);
+          if (identical(_process, process)) unawaited(_onExit(code, process));
         }),
       );
     } catch (error) {
+      if (stale()) {
+        cancelled();
+        return;
+      }
       _starting = false;
       _process = null;
       _phase = RuntimePhase.error;
       _error = 'start failed: $error';
+      InsightsErrorBus.report(InsightsErrorCategory.runtime);
       _emit();
       rethrow;
+    } finally {
+      if (identical(_startAttempt, attempt)) _startAttempt = null;
+      if (!attempt.isCompleted) attempt.complete();
+    }
+  }
+
+  /// Kills a process that finished spawning after its start attempt was
+  /// cancelled, and waits for it to actually exit.
+  Future<void> _reclaimLateProcess(Process process) async {
+    try {
+      process.kill(ProcessSignal.sigterm);
+      try {
+        await process.exitCode.timeout(const Duration(seconds: 2));
+      } on TimeoutException {
+        process.kill(ProcessSignal.sigkill);
+        try {
+          await process.exitCode.timeout(const Duration(seconds: 2));
+        } on TimeoutException {
+          _log('[dsh-go] cancelled launch pid ${process.pid} did not exit', 'stderr');
+        }
+      }
+      process.stdout.listen((_) {}, onError: (_) {});
+      process.stderr.listen((_) {}, onError: (_) {});
+    } catch (_) {
+      // Already gone.
+    }
+  }
+
+  void _syncIdlePhase() {
+    if (_process != null) return;
+    _baseUrl = null;
+    _token = null;
+    _phase = _installedVersion == null ? RuntimePhase.notInstalled : RuntimePhase.installed;
+    _emit();
+  }
+
+  Future<void> _stripQuarantineOnce(Directory runtimeDir) async {
+    final marker = File('${runtimeDir.path}/tmp/.quarantine-stripped');
+    final version = _installedVersion ?? 'unknown';
+    try {
+      if (await marker.exists() && (await marker.readAsString()).trim() == version) return;
+    } catch (_) {
+      // Fall through to stripping.
+    }
+    try {
+      await Process.run('/usr/bin/xattr', <String>['-dr', 'com.apple.quarantine', runtimeDir.path]);
+      await marker.parent.create(recursive: true);
+      await marker.writeAsString(version);
+    } catch (_) {
+      // Best effort: the next start tries again.
     }
   }
 
@@ -696,35 +888,45 @@ class MacRuntimeBridge implements RuntimeBridge {
     required bool safe,
   }) => expandMacLaunchArgs(manifest, runtimeDir: runtimeDir, home: home, port: port, safe: safe);
 
-  void _onLine(String line, String stream) {
-    _log(line, stream);
-    if (_token != null) return;
+  void _onLine(String line, String stream, Process process, int epoch) {
+    // Parse the handshake from the raw line, but log only the redacted form.
     final match = _tokenLine.firstMatch(line);
-    if (match == null) return;
+    _log(line, stream);
+    if (match == null || _token != null) return;
+    if (!identical(_process, process) || _epoch != epoch) return;
     _baseUrl = match.group(1);
     _token = match.group(2);
-    unawaited(_becameReady());
+    unawaited(_becameReady(process, epoch));
   }
 
-  Future<void> _becameReady() async {
+  Future<void> _becameReady(Process process, int epoch) async {
     final port = _port;
-    if (port == null) return;
+    final base = _baseUrl;
+    final token = _token;
+    if (port == null || base == null || token == null) return;
+    bool current() => identical(_process, process) && _epoch == epoch && !_stopping;
     // token 行意味着服务已经在监听；先把手机握手写好，别被后面的探活超时拖累。
     if (!_official) {
-      await _publishPhoneAttach(processId: _process!.pid, base: Uri.parse(_baseUrl!), token: _token!);
+      await _publishPhoneAttach(processId: process.pid, base: Uri.parse(base), token: token);
+      if (!current()) return;
     }
     await _writeDiagnostics();
+    if (!current()) return;
     for (var i = 0; i < 120; i++) {
+      if (!current()) return;
       try {
         final socket = await Socket.connect('127.0.0.1', port, timeout: const Duration(milliseconds: 500));
         socket.destroy();
+        if (!current()) return;
         _healthyAt = DateTime.now();
         _phase = RuntimePhase.running;
         _strikes = 0;
         if (_safeState == SafeModeState.probation) _safeState = SafeModeState.off;
         _emit();
         await _saveState();
+        if (!current()) return;
         await _writeDiagnostics();
+        if (!current()) return;
         _healthTimer?.cancel();
         _healthTimer = Timer(const Duration(milliseconds: _healthyMs), () {
           _log('[dsh-go] engine stayed healthy for ${_healthyMs ~/ 1000}s');
@@ -734,29 +936,38 @@ class MacRuntimeBridge implements RuntimeBridge {
         await Future<void>.delayed(const Duration(milliseconds: 250));
       }
     }
+    if (!current()) return;
     _log('[dsh-go] token seen but port $port never accepted connections', 'stderr');
     await _fail(kind: FailureKind.startupFailed, exitCode: 0, summary: 'engine did not listen');
   }
 
-  Future<void> _onExit(int code) async {
+  Future<void> _onExit(int code, Process process) async {
+    if (!identical(_process, process)) return;
     final expected = _stopping;
     _process = null;
     _healthTimer?.cancel();
     final upSeconds = _healthyAt == null ? null : DateTime.now().difference(_healthyAt!).inSeconds;
     _baseUrl = null;
     _token = null;
-    if (expected) {
-      _phase = RuntimePhase.installed;
-      _emit();
-      await _saveState();
-      return;
+    try {
+      if (expected) {
+        _stopping = false;
+        _phase = _installedVersion == null ? RuntimePhase.notInstalled : RuntimePhase.installed;
+        _emit();
+        await _saveState();
+        return;
+      }
+      _log('[dsh-go] engine exited ($code)', 'stderr');
+      final kind = switch (code) {
+        0 => FailureKind.killed,
+        _ => upSeconds != null && upSeconds < 120 ? FailureKind.crashedEarly : FailureKind.crashedLate,
+      };
+      await _fail(kind: kind, exitCode: code, summary: 'engine exited with $code', upSeconds: upSeconds);
+    } finally {
+      final handled = _exitHandled;
+      _exitHandled = null;
+      if (handled != null && !handled.isCompleted) handled.complete();
     }
-    _log('[dsh-go] engine exited ($code)', 'stderr');
-    final kind = switch (code) {
-      0 => FailureKind.killed,
-      _ => upSeconds != null && upSeconds < 120 ? FailureKind.crashedEarly : FailureKind.crashedLate,
-    };
-    await _fail(kind: kind, exitCode: code, summary: 'engine exited with $code', upSeconds: upSeconds);
   }
 
   Future<void> _fail({required FailureKind kind, required int exitCode, String? summary, int? upSeconds}) async {
@@ -773,6 +984,7 @@ class MacRuntimeBridge implements RuntimeBridge {
     _failure = failure;
     _phase = RuntimePhase.error;
     _error = 'engine failed: ${summary ?? kind.name}';
+    InsightsErrorBus.report(InsightsErrorCategory.runtime);
     if (!safeMode && kind.counts) {
       _strikes += 1;
       if (_safeState == SafeModeState.probation) {
@@ -790,29 +1002,84 @@ class MacRuntimeBridge implements RuntimeBridge {
   }
 
   @override
-  Future<void> stop() async {
+  Future<void> stop() {
     if (_official) {
       // 官方 DSH 由它自己的 App 管理，这里只是断开连接。
       _log('[dsh-go] official DSH keeps running; quit DeepSeek Harness to stop it');
-      return;
+      return Future<void>.value();
+    }
+    return _stoppingFuture ??= _stop().whenComplete(() => _stoppingFuture = null);
+  }
+
+  Future<void> _stop() async {
+    // Invalidate any in-flight start before waiting on it: a cancelled start
+    // observes the changed epoch after its next await and reclaims its process.
+    _epoch += 1;
+    final attempt = _startAttempt;
+    if (attempt != null) {
+      try {
+        await attempt.future.timeout(const Duration(seconds: 15));
+      } on TimeoutException {
+        // Start is wedged in native IO; the epoch check still discards its result.
+      }
     }
     final process = _process;
     if (process == null) {
-      if (_phase != RuntimePhase.notInstalled) _phase = RuntimePhase.installed;
-      _emit();
+      _stopping = false;
+      _syncIdlePhase();
+      await _saveState();
+      await _clearPidFile();
+      await _stopPhoneProxy();
+      await _clearPhoneAttach();
       return;
     }
     _stopping = true;
     _phase = RuntimePhase.stopping;
     _emit();
+    final exitHandled = _exitHandled;
     process.kill(ProcessSignal.sigterm);
+    var exited = false;
     try {
       await process.exitCode.timeout(const Duration(seconds: 8));
+      exited = true;
     } on TimeoutException {
       _log('[dsh-go] engine did not stop in 8s, killing it', 'stderr');
       process.kill(ProcessSignal.sigkill);
+      try {
+        await process.exitCode.timeout(const Duration(seconds: 4));
+        exited = true;
+      } on TimeoutException {
+        _log('[dsh-go] engine pid ${process.pid} still alive after SIGKILL', 'stderr');
+      }
     }
-    _stopping = false;
+    if (exited && exitHandled != null && !exitHandled.isCompleted) {
+      try {
+        await exitHandled.future.timeout(const Duration(seconds: 2));
+      } on TimeoutException {
+        // _onExit is still persisting state; don't hang stop forever.
+      }
+    }
+    if (_process != null && identical(_process, process)) {
+      if (exited) {
+        // The exit listener never ran (unexpected); settle the state ourselves.
+        _process = null;
+        _healthTimer?.cancel();
+        _baseUrl = null;
+        _token = null;
+        _stopping = false;
+        _phase = _installedVersion == null ? RuntimePhase.notInstalled : RuntimePhase.installed;
+        _emit();
+        await _saveState();
+      } else {
+        // Still alive: keep the reference so a new start cannot double-spawn.
+        _stopping = false;
+        _phase = RuntimePhase.error;
+        _error = 'engine did not exit';
+        _emit();
+      }
+    } else {
+      _stopping = false;
+    }
     await _clearPidFile();
     await _stopPhoneProxy();
     await _clearPhoneAttach();
@@ -854,7 +1121,7 @@ class MacRuntimeBridge implements RuntimeBridge {
   /// pid、启动时间、默认启动命令和带 token 的地址写进去——手机就不会再起第二个 DSH，
   /// 也不会碰到官方 DSH 的 `~/.dsh`。
   Future<void> _publishPhoneAttach({required int processId, required Uri base, required String token}) async {
-    final home = Platform.environment['HOME'];
+    final home = _userHome;
     if (home == null) return;
     try {
       final dir = Directory('$home/.dsh-app-remote');
@@ -875,7 +1142,8 @@ class MacRuntimeBridge implements RuntimeBridge {
     }
   }
 
-  /// 1.0.7：引擎起来后写一份脱敏诊断，供 AI（dsh-go-support 技能）排查。
+  /// 引擎起来后写一份脱敏诊断，供 AI（dsh-go-support 技能）排查。
+  /// 日志在进入缓冲区前已统一脱敏，这里再做一次防御性清洗。
   Future<void> _writeDiagnostics() async {
     try {
       final dshHome = await _dshHome();
@@ -886,16 +1154,11 @@ class MacRuntimeBridge implements RuntimeBridge {
       final tail = _logs.length > 60 ? _logs.sublist(_logs.length - 60) : List<String>.of(_logs);
       final archText = '${arch.stdout}'.trim();
       final modelText = '${model.stdout}'.trim();
-      String clean(String line) => line
-          .replaceAll(RegExp(r'token=[A-Za-z0-9._~-]+'), 'token=<redacted>')
-          .replaceAllMapped(
-            RegExp(r'(key|secret|password)=\S+', caseSensitive: false),
-            (match) => '${match[1]}=<redacted>',
-          );
+      final appVersion = AppInfo.version.split('+').first;
       final buffer = StringBuffer()
         ..writeln('# DSH Go Mac diagnostics')
         ..writeln()
-        ..writeln('- app: DSH Go Mac 1.0.7')
+        ..writeln('- app: DSH Go Mac $appVersion')
         ..writeln('- platform: macOS ${Platform.operatingSystemVersion}')
         ..writeln('- arch: $archText')
         ..writeln('- model: $modelText')
@@ -909,7 +1172,7 @@ class MacRuntimeBridge implements RuntimeBridge {
         ..writeln()
         ..writeln('## Log tail')
         ..writeln('```')
-        ..writeAll(tail.map(clean), '\n')
+        ..writeAll(tail.map(redactRuntimeLine), '\n')
         ..writeln()
         ..writeln('```');
       final file = File('${dir.path}/diagnostics.md');
@@ -976,7 +1239,7 @@ whenToUse: 用户在 DSH Go Mac 上遇到连接、引擎、手机连接或更新
   }
 
   Future<void> _clearPhoneAttach() async {
-    final home = Platform.environment['HOME'];
+    final home = _userHome;
     if (home == null) return;
     for (final name in <String>['web.pid', 'web.st']) {
       try {
@@ -1033,58 +1296,173 @@ whenToUse: 用户在 DSH Go Mac 上遇到连接、引擎、手机连接或更新
     await install();
   }
 
-  @override
-  Future<void> reset({ResetKeep keep = const ResetKeep()}) async {
-    await stop();
-    final runtimeDir = await _runtimeDir();
-    Directory? stash;
+  File _journalFile(Directory support) => File('${support.path}/reset-journal.json');
+
+  Future<Map<String, Object?>?> _readJournal(Directory support) async {
     try {
-      final home = Directory('${runtimeDir.path}/home/.dsh');
-      if (await home.exists() && (keep.uiAndSkills || keep.pluginsAndSettings)) {
-        stash = Directory('${(await _supportDir()).path}/kept');
-        if (await stash.exists()) await stash.delete(recursive: true);
-        await stash.create(recursive: true);
-        if (keep.uiAndSkills) {
-          for (final name in <String>['dsh-go', 'skills']) {
-            final from = Directory('${home.path}/$name');
-            if (await from.exists()) await _copyDirectory(from, Directory('${stash.path}/$name'));
-          }
-        }
-        if (keep.pluginsAndSettings) {
-          for (final name in <String>['cordis.patch.yml', '.env', 'plugins', 'package.json']) {
-            final from = File('${home.path}/$name');
-            final dir = Directory('${home.path}/$name');
-            if (await from.exists()) {
-              await File('${stash.path}/$name').writeAsBytes(await from.readAsBytes());
-            } else if (await dir.exists()) {
-              await _copyDirectory(dir, Directory('${stash.path}/$name'));
-            }
-          }
-        }
-      }
-      if (await runtimeDir.exists()) await runtimeDir.delete(recursive: true);
-      final staging = Directory('${runtimeDir.path}.staging');
-      if (await staging.exists()) await staging.delete(recursive: true);
-    } finally {
+      final file = _journalFile(support);
+      if (!await file.exists()) return null;
+      final decoded = jsonDecode(await file.readAsString());
+      return decoded is Map ? decoded.cast<String, Object?>() : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Atomic journal write (tmp + rename) so a crash leaves either the old or
+  /// the new recovery record, never a torn one.
+  Future<void> _writeJournal(Directory support, Map<String, Object?> journal) async {
+    final file = _journalFile(support);
+    final tmp = File('${file.path}.tmp');
+    await tmp.writeAsString(jsonEncode(journal), flush: true);
+    await tmp.rename(file.path);
+  }
+
+  Future<void> _deleteJournal(Directory support) async {
+    try {
+      final file = _journalFile(support);
+      if (await file.exists()) await file.delete();
+    } catch (_) {}
+  }
+
+  Future<void> _syncInstalledFromDisk() async {
+    final dir = await _runtimeDir();
+    final nodeBin = File('${dir.path}/node/bin/node');
+    if (!await nodeBin.exists()) {
       _installedVersion = null;
       _phase = RuntimePhase.notInstalled;
-      _baseUrl = null;
-      _token = null;
-      _failure = null;
-      _error = null;
-      _strikes = 0;
-      _safeState = SafeModeState.off;
-      await _saveState();
-      _emit();
+      return;
     }
-    if (stash != null && await stash.exists()) {
+    if (_installedVersion == null) {
       try {
-        // 放回去：先装好运行时，下一次 install 前恢复。
-        // reset 之后 App 会自动重装，这里把保留下来的东西挪到 support 下等 install 取。
-        final kept = Directory('${(await _supportDir()).path}/pending-keep');
-        if (await kept.exists()) await kept.delete(recursive: true);
-        await stash.rename(kept.path);
+        final file = await _stateFile();
+        if (await file.exists()) {
+          final decoded = jsonDecode(await file.readAsString());
+          if (decoded is Map) _installedVersion = decoded['installedVersion'] as String?;
+        }
       } catch (_) {}
+      _installedVersion ??= _bundledVersion;
+    }
+    _phase = _process != null ? RuntimePhase.running : RuntimePhase.installed;
+  }
+
+  /// Transactional reset: copy kept data to a new generation first, persist
+  /// the recovery journal, then remove the runtime. Any failure before the
+  /// journal is written leaves the runtime and state untouched.
+  @override
+  Future<void> reset({ResetKeep keep = const ResetKeep()}) async {
+    if (_installing || _resetting) throw PlatformException(code: 'reset_busy');
+    _resetting = true;
+    _epoch += 1;
+    try {
+      await stop();
+      final support = await _supportDir();
+      final runtimeDir = await _runtimeDir();
+      final journal = await _readJournal(support);
+      final keeps = <Map<String, Object?>>[
+        if (journal?['keeps'] is List)
+          for (final entry in journal!['keeps']! as List)
+            if (entry is Map) entry.cast<String, Object?>(),
+      ];
+      final home = Directory('${runtimeDir.path}/home/.dsh');
+      final wantKeep = await home.exists() && (keep.uiAndSkills || keep.pluginsAndSettings);
+      if (wantKeep) {
+        final gen = DateTime.now().toUtc().microsecondsSinceEpoch.toString();
+        final relDir = '$_keepStagingPrefix/$gen';
+        final stash = Directory('${support.path}/$relDir');
+        final tmp = Directory('${support.path}/$_keepStagingPrefix/.staging-$gen');
+        final items = <String>[];
+        try {
+          if (await tmp.exists()) await tmp.delete(recursive: true);
+          await tmp.create(recursive: true);
+          if (keep.uiAndSkills) {
+            for (final name in const <String>['dsh-go', 'skills']) {
+              final from = Directory('${home.path}/$name');
+              if (!await from.exists()) continue;
+              await _copyDirectory(from, Directory('${tmp.path}/$name'));
+              items.add(name);
+            }
+          }
+          if (keep.pluginsAndSettings) {
+            for (final name in const <String>['cordis.patch.yml', '.env', 'plugins', 'package.json']) {
+              final fromFile = File('${home.path}/$name');
+              final fromDir = Directory('${home.path}/$name');
+              if (await fromFile.exists()) {
+                final target = File('${tmp.path}/$name');
+                await target.parent.create(recursive: true);
+                await fromFile.copy(target.path);
+                items.add(name);
+              } else if (await fromDir.exists()) {
+                await _copyDirectory(fromDir, Directory('${tmp.path}/$name'));
+                items.add(name);
+              }
+            }
+          }
+          // Verify every copied top-level item landed in the staging tree.
+          for (final name in items) {
+            final ok = await File('${tmp.path}/$name').exists() || await Directory('${tmp.path}/$name').exists();
+            if (!ok) throw StateError('kept item missing: $name');
+          }
+          if (items.isNotEmpty) {
+            await Directory('${support.path}/$_keepStagingPrefix').create(recursive: true);
+            if (await stash.exists()) await stash.delete(recursive: true);
+            await tmp.rename(stash.path);
+            keeps.add({'gen': gen, 'dir': relDir, 'items': items});
+          } else {
+            await tmp.delete(recursive: true);
+          }
+        } catch (error) {
+          try {
+            if (await tmp.exists()) await tmp.delete(recursive: true);
+          } catch (_) {}
+          InsightsErrorBus.report(InsightsErrorCategory.storage);
+          // Nothing was moved or removed: the installed runtime stays valid.
+          throw PlatformException(code: 'reset_failed', message: 'keep failed: $error');
+        }
+      }
+      // Persisted recovery record comes before the destructive step.
+      if (keeps.isNotEmpty) {
+        await _writeJournal(support, {'v': 1, 'keeps': keeps, 'runtimeRemoved': false});
+      }
+      var runtimeGone = true;
+      try {
+        if (await runtimeDir.exists()) await runtimeDir.delete(recursive: true);
+      } catch (error) {
+        runtimeGone = !await runtimeDir.exists();
+        if (!runtimeGone) {
+          // The runtime is still (at least partially) on disk: reflect that
+          // truthfully instead of claiming notInstalled.
+          await _syncInstalledFromDisk();
+          await _saveState();
+          _emit();
+          InsightsErrorBus.report(InsightsErrorCategory.storage);
+          throw PlatformException(code: 'reset_failed', message: 'runtime: $error');
+        }
+      }
+      try {
+        final staging = Directory('${runtimeDir.path}.staging');
+        if (await staging.exists()) await staging.delete(recursive: true);
+      } catch (_) {}
+      if (runtimeGone) {
+        _installedVersion = null;
+        _phase = RuntimePhase.notInstalled;
+        _baseUrl = null;
+        _token = null;
+        _failure = null;
+        _error = null;
+        _strikes = 0;
+        _safeState = SafeModeState.off;
+        _safeReason = null;
+        await _saveState();
+        _emit();
+        if (keeps.isNotEmpty) {
+          await _writeJournal(support, {'v': 1, 'keeps': keeps, 'runtimeRemoved': true});
+        } else {
+          await _deleteJournal(support);
+        }
+      }
+    } finally {
+      _resetting = false;
     }
   }
 
@@ -1102,6 +1480,112 @@ whenToUse: 用户在 DSH Go Mac 上遇到连接、引擎、手机连接或更新
     await _copyDirectory(from, to);
   }
 
+  Future<void> _deleteKeepDir(Directory support, Map<String, Object?> entry) async {
+    final rel = '${entry['dir'] ?? ''}';
+    if (rel.isEmpty || rel.contains('..') || rel.startsWith('/')) return;
+    try {
+      final dir = Directory('${support.path}/$rel');
+      if (await dir.exists()) await dir.delete(recursive: true);
+    } catch (_) {}
+  }
+
+  /// Restores every pending kept generation into the new runtime's `.dsh`.
+  /// Each generation is copied into a staging dir, moved into place and only
+  /// then deleted; a failure leaves that generation and the journal intact.
+  Future<String?> _restorePendingKeeps(Directory support, Directory runtimeDir, {required bool dropKept}) async {
+    final journal = await _readJournal(support);
+    final keeps = <Map<String, Object?>>[
+      if (journal?['keeps'] is List)
+        for (final entry in journal!['keeps']! as List)
+          if (entry is Map) entry.cast<String, Object?>(),
+    ];
+    final referenced = keeps.map((e) => '${e['dir'] ?? ''}').toSet();
+    final legacy = Directory('${support.path}/pending-keep');
+    if (await legacy.exists() && !referenced.contains('pending-keep')) {
+      keeps.add({'gen': 'legacy', 'dir': 'pending-keep', 'items': const <String>[]});
+      referenced.add('pending-keep');
+    }
+    final keptRoot = Directory('${support.path}/$_keepStagingPrefix');
+    if (await keptRoot.exists()) {
+      try {
+        final dirs = await keptRoot.list().where((e) => e is Directory).cast<Directory>().toList();
+        dirs.sort((a, b) => a.path.compareTo(b.path));
+        for (final dir in dirs) {
+          final name = dir.path.split(Platform.pathSeparator).last;
+          if (name.startsWith('.staging-')) continue;
+          final rel = '$_keepStagingPrefix/$name';
+          if (referenced.contains(rel)) continue;
+          keeps.add({'gen': name, 'dir': rel, 'items': const <String>[]});
+          referenced.add(rel);
+        }
+      } catch (_) {}
+    }
+    if (keeps.isEmpty) {
+      await _deleteJournal(support);
+      return null;
+    }
+    keeps.sort((a, b) => '${a['gen']}'.compareTo('${b['gen']}'));
+    final dshHome = Directory('${runtimeDir.path}/home/.dsh');
+    final remaining = List<Map<String, Object?>>.of(keeps);
+    String? error;
+    for (final entry in keeps) {
+      if (dropKept) {
+        await _deleteKeepDir(support, entry);
+        remaining.remove(entry);
+        continue;
+      }
+      final rel = '${entry['dir'] ?? ''}';
+      if (rel.isEmpty || rel.contains('..') || rel.startsWith('/')) {
+        remaining.remove(entry);
+        continue;
+      }
+      final source = Directory('${support.path}/$rel');
+      if (!await source.exists()) {
+        remaining.remove(entry);
+        continue;
+      }
+      final tmp = Directory('${dshHome.path}/.restore-${entry['gen'] ?? 'x'}');
+      try {
+        await dshHome.create(recursive: true);
+        if (await tmp.exists()) await tmp.delete(recursive: true);
+        await tmp.create(recursive: true);
+        await _copyDirectory(source, tmp);
+        await for (final entity in tmp.list(followLinks: false)) {
+          final name = entity.path.split(Platform.pathSeparator).last;
+          final target = '${dshHome.path}/$name';
+          if (entity is Directory) {
+            final existingDir = Directory(target);
+            final existingFile = File(target);
+            if (await existingDir.exists())
+              await existingDir.delete(recursive: true);
+            else if (await existingFile.exists())
+              await existingFile.delete();
+            await entity.rename(target);
+          } else if (entity is File) {
+            final existingDir = Directory(target);
+            if (await existingDir.exists()) await existingDir.delete(recursive: true);
+            await entity.rename(target);
+          }
+        }
+        await tmp.delete(recursive: true);
+        await _deleteKeepDir(support, entry);
+        remaining.remove(entry);
+      } catch (e) {
+        error = '$e';
+        try {
+          if (await tmp.exists()) await tmp.delete(recursive: true);
+        } catch (_) {}
+        break;
+      }
+    }
+    if (remaining.isEmpty) {
+      await _deleteJournal(support);
+    } else {
+      await _writeJournal(support, {'v': 1, 'keeps': remaining, 'runtimeRemoved': true});
+    }
+    return error;
+  }
+
   @override
   Future<ManagedSkillInstallResponse> installManagedSkill({
     required String requestId,
@@ -1110,29 +1594,105 @@ whenToUse: 用户在 DSH Go Mac 上遇到连接、引擎、手机连接或更新
     required int? expectedGeneration,
     required String name,
     required Map<String, String> files,
+  }) {
+    final existing = _skillInstalls[requestId];
+    if (existing != null) return existing;
+    final future = _installManagedSkill(
+      requestId: requestId,
+      expectedToken: expectedToken,
+      expectedGeneration: expectedGeneration,
+      name: name,
+      files: files,
+    );
+    _skillInstalls[requestId] = future;
+    return future.whenComplete(() {
+      _skillInstalls.remove(requestId);
+      _cancelledSkillRequests.remove(requestId);
+    });
+  }
+
+  Future<ManagedSkillInstallResponse> _installManagedSkill({
+    required String requestId,
+    required String expectedToken,
+    required int? expectedGeneration,
+    required String name,
+    required Map<String, String> files,
   }) async {
-    if (expectedToken != 'macos') {
-      return const ManagedSkillInstallResponse(result: null, current: false, reason: 'stale');
-    }
+    const stale = ManagedSkillInstallResponse(result: null, current: false, reason: 'stale');
+    const cancelled = ManagedSkillInstallResponse(result: null, current: false, reason: 'cancelled');
+    const invalid = ManagedSkillInstallResponse(result: null, current: false, reason: 'invalid');
+    if (expectedToken != 'macos') return stale;
+    if (_cancelledSkillRequests.contains(requestId)) return cancelled;
+    if (expectedGeneration != null && expectedGeneration != _generation) return stale;
     final safe = name.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
-    if (safe.isEmpty) {
-      return const ManagedSkillInstallResponse(result: null, current: false, reason: 'invalid');
+    if (safe.isEmpty) return invalid;
+    bool cancelledNow() =>
+        _cancelledSkillRequests.contains(requestId) ||
+        (expectedGeneration != null && expectedGeneration != _generation);
+    final dshHome = await _dshHome();
+    final skillsDir = Directory('${dshHome.path}/skills');
+    final dir = Directory('${skillsDir.path}/$safe');
+    final nonce = requestId.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
+    final staged = Directory('${skillsDir.path}/.install-$safe-$nonce');
+    final backup = Directory('${skillsDir.path}/.backup-$safe-$nonce');
+    try {
+      if (cancelledNow()) return cancelled;
+      if (await staged.exists()) await staged.delete(recursive: true);
+      await staged.create(recursive: true);
+      for (final entry in files.entries) {
+        if (cancelledNow()) return cancelled;
+        final rel = entry.key.replaceAll('\\', '/');
+        final segments = rel.split('/');
+        if (rel.isEmpty || rel.startsWith('/') || segments.any((s) => s.isEmpty || s == '..' || s == '.')) {
+          return invalid;
+        }
+        final target = File('${staged.path}/$rel');
+        await target.parent.create(recursive: true);
+        await target.writeAsString(entry.value, flush: true);
+      }
+      if (cancelledNow()) return cancelled;
+      // Commit atomically: stage is complete, old copy moves aside first.
+      await skillsDir.create(recursive: true);
+      if (await backup.exists()) await backup.delete(recursive: true);
+      final hadOld = await dir.exists();
+      if (hadOld) await dir.rename(backup.path);
+      try {
+        await staged.rename(dir.path);
+      } catch (_) {
+        if (hadOld && await backup.exists() && !await dir.exists()) await backup.rename(dir.path);
+        rethrow;
+      }
+      if (cancelledNow()) {
+        // Cancel arrived during commit: roll back and report not current.
+        try {
+          await dir.delete(recursive: true);
+          if (hadOld && await backup.exists()) await backup.rename(dir.path);
+        } catch (_) {}
+        return cancelled;
+      }
+      try {
+        if (await backup.exists()) await backup.delete(recursive: true);
+      } catch (_) {}
+      _generation += 1;
+      await _saveState();
+      return ManagedSkillInstallResponse(result: dir.path, current: true);
+    } catch (_) {
+      return const ManagedSkillInstallResponse(result: null, current: false, reason: 'failed');
+    } finally {
+      try {
+        if (await staged.exists()) await staged.delete(recursive: true);
+      } catch (_) {}
     }
-    final dir = Directory('${(await _dshHome()).path}/skills/$safe');
-    await dir.create(recursive: true);
-    for (final entry in files.entries) {
-      final path = '${dir.path}/${entry.key}';
-      final target = File(path);
-      await target.parent.create(recursive: true);
-      await target.writeAsString(entry.value);
-    }
-    _generation += 1;
-    await _saveState();
-    return ManagedSkillInstallResponse(result: dir.path, current: true);
   }
 
   @override
-  Future<void> cancelManagedSkill(String requestId) async {}
+  Future<void> cancelManagedSkill(String requestId) async {
+    if (requestId.isEmpty) return;
+    _cancelledSkillRequests.add(requestId);
+    while (_cancelledSkillRequests.length > 64) {
+      _cancelledSkillRequests.remove(_cancelledSkillRequests.first);
+    }
+  }
 
   @override
   Future<LastKnownGood> lastKnownGood() async => const LastKnownGood.none();
@@ -1172,13 +1732,9 @@ whenToUse: 用户在 DSH Go Mac 上遇到连接、引擎、手机连接或更新
     // macOS 不需要 Android 的 workspace index 恢复路径。
   }
 
-  File _profileFile(Directory dshHome, String profile) =>
-      File('${dshHome.path}/profiles/$profile/package.json');
+  File _profileFile(Directory dshHome, String profile) => File('${dshHome.path}/profiles/$profile/package.json');
 
-  static const _coreBundles = <String>{
-    '@deepseek-ai/dsh-base',
-    '@deepseek-ai/dsh-web-app',
-  };
+  static const _coreBundles = <String>{'@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app'};
 
   @override
   Future<List<String>> thirdPartyPlugins() async {

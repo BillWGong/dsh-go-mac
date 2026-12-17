@@ -18,6 +18,7 @@ import '../share_code/profile_share_sheet.dart';
 import '../share_hosted/hosted_links_tile.dart';
 import '../shell/page_frame.dart';
 import 'credential_recovery_dialog.dart';
+import 'insights_section.dart';
 import 'settings_widgets.dart';
 import 'usage_stats_section.dart';
 
@@ -53,15 +54,16 @@ class PrivacyPage extends ConsumerWidget {
             ],
           ),
         const UsageStatsSection(),
+        const InsightsSection(),
         SettingsSection(
           title: l10n.phoneLocalOcrTitle,
           footer: Text('${l10n.phoneLocalOcrDisclosure}\n\n${l10n.phoneLocalOcrDetails}'),
           children: [
             ListTile(
               title: Text(l10n.phoneLocalOcrTitle),
-              onTap: () => unawaited(Navigator.of(context).push<void>(
-                MaterialPageRoute<void>(builder: (_) => const PhoneControlScreen()),
-              )),
+              onTap: () => unawaited(
+                Navigator.of(context).push<void>(MaterialPageRoute<void>(builder: (_) => const PhoneControlScreen())),
+              ),
             ),
           ],
         ),

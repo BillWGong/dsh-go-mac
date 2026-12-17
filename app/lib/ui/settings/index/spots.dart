@@ -1183,6 +1183,12 @@ abstract final class Spots {
     title: (l) => l.hubSettingsShareConfig,
     keywords: (l) => l.searchKwShareConfig,
   );
+  static final insightsToggle = SettingSpot(
+    'insights-toggle',
+    page: SettingsPageId.privacy,
+    title: (l) => l.insightsToggleTitle,
+    keywords: (l) => l.searchKwInsights,
+  );
   static final usageStats = SettingSpot(
     'usage-stats',
     page: SettingsPageId.privacy,
@@ -1336,12 +1342,6 @@ abstract final class Spots {
     title: (l) => l.updateAutoCheck,
     keywords: (l) => l.searchKwUpdateAuto,
   );
-  static final star = SettingSpot(
-    'star',
-    page: SettingsPageId.about,
-    title: (l) => l.starSettingsTitle,
-    keywords: (l) => l.searchKwStar,
-  );
   static final licenses = SettingSpot(
     'licenses',
     page: SettingsPageId.about,
@@ -1417,6 +1417,7 @@ final _rows = <SettingSpot>[
   Spots.notifySystem,
   Spots.shareConfig,
   Spots.usageStats,
+  Spots.insightsToggle,
   Spots.chatLogUpload,
   Spots.autoStart,
   Spots.autoSafe,
@@ -1437,6 +1438,5 @@ final _rows = <SettingSpot>[
   Spots.version,
   Spots.updateCheck,
   Spots.updateAuto,
-  Spots.star,
   Spots.licenses,
 ];

@@ -19,6 +19,8 @@ import '../agents/header_agents.dart' show HeaderBack;
 import '../engine/file_sharing_actions.dart';
 import '../engine/root_maintenance_banner.dart';
 import '../../feel/feel.dart';
+import '../../insights/insights_controller.dart';
+import '../../insights/insights_models.dart';
 import '../../l10n/l10n.dart';
 import '../../notify/chat_alerts.dart' show AlertKind, approvalText, questionText;
 import '../../runtime/local_footprint.dart' show RuntimeMissing;
@@ -526,7 +528,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
       client: () => mounted ? ref.read(activeConnectionProvider).value?.client : null,
       inputOwner: () => mounted ? ref.read(activeHostProvider) : null,
       onRecognized: () {
-        if (mounted) ref.read(usageStatsProvider.notifier).count(UsageCount.voice);
+        if (mounted) {
+          ref.read(usageStatsProvider.notifier).count(UsageCount.voice);
+          ref.read(insightsProvider.notifier).recordFeature(InsightsFeature.voice);
+        }
       },
     );
     // A download or deletion changes capabilities without replacing the host.
@@ -929,7 +934,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> with WidgetsBindingObse
     } else {
       ok = await _sendVersionPrompt(chat, sessionId, text, client, attachments: drafts, mode: mode);
       // A generation request, counted on top of its turn.
-      if (ok && generate != null && mounted) ref.read(usageStatsProvider.notifier).count(UsageCount.gen);
+      if (ok && generate != null && mounted) {
+        ref.read(usageStatsProvider.notifier).count(UsageCount.gen);
+        ref.read(insightsProvider.notifier).recordFeature(InsightsFeature.image);
+      }
     }
     // The send sound once it has really gone: not for a slash command, an @ pick, or a failed send.
     if (ok) Feel.cue(Cue.send);

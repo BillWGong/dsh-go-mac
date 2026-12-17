@@ -53,7 +53,6 @@
   "searchKwUpdateAuto": "auto update,updates",
   "searchKwHelp": "help,guide,ask ai,how to",
   "searchKwCommunity": "group,forum,feedback,chat group",
-  "searchKwStar": "github,star",
   "searchKwLicenses": "license,open source",
   "searchKwDarkMode": "dark,light,dark mode,night,theme,system,appearance",
   "searchKwAccent": "color,colour,accent,palette,wallpaper",
@@ -130,5 +129,6 @@
   "searchKwUsageStats": "statistics,stats,usage data,analytics,telemetry,anonymous,privacy,data",
   "searchKwQuickPanel": "swipe,left swipe,shortcuts,gesture,quick panel,quick access",
   "searchNeedsSlimShown": "Put away in Simple mode",
-  "searchKwSlimMode": "simple,simplify,hide,declutter,too many features,bloat,companion,room,tavern,pet,whale island,community,forum"
+  "searchKwSlimMode": "simple,simplify,hide,declutter,too many features,bloat,companion,room,tavern,pet,whale island,community,forum",
+  "searchKwInsights": "insights,analytics,telemetry,statistics,privacy,data"
 }

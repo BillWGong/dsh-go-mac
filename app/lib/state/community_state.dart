@@ -261,6 +261,7 @@ class CommunityController extends AsyncNotifier<CommunityState> {
   static const _feedKey = 'community.feed';
   static const _fetchedKey = 'community.fetchedAt';
   static const _sourceKey = 'community.source';
+  static const _attemptKey = 'community.attemptedAt';
 
   @override
   Future<CommunityState> build() async {
@@ -283,8 +284,13 @@ class CommunityController extends AsyncNotifier<CommunityState> {
       }
     }
     best = best.copyWith(fetchedAt: fetchedAt);
+    final attempted = prefs.getInt(_attemptKey);
+    final attemptedAt = attempted == null ? null : DateTime.fromMillisecondsSinceEpoch(attempted);
     final now = ref.read(communityClockProvider)();
-    final due = fetchedAt == null || now.isBefore(fetchedAt) || now.difference(fetchedAt) >= communityRefreshInterval;
+    // A failed refresh is also throttled: every launch must not re-run four
+    // dead sources back to back while the bundled copy is already on screen.
+    bool stale(DateTime? at) => at == null || now.isBefore(at) || now.difference(at) >= communityRefreshInterval;
+    final due = fetchedAt == null ? stale(attemptedAt) : stale(fetchedAt);
     if (due) Future.microtask(refresh);
     return best;
   }
@@ -303,6 +309,7 @@ class CommunityController extends AsyncNotifier<CommunityState> {
     if (i > 0) sources.insert(0, sources.removeAt(i));
 
     var next = current.copyWith(refreshing: false);
+    unawaited(prefs.setInt(_attemptKey, ref.read(communityClockProvider)().millisecondsSinceEpoch));
     for (final source in sources) {
       try {
         final response = await http.get(

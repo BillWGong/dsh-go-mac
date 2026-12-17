@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'insights/insights_controller.dart';
 import 'companion/companion_initiative_owner.dart' show companionInitiativeProvider;
 import 'companion/companion_always_on.dart' show companionAlwaysOnOwnerProvider;
 import 'companion/companion_residency.dart' show companionResidencyProvider;
@@ -23,7 +24,6 @@ import 'state/exec_host_bridge_state.dart' show execHostBridgeStatusProvider;
 import 'state/appearance_state.dart';
 import 'state/locale_state.dart';
 import 'state/notify_state.dart' show notifyChannelProvider;
-import 'state/star_prompt.dart' show starPromptGateProvider, starPromptProvider;
 import 'state/talk_days_state.dart' show talkDaysProvider;
 import 'state/tile_style_state.dart';
 import 'state/visit_days_state.dart' show visitDaysProvider;
@@ -89,10 +89,10 @@ class _DshAppState extends ConsumerState<DshApp> with WidgetsBindingObserver {
     // Anonymous usage statistics live as long as the app, in either 界面
     // (release builds: today is noted, and earlier days go out).
     ref.read(usageStatsProvider);
-    // 公测版: the star prompt counts time in front from launch, in either 界面.
-    if (ref.read(starPromptGateProvider)) ref.read(starPromptProvider);
     // 伙伴小屋: her invitation ledger is read now, so it is known before the room opens.
     ref.read(companionInitiativeProvider);
+    // DSH Insights: starts only if the person already joined (default off).
+    unawaited(ref.read(insightsProvider.notifier).start());
     WidgetsBinding.instance.addObserver(this);
   }
 
@@ -100,6 +100,15 @@ class _DshAppState extends ConsumerState<DshApp> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  /// Returning to the front counts as an active day for DSH Insights (only
+  /// when enrolled; otherwise a no-op).
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(ref.read(insightsProvider.notifier).appForeground());
+    }
   }
 
   /// 跟随系统: the system language changed while the app was open.
@@ -238,9 +247,7 @@ class _DshAppState extends ConsumerState<DshApp> with WidgetsBindingObserver {
       ref.watch(petOverlayBridgeProvider);
     }
     // 刷新率设置改动时告诉原生;setMode 对同一个值不做任何事。
-    unawaited(
-      RefreshRateService.instance.setMode(ref.watch(performancePrefsProvider.select((p) => p.refreshRate))),
-    );
+    unawaited(RefreshRateService.instance.setMode(ref.watch(performancePrefsProvider.select((p) => p.refreshRate))));
     final themeMode = ref.watch(uiThemeModeProvider.select((s) => s.value));
     final appearance = ref.watch(appearanceProvider);
     final waiting =

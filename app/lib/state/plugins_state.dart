@@ -10,6 +10,8 @@ import 'package:flutter/widgets.dart' show AppLifecycleListener, AppLifecycleSta
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../insights/insights_controller.dart';
+import '../insights/insights_models.dart';
 import '../l10n/l10n.dart';
 import '../runtime/runtime_state.dart';
 import '../share_code/share_net.dart';

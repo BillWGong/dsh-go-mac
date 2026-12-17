@@ -103,7 +103,7 @@ Future<T> _guard<T>(Ref ref, ForumApi api, Future<T> Function() read) async {
 final forumSiteProvider = FutureProvider<ForumSite>((ref) {
   final api = ref.watch(forumApiProvider);
   return _guard(ref, api, api.site);
-});
+}, retry: (_, _) => null);
 
 // ── Topic lists ──────────────────────────────────────────────────────────────
 
@@ -209,6 +209,7 @@ class ForumTopicsController extends AsyncNotifier<ForumTopicList> {
 
 final forumTopicsProvider = AsyncNotifierProvider.autoDispose.family<ForumTopicsController, ForumTopicList, ForumFeed>(
   ForumTopicsController.new,
+  retry: (_, _) => null,
 );
 
 // ── One topic ────────────────────────────────────────────────────────────────
@@ -323,6 +324,7 @@ class ForumTopicController extends AsyncNotifier<ForumTopicDetail> {
 
 final forumTopicProvider = AsyncNotifierProvider.autoDispose.family<ForumTopicController, ForumTopicDetail, int>(
   ForumTopicController.new,
+  retry: (_, _) => null,
 );
 
 // ── Notifications ────────────────────────────────────────────────────────────
@@ -436,6 +438,7 @@ class ForumNotificationsController extends AsyncNotifier<ForumNotifications> {
 
 final forumNotificationsProvider = AsyncNotifierProvider.autoDispose<ForumNotificationsController, ForumNotifications>(
   ForumNotificationsController.new,
+  retry: (_, _) => null,
 );
 
 // ── Search and people ────────────────────────────────────────────────────────
@@ -451,8 +454,9 @@ final forumSearchProvider = FutureProvider.autoDispose.family<ForumSearchResult,
   await Future.any([Future<void>.delayed(const Duration(milliseconds: 300)), cancelled.future]);
   if (cancelled.isCompleted) return const ForumSearchResult();
   return ref.read(forumApiProvider).search(term);
-});
+}, retry: (_, _) => null);
 
 final forumUserSummaryProvider = FutureProvider.autoDispose.family<ForumUserSummary, String>(
   (ref, username) => ref.watch(forumApiProvider).userSummary(username),
+  retry: (_, _) => null,
 );

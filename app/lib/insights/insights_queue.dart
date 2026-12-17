@@ -1,0 +1,257 @@
+// Daily aggregated local queue for DSH Insights: bounded, offline-first, and
+// typed. It only ever holds whitelisted enums and counts.
+
+import 'dart:convert';
+
+import 'insights_config.dart';
+import 'insights_models.dart';
+
+class InsightsQueuedEvent {
+  InsightsQueuedEvent({required this.type, required this.name, required this.version, required this.count});
+
+  final String type;
+  final String name;
+  final String version;
+  int count;
+
+  String get key => '$type:$name:$version';
+
+  Map<String, Object?> toJson() => {'t': type, 'n': name, 'v': version, 'c': count};
+
+  static InsightsQueuedEvent? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final type = raw['t'];
+    final name = raw['n'];
+    final version = raw['v'];
+    final count = raw['c'];
+    if (type is! String || name is! String || version is! String || count is! int || count < 1) return null;
+    if (type != 'model_use' && type != 'feature_use' && type != 'update_event' && type != 'stability') return null;
+    return InsightsQueuedEvent(type: type, name: name, version: version, count: count);
+  }
+}
+
+class InsightsDay {
+  InsightsDay({
+    required this.day,
+    required this.version,
+    required this.active,
+    required this.macos,
+    required this.arch,
+    Map<String, InsightsQueuedEvent>? events,
+    this.dirty = true,
+  }) : events = events ?? <String, InsightsQueuedEvent>{};
+
+  final String day;
+  String version;
+  bool active;
+  String macos;
+  String arch;
+  final Map<String, InsightsQueuedEvent> events;
+  bool dirty;
+
+  Map<String, Object?> toJson() => {
+    'version': version,
+    'active': active,
+    'macos': macos,
+    'arch': arch,
+    'dirty': dirty,
+    'events': {for (final entry in events.entries) entry.key: entry.value.toJson()},
+  };
+
+  static InsightsDay? fromJson(String day, Object? raw) {
+    if (raw is! Map) return null;
+    final version = raw['version'];
+    final macos = raw['macos'];
+    final arch = raw['arch'];
+    if (version is! String || macos is! String || arch is! String) return null;
+    if (arch != 'arm64' && arch != 'x64' && arch != 'unknown') return null;
+    final events = <String, InsightsQueuedEvent>{};
+    if (raw['events'] case final Map<Object?, Object?> map) {
+      for (final value in map.values) {
+        final event = InsightsQueuedEvent.fromJson(value);
+        if (event != null) events[event.key] = event;
+      }
+    }
+    return InsightsDay(
+      day: day,
+      version: version,
+      active: raw['active'] == true,
+      macos: macos,
+      arch: arch,
+      events: events,
+      dirty: raw['dirty'] != false,
+    );
+  }
+}
+
+class InsightsQueue {
+  InsightsQueue();
+
+  /// How many UTC days stay queued while offline; the oldest drop first.
+  static const int maxDays = 14;
+
+  /// Upper bound per day on distinct event keys.
+  static const int maxEventsPerDay = 96;
+
+  final Map<String, InsightsDay> days = <String, InsightsDay>{};
+
+  /// Failure/backoff bookkeeping persists with the queue.
+  DateTime? lastAttemptAt;
+  int failures = 0;
+
+  bool get isEmpty => days.isEmpty;
+
+  int get eventCount => days.values.fold(0, (sum, d) => sum + d.events.length);
+
+  List<String> dirtyDays() {
+    final list = days.values.where((d) => d.dirty).map((d) => d.day).toList()..sort();
+    return list;
+  }
+
+  InsightsDay _day(String day, String appVersion, String macos, String arch) {
+    final existing = days[day];
+    if (existing != null) return existing;
+    final created = InsightsDay(day: day, version: appVersion, active: false, macos: macos, arch: arch);
+    days[day] = created;
+    return created;
+  }
+
+  void recordActive({
+    required String day,
+    required String version,
+    required String macos,
+    required String arch,
+  }) {
+    final entry = _day(day, version, macos, arch);
+    final changed = !entry.active || entry.version != version || entry.macos != macos || entry.arch != arch;
+    entry
+      ..version = version
+      ..macos = macos
+      ..arch = arch
+      ..active = true;
+    if (changed) entry.dirty = true;
+  }
+
+  void _addEvent(String day, String appVersion, String type, String name, String version, {int count = 1}) {
+    final entry = _day(day, appVersion, '0', 'unknown');
+    if (entry.events.length >= maxEventsPerDay && !entry.events.containsKey('$type:$name:$version')) return;
+    final key = '$type:$name:$version';
+    final existing = entry.events[key];
+    if (existing == null) {
+      entry.events[key] = InsightsQueuedEvent(type: type, name: name, version: version, count: count);
+    } else {
+      existing.count += count;
+    }
+    entry.dirty = true;
+  }
+
+  void recordModel(String day, String appVersion, String category) {
+    _addEvent(day, appVersion, 'model_use', category, '');
+  }
+
+  void recordFeature(String day, String appVersion, InsightsFeature feature, {int count = 1}) {
+    _addEvent(day, appVersion, 'feature_use', feature.name, '', count: count);
+  }
+
+  void recordUpdate(String day, String appVersion, InsightsUpdateStage stage, String targetVersion) {
+    _addEvent(day, appVersion, 'update_event', stage.wire, targetVersion);
+  }
+
+  void recordStability(String day, String appVersion, InsightsErrorCategory category, {int count = 1}) {
+    _addEvent(day, appVersion, 'stability', category.wire, appVersion, count: count);
+  }
+
+  void recordStabilityName(String day, String appVersion, String name, {int count = 1}) {
+    _addEvent(day, appVersion, 'stability', name, appVersion, count: count);
+  }
+
+  /// Drops days older than [today] minus [maxDays] - 1; keeps order stable.
+  void prune(String today) {
+    final cutoff = _dayOffset(today, -(maxDays - 1));
+    days.removeWhere((day, _) => day.compareTo(cutoff) < 0);
+  }
+
+  void markSent(String day) {
+    final entry = days[day];
+    if (entry != null) entry.dirty = false;
+  }
+
+  /// Builds the exact wire payload for one day (see services/insights/src/schema.ts).
+  Map<String, Object?> batchFor(
+    String day, {
+    required String installId,
+    required String deleteToken,
+    required String appVersion,
+    required String privacyVersion,
+  }) {
+    final entry = days[day]!;
+    final events = <Map<String, Object?>>[
+      for (final event in entry.events.values)
+        {
+          'key': event.key,
+          'day': day,
+          'type': event.type,
+          'name': event.name,
+          if (event.count > 1) 'count': event.count,
+          if (event.version.isNotEmpty) 'version': event.version,
+        },
+    ];
+    return {
+      'schema': insightsSchemaVersion,
+      'client': insightsClientId,
+      'appVersion': appVersion,
+      'installId': installId,
+      'deleteToken': deleteToken,
+      'privacyVersion': privacyVersion,
+      if (entry.active)
+        'active': {'day': day, 'version': entry.version, 'macos': entry.macos, 'arch': entry.arch},
+      if (events.isNotEmpty) 'events': events,
+    };
+  }
+
+  String encode() => jsonEncode({
+    'days': {for (final entry in days.entries) entry.key: entry.value.toJson()},
+    'lastAttemptAt': lastAttemptAt?.millisecondsSinceEpoch,
+    'failures': failures,
+  });
+
+  static InsightsQueue decode(String? raw) {
+    final queue = InsightsQueue();
+    if (raw == null || raw.isEmpty) return queue;
+    try {
+      final json = jsonDecode(raw);
+      if (json is! Map) return queue;
+      if (json['lastAttemptAt'] case final int ms) {
+        queue.lastAttemptAt = DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true);
+      }
+      if (json['failures'] case final int count when count >= 0) queue.failures = count;
+      if (json['days'] case final Map<Object?, Object?> map) {
+        for (final entry in map.entries) {
+          final day = entry.key;
+          if (day is! String || !RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(day)) continue;
+          final parsed = InsightsDay.fromJson(day, entry.value);
+          if (parsed != null) queue.days[day] = parsed;
+        }
+      }
+      // Keep only the newest maxDays days if a corrupt/old file carries more.
+      final keys = queue.days.keys.toList()..sort();
+      while (keys.length > maxDays) {
+        queue.days.remove(keys.removeAt(0));
+      }
+    } catch (_) {
+      return InsightsQueue();
+    }
+    return queue;
+  }
+
+  static String _dayOffset(String day, int delta) {
+    final date = DateTime.parse('${day}T00:00:00Z').add(Duration(days: delta));
+    return '${date.year.toString().padLeft(4, '0')}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+  }
+}
+
+/// UTC calendar day (`YYYY-MM-DD`), the only day format Insights uses.
+String insightsUtcDay(DateTime now) {
+  final utc = now.toUtc();
+  return '${utc.year.toString().padLeft(4, '0')}-${utc.month.toString().padLeft(2, '0')}-${utc.day.toString().padLeft(2, '0')}';
+}

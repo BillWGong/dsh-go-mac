@@ -12786,123 +12786,12 @@ class L10nEn extends L10n {
       'Clue: Star DSH Go on GitHub and verify on the About page to forge this gilded medal';
 
   @override
-  String get stargazerInviteEyebrow => 'STARGAZER · KEEPSAKE MEDAL';
-
-  @override
-  String get stargazerInviteTitle => 'Stargazer Pixel Tag';
-
-  @override
-  String get stargazerInviteBody => 'Star on GitHub to inlay the gold star & stamp the back';
-
-  @override
-  String get stargazerInviteAction => 'Inspect';
-
-  @override
-  String get stargazerPlaqueEyebrow => 'STARGAZER TAG';
-
-  @override
-  String get stargazerPlaqueTitle => 'Tap to inspect in 3D';
-
-  @override
-  String get stargazerTiltHint => 'Drag 360° to inspect · Flip to view back stamp';
-
-  @override
-  String get stargazerSheetTitle => 'Inspect Tag';
-
-  @override
-  String get stargazerInspectFront => 'Front';
-
-  @override
-  String get stargazerInspectBack => 'Back';
-
-  @override
-  String get stargazerInspectZoom => 'Macro';
-
-  @override
-  String get stargazerSheetLead =>
-      'Every GitHub Star is a beacon guiding this little flying fish farther out to sea. Verify with read-only zero-scope GitHub access to engrave your handle forever.';
-
-  @override
-  String get stargazerSignInTitle => 'Connect GitHub to verify Star';
-
-  @override
-  String get stargazerSignInLead => 'Reads only your public profile and public star status (no repo or write scopes).';
-
-  @override
-  String stargazerVerifySignedIn(String login) {
-    return 'Verify @$login & forge medal';
-  }
-
-  @override
-  String get stargazerConnectAndVerify => 'Connect GitHub & verify';
-
-  @override
-  String get stargazerOpenRepo => 'Star DSH Go on GitHub';
-
-  @override
-  String stargazerChecking(String login) {
-    return 'Checking GitHub star status for @$login…';
-  }
-
-  @override
-  String stargazerNotYetStarred(String login) {
-    return 'Connected as @$login, but no star found on the repo yet. Star the repo below, then tap Verify again to forge your medal!';
-  }
-
-  @override
-  String get stargazerVerifyAgain => 'Starred it — verify again';
-
-  @override
-  String get stargazerNetworkError => 'Couldn\'t reach GitHub right now. Please try again in a moment.';
-
-  @override
-  String get stargazerUnconfigured => 'GitHub sign-in isn\'t configured in this build.';
-
-  @override
-  String get stargazerForgedTitle => 'Your Gilded Star Medal is forged';
-
-  @override
-  String get stargazerForgedBody =>
-      'Displayed permanently on About and in your Keepsake Box—and someone in the Companion Cabin has a thank-you waiting for you.';
-
-  @override
-  String get stargazerEngravedAccount => 'Engraved for';
-
-  @override
-  String get stargazerEngravedDate => 'Starred on';
-
-  @override
-  String get stargazerSwitchAccount => 'Switch GitHub account';
-
-  @override
-  String get whaleIslandTitle => 'Whale Island · 3D Cabin';
-
-  @override
   String whaleIslandNumberedTitle(int serialNo) {
     return 'Whale Island #$serialNo';
   }
 
   @override
   String get whaleIslandCardLitPendingSubtitle => 'The warm lamp is lit · Sync your global island number';
-
-  @override
-  String get whaleIslandOneTapStarCta => 'Star on GitHub & claim your island';
-
-  @override
-  String whaleIslandVerifyNowSignedIn(String login) {
-    return 'Already starred? Verify @$login';
-  }
-
-  @override
-  String get whaleIslandVerifyNowConnect => 'Already starred? Connect GitHub to claim';
-
-  @override
-  String get whaleIslandReturnGuideSignedIn =>
-      'Return here after starring—we\'ll verify and engrave your number automatically';
-
-  @override
-  String get whaleIslandReturnGuideSignIn =>
-      'Once you\'ve starred, connect GitHub in one step to claim your unique number';
 
   @override
   String whaleIslandDaysTogether(int days) {
@@ -12937,24 +12826,10 @@ class L10nEn extends L10n {
   String get whaleIslandSyncNumber => 'Sync island number';
 
   @override
-  String get whaleIslandSyncingNumber => 'Claiming your global island number…';
-
-  @override
-  String get whaleIslandClaimSyncError =>
-      'Your Star is verified! Couldn\'t reach the island registry right now—tap Sync island number anytime to claim your sequential number.';
-
-  @override
-  String get whaleIslandClaimUnauthorized =>
-      'Your GitHub sign-in expired. Reconnect GitHub to sync your island number.';
-
-  @override
   String get whaleIslandStageLoading => 'Lighting the 3D cabin lamp…';
 
   @override
   String get whaleIslandStageUnavailable => 'Couldn\'t load the 3D Whale Island scene right now. Please try again.';
-
-  @override
-  String get whaleIslandZeroScopeNote => 'Zero write scope · Checks public star status only';
 
   @override
   String whaleIslandUnlockCelebration(int serialNo) {
@@ -12962,15 +12837,10 @@ class L10nEn extends L10n {
   }
 
   @override
-  String whaleIslandStatsScarcity(int claimed, String nextSerial) {
-    return '$claimed stargazers settled · Next NO. $nextSerial';
-  }
-
-  @override
   String get whaleIslandSettingsEntryTitle => 'Whale Island · 3D Diorama';
 
   @override
-  String get whaleIslandSettingsEntryUnlit => 'Star to claim your own number';
+  String get whaleIslandSettingsEntryUnlit => 'Your 3D cabin';
 
   @override
   String get whaleIslandEntryValueUnlit => 'Star to claim';
@@ -12979,15 +12849,6 @@ class L10nEn extends L10n {
   String whaleIslandSettingsEntryLit(int serial) {
     return 'Island #$serial · Enter 360° diorama';
   }
-
-  @override
-  String get whaleIslandStarPromptCardTitle => 'Star to claim your unique numbered 3D diorama';
-
-  @override
-  String get whaleIslandStarPromptCardSub => '829,440 unique rooms · Embossed serial nameplate';
-
-  @override
-  String get whaleIslandStarPromptPreviewBtn => 'Preview 3D';
 
   @override
   String get whaleIslandPosterBtn => 'Card';
@@ -13034,6 +12895,104 @@ class L10nEn extends L10n {
 
   @override
   String get whaleIslandCardVerseSakuraLoft => 'The tea half cold,\nthe blossoms still falling.';
+
+  @override
+  String get insightsSection => 'DSH Insights analytics';
+
+  @override
+  String get insightsFooter =>
+      'A separate, opt-in product analytics pipeline, fully independent from the upstream usage statistics above (own consent, install ID, queue and server). It only measures authorized installs: feature usage, version, platform, coarse region, model category, update funnel and standardized error categories. It never collects chats, prompts, replies, code, file paths, commands, keys, serial numbers or raw logs. Counts describe authorized installs, not natural persons.';
+
+  @override
+  String get insightsStatusUndecided => 'Off';
+
+  @override
+  String get insightsStatusGranted => 'On';
+
+  @override
+  String get insightsStatusDenied => 'Declined';
+
+  @override
+  String get insightsToggleTitle => 'Join DSH Insights';
+
+  @override
+  String get insightsToggleSubtitle => 'Off by default. Nothing is collected or sent until you join.';
+
+  @override
+  String get insightsToggleOnSubtitle =>
+      'Anonymous analytics for authorized installs. You can revoke anytime and clear the queue.';
+
+  @override
+  String get insightsToggleDeniedSubtitle => 'Declined; no Insights data is collected or sent.';
+
+  @override
+  String get insightsViewData => 'View local queued data';
+
+  @override
+  String get insightsViewDataSubtitle => 'Shows metric categories and counts only, never conversation content';
+
+  @override
+  String get insightsDataTitle => 'Local queued Insights data';
+
+  @override
+  String get insightsDataEmpty => 'Nothing is queued locally.';
+
+  @override
+  String get insightsKindActive => 'Active';
+
+  @override
+  String get insightsKindModel => 'Model category';
+
+  @override
+  String get insightsKindFeature => 'Feature usage';
+
+  @override
+  String get insightsKindUpdate => 'Update event';
+
+  @override
+  String get insightsKindStability => 'Stability';
+
+  @override
+  String get insightsDelete => 'Delete my data';
+
+  @override
+  String get insightsDeleteSubtitle =>
+      'Erase server-side stats with the independent delete credential and destroy the local ID';
+
+  @override
+  String get insightsDeleteConfirmTitle => 'Delete DSH Insights data?';
+
+  @override
+  String get insightsDeleteConfirmBody =>
+      'This erases the stats uploaded for this install and the local ID. You would need to opt in again to resume reporting. This cannot be undone.';
+
+  @override
+  String get insightsDeletePending => 'Delete request incomplete; tap to retry';
+
+  @override
+  String get insightsDeleteFailed => 'Delete failed; check your connection and retry';
+
+  @override
+  String insightsPrivacyVersion(String version) {
+    return 'Privacy notice version $version';
+  }
+
+  @override
+  String insightsLastSent(String time) {
+    return 'Last sent: $time';
+  }
+
+  @override
+  String get insightsNeverSent => 'Not sent yet';
+
+  @override
+  String insightsPendingCount(int days, int events) {
+    return 'Queued locally: $days days · $events metrics';
+  }
+
+  @override
+  String get usageStatsMacPaused =>
+      'The Mac port is not protocol-compatible with upstream usage statistics, so sending is paused. Your existing switch preference is kept here, is not merged with DSH Insights, and sending will only resume after the recipient and data scope are explained again.';
 
   @override
   String get iosSaveToFiles => 'Save to Files';
@@ -23116,9 +23075,6 @@ class L10nEn extends L10n {
   String get searchKwCommunity => 'group,forum,feedback,chat group';
 
   @override
-  String get searchKwStar => 'github,star';
-
-  @override
   String get searchKwLicenses => 'license,open source';
 
   @override
@@ -23332,6 +23288,9 @@ class L10nEn extends L10n {
   @override
   String get searchKwSlimMode =>
       'simple,simplify,hide,declutter,too many features,bloat,companion,room,tavern,pet,whale island,community,forum';
+
+  @override
+  String get searchKwInsights => 'insights,analytics,telemetry,statistics,privacy,data';
 
   @override
   String get selfUpdateTransport => 'Installation route';
@@ -25712,76 +25671,6 @@ class L10nEn extends L10n {
 
   @override
   String get speechInsecure => 'Service URL isn\'t HTTPS—won\'t send your key.';
-
-  @override
-  String starPromptTitle(int hours) {
-    String _temp0 = intl.Intl.pluralLogic(
-      hours,
-      locale: localeName,
-      other: 'I’ve kept you company in DSH Go for $hours hours now~',
-      one: 'I’ve kept you company in DSH Go for an hour now~',
-      zero: 'I’ve kept you company in DSH Go for half an hour now~',
-    );
-    return '$_temp0';
-  }
-
-  @override
-  String get starPromptBody =>
-      'DSH Go is free and open source. If it’s made your phone a little nicer to use, please give it a Star — it means so much to this little whale!';
-
-  @override
-  String get starPromptPlea => 'Pretty please~ It really matters!!';
-
-  @override
-  String get starPromptBody2 =>
-      'Looks like you like it here! A Star takes a few seconds, helps more people find DSH Go, and keeps this little whale going!';
-
-  @override
-  String get starPromptPlea2 => 'Just one star from you~';
-
-  @override
-  String get starPromptBody3 =>
-      'DSH Go is free, with no ads — Stars are how more people get to see it. If it’s helped you, would you give this little whale a star?';
-
-  @override
-  String get starPromptPlea3 => 'Waiting here with hopeful eyes~';
-
-  @override
-  String get starPromptBody4 =>
-      'I’ve been here all along. If DSH Go is something you open every day now, a Star is the best thank-you its author could get.';
-
-  @override
-  String get starPromptPlea4 => 'Pretty please, just one tap~';
-
-  @override
-  String get starPromptBody5 =>
-      'This is the last time I’ll ask. Star or not, I’ll keep you company all the same. But if you’d like, a Star would make this little whale very happy!';
-
-  @override
-  String get starPromptPlea5 => 'Last time, pretty please!';
-
-  @override
-  String get starPromptStar => 'Star it on GitHub';
-
-  @override
-  String get starPromptDone => 'Already starred';
-
-  @override
-  String get starPromptLater => 'Maybe later';
-
-  @override
-  String get starSettingsTitle => 'Star DSH Go on GitHub';
-
-  @override
-  String get starMonthTitle => 'DSH Go is one month old⁠~';
-
-  @override
-  String get starMonthBody =>
-      'In its first month of public beta, DSH Go shipped 20+ releases and loads of new features, and it’s still free and open source. The more Stars, the more people find it — on its one-month birthday, would you give it one?';
-
-  @override
-  String get starMonthPlea =>
-      'Over 35,000 people have starred it already — yours is the one missing⁠~ Help make AI for everyone!';
 
   @override
   String get hubStartPage => 'Start page';
@@ -31602,9 +31491,6 @@ class L10nEn extends L10n {
   String get updateExportApkFailed => 'Couldn\'t save the package';
 
   @override
-  String get updateStarProject => 'Star it';
-
-  @override
   String get updateCancelDownload => 'Cancel download';
 
   @override
@@ -33970,14 +33856,6 @@ class L10nEn extends L10n {
   String visitTopLine(int count) {
     String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count days here', one: '$count day here');
     return '$_temp0';
-  }
-
-  @override
-  String visitStarsLine(int stars) {
-    final intl.NumberFormat starsNumberFormat = intl.NumberFormat.decimalPattern(localeName);
-    final String starsString = starsNumberFormat.format(stars);
-
-    return '$starsString stars on GitHub';
   }
 
   @override

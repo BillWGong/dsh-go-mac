@@ -13,6 +13,7 @@ import '../../forum/discourse_client.dart';
 import '../../forum/forum_auth.dart';
 import '../../forum/forum_models.dart';
 import '../../forum/forum_state.dart';
+import '../../links/link_opener.dart';
 import '../common/capsule_chip.dart';
 import '../common/empty_view.dart';
 import '../common/fade_in.dart';
@@ -105,14 +106,37 @@ class _ForumHomePageState extends ConsumerState<ForumHomePage> {
       final error = async.error;
       body = [
         SliverToBoxAdapter(
-          child: EmptyView(
-            icon: AppIcons.offline,
-            title: error is ForumException ? error.message : l10n.remoteForumErrOpen,
-            actionLabel: l10n.commonRetry,
-            onAction: () {
-              ref.invalidate(forumSiteProvider);
-              ref.invalidate(forumTopicsProvider(_feed));
-            },
+          child: Column(
+            children: [
+              EmptyView(
+                icon: AppIcons.offline,
+                title: error is ForumException ? error.message : l10n.remoteForumErrOpen,
+                actionLabel: l10n.commonRetry,
+                onAction: () {
+                  ref.invalidate(forumSiteProvider);
+                  ref.invalidate(forumTopicsProvider(_feed));
+                },
+              ),
+              // The forum API may be unreachable while its web page (or a
+              // custom address set in 论坛设置) is still worth opening.
+              Padding(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: TextButton.icon(
+                  key: const ValueKey('forum-open-in-browser'),
+                  onPressed: () async {
+                    final base = Uri.tryParse(ref.read(forumBaseUrlProvider));
+                    if (base == null) return;
+                    final opened = await ref.read(externalLinkOpenerProvider)(base);
+                    if (!opened && context.mounted) {
+                      ScaffoldMessenger.maybeOf(context)
+                          ?.showSnackBar(SnackBar(content: Text(l10n.webBrowserUnavailable)));
+                    }
+                  },
+                  icon: const Icon(AppIcons.openExternal, size: 16),
+                  label: Text(l10n.webOpenInBrowser),
+                ),
+              ),
+            ],
           ),
         ),
       ];

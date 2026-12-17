@@ -4,6 +4,7 @@ import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
 
+import '../insights/insights_models.dart';
 import 'diagnostics_channel.dart';
 import 'redact.dart';
 
@@ -63,6 +64,9 @@ class AppErrorLog {
       );
       if (_records.length == maxRecords) _records.removeFirst();
       _records.addLast(record);
+      // Only the standardized category leaves this collector (no-op unless
+      // the person joined DSH Insights).
+      InsightsErrorBus.report(InsightsErrorCategory.unknown);
       _changed();
       unawaited(_persist(record, error));
     } catch (_) {

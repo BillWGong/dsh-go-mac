@@ -11,6 +11,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../feel/feel.dart';
+import '../../insights/insights_controller.dart';
+import '../../insights/insights_models.dart';
 import '../../l10n/l10n.dart';
 import '../../state/artifacts.dart' show saveWindowDismissed;
 import '../../share_code/share_code_state.dart';
@@ -139,7 +141,10 @@ class _ShareCodePanelState extends ConsumerState<ShareCodePanel> {
 
   /// It went out (usage statistics).
   void _shared() {
-    if (mounted) ref.read(usageStatsProvider.notifier).count(UsageCount.share);
+    if (mounted) {
+      ref.read(usageStatsProvider.notifier).count(UsageCount.share);
+      ref.read(insightsProvider.notifier).recordFeature(InsightsFeature.share);
+    }
   }
 
   Future<void> _share() async {

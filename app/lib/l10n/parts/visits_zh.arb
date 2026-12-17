@@ -36,15 +36,6 @@
       }
     }
   },
-  "visitStarsLine": "{stars} 人在 GitHub 点了 Star",
-  "@visitStarsLine": {
-    "placeholders": {
-      "stars": {
-        "type": "int",
-        "format": "decimalPattern"
-      }
-    }
-  },
   "talkHeatPastYear": "过去一年的对话",
   "talkHeatTurnsUnit": "{count, plural, other{轮}}",
   "@talkHeatTurnsUnit": {

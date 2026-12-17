@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../insights/insights_controller.dart';
+import '../insights/insights_models.dart';
 import '../l10n/l10n.dart';
 import '../state/engine_control.dart';
 import '../state/hosts_state.dart';
@@ -67,6 +69,7 @@ class _MacCuaPageState extends ConsumerState<MacCuaPage> with WidgetsBindingObse
     final container = ProviderScope.containerOf(context);
     try {
       await _client.setEnabled(value);
+      if (value) ref.read(insightsProvider.notifier).recordFeature(InsightsFeature.cua);
       if (!mounted) return;
       await _refresh();
       final runtime = ref.read(localRuntimeProvider).status;
@@ -161,9 +164,7 @@ class _MacCuaPageState extends ConsumerState<MacCuaPage> with WidgetsBindingObse
                 title: l10n.phoneControlTitle,
                 subtitle: status.enabled
                     ? (english ? 'DSH can operate apps on this Mac' : 'DSH 可以操作这台 Mac 上的应用')
-                    : (english
-                          ? 'Let DSH see and operate this Mac through Computer Use'
-                          : '通过自动电脑操作让 DSH 查看和操作这台 Mac'),
+                    : (english ? 'Let DSH see and operate this Mac through Computer Use' : '通过自动电脑操作让 DSH 查看和操作这台 Mac'),
                 trailing: _busy
                     ? const SizedBox.square(dimension: 22, child: CircularProgressIndicator(strokeWidth: 2))
                     : Switch(value: status.enabled, onChanged: _toggle),
@@ -173,9 +174,7 @@ class _MacCuaPageState extends ConsumerState<MacCuaPage> with WidgetsBindingObse
                 ListPageRow(
                   icon: AppIcons.permissionRisky,
                   title: english ? 'Computer Use helper is not ready' : '自动电脑操作组件未就绪',
-                  subtitle:
-                      status.error ??
-                      (english ? 'Reinstall the app or check permissions.' : '请重新安装 App 或检查权限。'),
+                  subtitle: status.error ?? (english ? 'Reinstall the app or check permissions.' : '请重新安装 App 或检查权限。'),
                 ),
             ],
           ),
@@ -243,10 +242,7 @@ class _MacCuaPageState extends ConsumerState<MacCuaPage> with WidgetsBindingObse
       subtitle: granted ? (english ? 'Granted' : '已允许') : (english ? 'Not granted' : '未允许'),
       trailing: granted
           ? const Icon(Icons.check, size: 18)
-          : TextButton(
-              onPressed: _busy ? null : () => _permission(kind),
-              child: Text(english ? 'Allow' : '去授权'),
-            ),
+          : TextButton(onPressed: _busy ? null : () => _permission(kind), child: Text(english ? 'Allow' : '去授权')),
     );
   }
 }

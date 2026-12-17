@@ -9,6 +9,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../insights/insights_controller.dart';
+import '../../insights/insights_models.dart';
 import '../../l10n/l10n.dart';
 import '../../state/android_features.dart';
 import '../../state/runtime_capabilities_state.dart';
@@ -65,6 +67,7 @@ class _TerminalPageState extends ConsumerState<TerminalPage> {
   @override
   void initState() {
     super.initState();
+    ref.read(insightsProvider.notifier).recordFeature(InsightsFeature.terminal);
     _lifecycle = AppLifecycleListener(onResume: () => ref.read(_provider.notifier).reconnectAll());
   }
 

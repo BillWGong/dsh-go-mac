@@ -1,0 +1,58 @@
+{
+  "insightsSection": "DSH Insights 产品分析",
+  "insightsFooter": "独立的、默认关闭的产品分析，与上面的上游统计完全分开（独立授权、安装标识、队列和服务器）。仅统计授权安装实例的功能使用、版本、平台、粗粒度地区、模型类别、更新漏斗和标准化错误类别；不收集对话、提示词、回复、代码、文件路径、命令、密钥、设备序列号或原始日志。统计的是授权安装实例，不是真实自然人数。",
+  "insightsStatusUndecided": "未开启",
+  "insightsStatusGranted": "已开启",
+  "insightsStatusDenied": "已拒绝",
+  "insightsToggleTitle": "加入 DSH Insights",
+  "insightsToggleSubtitle": "默认关闭。开启前不会创建统计标识，也不会发送任何数据。",
+  "insightsToggleOnSubtitle": "授权安装实例的匿名产品分析，可随时撤回并清理本地队列。",
+  "insightsToggleDeniedSubtitle": "已拒绝；不会收集或发送任何 Insights 数据。",
+  "insightsViewData": "查看本地暂存数据",
+  "insightsViewDataSubtitle": "只显示指标类别与计数，不含任何对话内容",
+  "insightsDataTitle": "本地暂存的 Insights 统计",
+  "insightsDataEmpty": "本地没有暂存数据。",
+  "insightsKindActive": "活跃",
+  "insightsKindModel": "模型类别",
+  "insightsKindFeature": "功能使用",
+  "insightsKindUpdate": "更新事件",
+  "insightsKindStability": "稳定性",
+  "insightsDelete": "删除我的数据",
+  "insightsDeleteSubtitle": "用独立删除凭据清除服务器上的统计，并销毁本地标识",
+  "insightsDeleteConfirmTitle": "删除 DSH Insights 数据？",
+  "insightsDeleteConfirmBody": "将清除这台安装已上传的统计和本地标识。删除后需要重新选择加入才会重新统计，此操作不可撤销。",
+  "insightsDeletePending": "删除请求未完成，点击重试",
+  "insightsDeleteFailed": "删除失败，请检查网络后重试",
+  "insightsPrivacyVersion": "隐私说明版本 {version}",
+  "@insightsPrivacyVersion": {
+    "description": "Privacy notice version shown under the Insights section.",
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "insightsLastSent": "最近发送：{time}",
+  "@insightsLastSent": {
+    "description": "Last successful Insights upload time.",
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "insightsNeverSent": "尚未发送",
+  "insightsPendingCount": "本地暂存 {days} 天 · {events} 项指标",
+  "@insightsPendingCount": {
+    "description": "Summary of the local Insights queue.",
+    "placeholders": {
+      "days": {
+        "type": "int"
+      },
+      "events": {
+        "type": "int"
+      }
+    }
+  },
+  "usageStatsMacPaused": "Mac 移植版与上游使用统计协议不兼容，已暂停发送；这里保留你原来的开关偏好，不合并到 DSH Insights，恢复发送前会重新说明接收方和数据范围。"
+}

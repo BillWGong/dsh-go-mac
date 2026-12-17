@@ -36,3 +36,11 @@ app/assets/runtime-macos/*
 runtime/.cache/macos/
 
 .DS_Store
+# DSH Insights service (local deps/builds/data, deployed from CI or manually)
+services/insights/node_modules/
+services/insights/dist/
+services/insights/data/
+services/insights/dashboard/node_modules/
+services/insights/dashboard/dist/
+services/insights/.env*
+

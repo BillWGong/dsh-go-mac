@@ -60,6 +60,21 @@ class ProgressiveBlur extends StatelessWidget {
   static const _shaderAsset = 'shaders/fx/progressive_blur.frag';
   static const _rampExponent = 2.2;
   static final Map<int, ui.ImageFilter> _filterCache = <int, ui.ImageFilter>{};
+  static final ValueNotifier<bool> _fastScrolling = ValueNotifier<bool>(false);
+  static Timer? _scrollSettle;
+
+  /// Scroll state shared by list views: while a fling is moving, blur radius
+  /// and layer count are reduced, then restored about 160 ms after it settles.
+  static void noteScroll(bool active) {
+    _scrollSettle?.cancel();
+    if (active) {
+      if (!_fastScrolling.value) _fastScrolling.value = true;
+      _scrollSettle = Timer(const Duration(milliseconds: 160), () => _fastScrolling.value = false);
+    } else if (_fastScrolling.value) {
+      _fastScrolling.value = false;
+    }
+  }
+
   static final ValueNotifier<ui.FragmentProgram?> _shaderProgram = ValueNotifier<ui.FragmentProgram?>(null);
   static bool _shaderRequested = false;
 
@@ -115,25 +130,36 @@ class ProgressiveBlur extends StatelessWidget {
       return Stack(fit: StackFit.passthrough, children: [inner]);
     }
 
-    final Widget strip;
-    if (ui.ImageFilter.isShaderFilterSupported) {
-      _ensureShaderLoaded();
-      final dpr = MediaQuery.devicePixelRatioOf(context);
-      strip = ValueListenableBuilder<ui.FragmentProgram?>(
-        valueListenable: _shaderProgram,
-        builder: (context, program, _) {
-          if (program == null) return _buildSteppedStrip(effectiveSigma);
-          return _ShaderProgressiveStrip(
-            program: program,
-            direction: direction,
-            maxRadiusPx: effectiveSigma * 2.0 * dpr,
-            dpr: dpr,
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    // Retina windows are large: fewer stacked BackdropFilters sample the same
+    // pixels over and over. Cap the layer budget on big high-DPI viewports
+    // (phone-sized surfaces keep the full ladder).
+    final wideRetina = dpr >= 1.5 && MediaQuery.sizeOf(context).width >= 900;
+    final baseLayers = wideRetina ? math.max(3, layers - 3) : layers;
+
+    final Widget strip = ValueListenableBuilder<bool>(
+      valueListenable: _fastScrolling,
+      builder: (context, scrolling, _) {
+        final sigma = scrolling ? effectiveSigma * 0.55 : effectiveSigma;
+        final layerCount = scrolling ? math.min(baseLayers, 3) : baseLayers;
+        if (ui.ImageFilter.isShaderFilterSupported) {
+          _ensureShaderLoaded();
+          return ValueListenableBuilder<ui.FragmentProgram?>(
+            valueListenable: _shaderProgram,
+            builder: (context, program, _) {
+              if (program == null) return _buildSteppedStrip(sigma, layerCount);
+              return _ShaderProgressiveStrip(
+                program: program,
+                direction: direction,
+                maxRadiusPx: sigma * 2.0 * dpr,
+                dpr: dpr,
+              );
+            },
           );
-        },
-      );
-    } else {
-      strip = _buildSteppedStrip(effectiveSigma);
-    }
+        }
+        return _buildSteppedStrip(sigma, layerCount);
+      },
+    );
 
     if (inner == null) {
       final vertical = direction == AxisDirection.up || direction == AxisDirection.down;
@@ -158,16 +184,16 @@ class ProgressiveBlur extends StatelessWidget {
     );
   }
 
-  Widget _buildSteppedStrip(double effectiveSigma) => ClipRect(
+  Widget _buildSteppedStrip(double effectiveSigma, int layerCount) => ClipRect(
     child: Stack(
       fit: StackFit.expand,
       children: [
-        for (var i = 0; i < layers; i++)
+        for (var i = 0; i < layerCount; i++)
           _positionLayer(
-            extent: height * layerFraction(i, layers),
+            extent: height * layerFraction(i, layerCount),
             child: ClipRect(
               child: BackdropFilter(
-                filter: _filterFor(layerSigma(i, layers, effectiveSigma)),
+                filter: _filterFor(layerSigma(i, layerCount, effectiveSigma)),
                 child: const SizedBox.expand(),
               ),
             ),

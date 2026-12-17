@@ -447,6 +447,14 @@ class _AudioPreviewState extends ConsumerState<_AudioPreview> with WidgetsBindin
       final state = await _player.state(handle.texture);
       if (!mounted || !identical(_handle, handle)) return;
       _playback.value = (positionMs: state.positionMs, durationMs: state.durationMs, playing: state.playing);
+      // Poll only while something is actually playing; a paused preview does
+      // not need a 4 Hz timer (a command or resume polls once by itself).
+      if (state.playing) {
+        if (_poller == null && WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) _startPolling();
+      } else if (_poller != null) {
+        _poller?.cancel();
+        _poller = null;
+      }
     } catch (error) {
       if (mounted && identical(_handle, handle)) _fail(error);
     } finally {
@@ -496,7 +504,10 @@ class _AudioPreviewState extends ConsumerState<_AudioPreview> with WidgetsBindin
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // The player pauses itself in the background; the controls catch up on return.
     if (state == AppLifecycleState.resumed) {
-      if (_handle != null) _startPolling();
+      if (_handle != null) {
+        unawaited(_poll());
+        if (_playback.value.playing) _startPolling();
+      }
     } else {
       _poller?.cancel();
       _poller = null;
@@ -740,7 +751,9 @@ class _AudioCover extends StatelessWidget {
     final placeholder = GlassSurface(
       tier: GlassTier.card,
       borderRadius: radius,
-      child: Center(child: Icon(AppIcons.audio, size: size * 0.3, color: dsh.textTertiary)),
+      child: Center(
+        child: Icon(AppIcons.audio, size: size * 0.3, color: dsh.textTertiary),
+      ),
     );
     final picture = artwork;
     return AnimatedScale(
@@ -1006,7 +1019,10 @@ class _ZipPreviewState extends ConsumerState<_ZipPreview> {
         size,
       );
       if (!mounted || epoch != _epoch) return;
-      final kept = [for (final e in entries) if (!e.path.startsWith('__MACOSX/')) e];
+      final kept = [
+        for (final e in entries)
+          if (!e.path.startsWith('__MACOSX/')) e,
+      ];
       setState(() {
         _entries = kept;
         // A new version may not have the folder any more.
@@ -1046,7 +1062,10 @@ class _ZipPreviewState extends ConsumerState<_ZipPreview> {
     }
     final entries = _entries;
     if (entries == null) return const _Spinner();
-    final files = [for (final e in entries) if (!e.folder) e];
+    final files = [
+      for (final e in entries)
+        if (!e.folder) e,
+    ];
     if (files.isEmpty) return PreviewNotice(icon: AppIcons.zip, title: l10n.viewZipEmpty);
     final query = _query.trim().toLowerCase();
     final searching = query.isNotEmpty;
@@ -1055,10 +1074,12 @@ class _ZipPreviewState extends ConsumerState<_ZipPreview> {
     final List<Widget> rows;
     final String foot;
     if (searching) {
-      final found = [for (final e in files) if (e.path.toLowerCase().contains(query)) e];
+      final found = [
+        for (final e in files)
+          if (e.path.toLowerCase().contains(query)) e,
+      ];
       rows = [
-        for (final e in found)
-          _ZipFileRow(entry: e, subtitle: e.parent.isEmpty ? widget.artifact.name : e.parent),
+        for (final e in found) _ZipFileRow(entry: e, subtitle: e.parent.isEmpty ? widget.artifact.name : e.parent),
       ];
       foot = found.isEmpty ? '' : l10n.botsFileCount(found.length);
     } else {

@@ -68,6 +68,7 @@ final class MacHost: NSObject {
 
     MacNotify.shared.attach(messenger: messenger)
     MacFiles.shared.attach(messenger: messenger)
+    MacPerformance.shared.attach(messenger: messenger)
     MacVoice.shared.attach(messenger: messenger)
     MacPetOverlay.shared.attach(messenger: messenger)
     MacStubs.attach(messenger: messenger)
@@ -216,8 +217,17 @@ final class MacHost: NSObject {
     for url in urls {
       deliver(uri: url.absoluteString)
     }
+    showMainWindow()
+  }
+
+  /// Dock reopen / link open / menu bar: bring the main window back.
+  func showMainWindow() {
     NSApp.activate(ignoringOtherApps: true)
-    window?.makeKeyAndOrderFront(nil)
+    if let window {
+      window.makeKeyAndOrderFront(nil)
+    } else {
+      NSApp.windows.first { $0 is MainFlutterWindow }?.makeKeyAndOrderFront(nil)
+    }
   }
 
   // MARK: - 菜单
@@ -254,6 +264,24 @@ final class MacHost: NSObject {
     appMenu.addItem(.separator())
     appMenu.addItem(withTitle: "退出 \(appName)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
 
+    // 编辑: standard text-editing shortcuts (IME, selection, copy/paste, undo)
+    // only reach Flutter text fields through a responder-chain Edit menu.
+    let editItem = NSMenuItem()
+    main.addItem(editItem)
+    let edit = NSMenu(title: "编辑")
+    editItem.submenu = edit
+    edit.addItem(withTitle: "撤销", action: Selector(("undo:")), keyEquivalent: "z")
+    let redo = NSMenuItem(title: "重做", action: Selector(("redo:")), keyEquivalent: "z")
+    redo.keyEquivalentModifierMask = [.command, .shift]
+    edit.addItem(redo)
+    edit.addItem(.separator())
+    edit.addItem(withTitle: "剪切", action: Selector(("cut:")), keyEquivalent: "x")
+    edit.addItem(withTitle: "复制", action: Selector(("copy:")), keyEquivalent: "c")
+    edit.addItem(withTitle: "粘贴", action: Selector(("paste:")), keyEquivalent: "v")
+    edit.addItem(withTitle: "全选", action: Selector(("selectAll:")), keyEquivalent: "a")
+    edit.addItem(.separator())
+    edit.addItem(withTitle: "开始听写", action: Selector(("startDictation:")), keyEquivalent: "")
+
     // 显示
     let viewItem = NSMenuItem()
     main.addItem(viewItem)
@@ -269,8 +297,10 @@ final class MacHost: NSObject {
     main.addItem(windowItem)
     let windowMenu = NSMenu(title: "窗口")
     windowItem.submenu = windowMenu
+    windowMenu.addItem(withTitle: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
     windowMenu.addItem(withTitle: "最小化", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
     windowMenu.addItem(withTitle: "缩放", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+    windowMenu.addItem(withTitle: "进入全屏", action: #selector(NSWindow.toggleFullScreen(_:)), keyEquivalent: "f")
     NSApp.windowsMenu = windowMenu
 
     // 帮助
@@ -348,7 +378,6 @@ enum MacStubs {
     register("dsh/launcher_icon", messenger) { _, result in result(nil) }
     register("dsh/picture_shortcut", messenger) { _, result in result(nil) }
     register("dsh/dynamic_color", messenger) { _, result in result(nil) }
-    register("dsh/performance", messenger) { _, result in result(nil) }
     register("dsh/islands", messenger) { call, result in
       switch call.method {
       case "device": result(["sdk": 0, "manufacturer": "Apple", "model": "Mac"])
@@ -445,6 +474,8 @@ final class MacMenuBar: NSObject {
   private var panel: MacMenuBarPanel?
   private var channel: FlutterMethodChannel?
   private var state: [String: Any] = [:]
+  /// Whether a turn is running, so quitting can warn before interrupting it.
+  private(set) var running = false
 
   func attach(messenger: FlutterBinaryMessenger) {
     guard statusItem == nil else { return }
@@ -482,6 +513,7 @@ final class MacMenuBar: NSObject {
     state = args
     guard let button = statusItem?.button else { return }
     let running = args["running"] as? Bool ?? false
+    self.running = running
     let pending = args["pending"] as? Int ?? 0
     let done = args["done"] as? Bool ?? false
     let elapsed = args["elapsed"] as? Int ?? 0
@@ -641,3 +673,123 @@ private final class MacMenuBarPanel: NSViewController {
   }
 }
 
+
+
+// MARK: - 性能快照与系统压力（dsh/performance）
+
+/// macOS 自动性能分档：物理内存、CPU 核心、热状态与内存压力。
+/// 8GB 统一内存的 M1 归为 low，自动模式默认走轻量效果；热或内存压力升高时
+/// 降级为 lightweight，回到正常后恢复。
+final class MacPerformance: NSObject, FlutterStreamHandler {
+  static let shared = MacPerformance()
+
+  private var methodChannel: FlutterMethodChannel?
+  private var eventChannel: FlutterEventChannel?
+  private var sink: FlutterEventSink?
+  private var sequence = 0
+  private var observers: [NSObjectProtocol] = []
+  private var memorySource: DispatchSourceMemoryPressure?
+
+  func attach(messenger: FlutterBinaryMessenger) {
+    guard methodChannel == nil else { return }
+    let methods = FlutterMethodChannel(name: "dsh/performance", binaryMessenger: messenger)
+    methods.setMethodCallHandler { [weak self] call, result in
+      switch call.method {
+      case "snapshot":
+        result(self?.snapshot() ?? [:])
+      case "setFrameCache":
+        result(nil)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+    methodChannel = methods
+    let events = FlutterEventChannel(name: "dsh/performance/events", binaryMessenger: messenger)
+    events.setStreamHandler(self)
+    eventChannel = events
+  }
+
+  private var tier: String {
+    let bytes = ProcessInfo.processInfo.physicalMemory
+    if bytes <= 9 * 1024 * 1024 * 1024 { return "low" }
+    if bytes <= 20 * 1024 * 1024 * 1024 { return "medium" }
+    return "high"
+  }
+
+  private var memoryPressureLevel: Int32 {
+    var level: Int32 = 1
+    var size = MemoryLayout<Int32>.size
+    if sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &size, nil, 0) != 0 { return 1 }
+    return level
+  }
+
+  private func thermalName(_ state: ProcessInfo.ThermalState) -> String {
+    switch state {
+    case .nominal: return "nominal"
+    case .fair: return "fair"
+    case .serious: return "serious"
+    case .critical: return "critical"
+    @unknown default: return "nominal"
+    }
+  }
+
+  private func snapshot() -> [String: Any] {
+    sequence += 1
+    let thermal = ProcessInfo.processInfo.thermalState
+    let pressure = memoryPressureLevel
+    let lightweight = thermal == .serious || thermal == .critical || pressure >= 2
+    return [
+      "sequence": sequence,
+      "device": [
+        "tier": tier,
+        "memoryBytes": ProcessInfo.processInfo.physicalMemory,
+        "cores": ProcessInfo.processInfo.processorCount,
+        "platform": "macos",
+      ],
+      "thermal": [
+        "state": thermalName(thermal),
+        "lightweight": lightweight,
+        "memoryPressure": pressure,
+      ],
+    ]
+  }
+
+  private func emit() {
+    sink?(snapshot())
+  }
+
+  func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
+    sink = events
+    startMonitoring()
+    events(snapshot())
+    return nil
+  }
+
+  func onCancel(withArguments arguments: Any?) -> FlutterError? {
+    sink = nil
+    stopMonitoring()
+    return nil
+  }
+
+  private func startMonitoring() {
+    if observers.isEmpty {
+      let observer = NotificationCenter.default.addObserver(
+        forName: ProcessInfo.thermalStateDidChangeNotification, object: nil, queue: .main
+      ) { [weak self] _ in self?.emit() }
+      observers.append(observer)
+    }
+    if memorySource == nil {
+      let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical, .normal], queue: .main)
+      source.setEventHandler { [weak self] in self?.emit() }
+      source.resume()
+      memorySource = source
+    }
+  }
+
+  private func stopMonitoring() {
+    observers.forEach { NotificationCenter.default.removeObserver($0) }
+    observers.removeAll()
+    memorySource?.cancel()
+    memorySource = nil
+  }
+}

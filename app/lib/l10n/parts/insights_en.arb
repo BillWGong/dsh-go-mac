@@ -1,0 +1,58 @@
+{
+  "insightsSection": "DSH Insights analytics",
+  "insightsFooter": "A separate, opt-in product analytics pipeline, fully independent from the upstream usage statistics above (own consent, install ID, queue and server). It only measures authorized installs: feature usage, version, platform, coarse region, model category, update funnel and standardized error categories. It never collects chats, prompts, replies, code, file paths, commands, keys, serial numbers or raw logs. Counts describe authorized installs, not natural persons.",
+  "insightsStatusUndecided": "Off",
+  "insightsStatusGranted": "On",
+  "insightsStatusDenied": "Declined",
+  "insightsToggleTitle": "Join DSH Insights",
+  "insightsToggleSubtitle": "Off by default. Nothing is collected or sent until you join.",
+  "insightsToggleOnSubtitle": "Anonymous analytics for authorized installs. You can revoke anytime and clear the queue.",
+  "insightsToggleDeniedSubtitle": "Declined; no Insights data is collected or sent.",
+  "insightsViewData": "View local queued data",
+  "insightsViewDataSubtitle": "Shows metric categories and counts only, never conversation content",
+  "insightsDataTitle": "Local queued Insights data",
+  "insightsDataEmpty": "Nothing is queued locally.",
+  "insightsKindActive": "Active",
+  "insightsKindModel": "Model category",
+  "insightsKindFeature": "Feature usage",
+  "insightsKindUpdate": "Update event",
+  "insightsKindStability": "Stability",
+  "insightsDelete": "Delete my data",
+  "insightsDeleteSubtitle": "Erase server-side stats with the independent delete credential and destroy the local ID",
+  "insightsDeleteConfirmTitle": "Delete DSH Insights data?",
+  "insightsDeleteConfirmBody": "This erases the stats uploaded for this install and the local ID. You would need to opt in again to resume reporting. This cannot be undone.",
+  "insightsDeletePending": "Delete request incomplete; tap to retry",
+  "insightsDeleteFailed": "Delete failed; check your connection and retry",
+  "insightsPrivacyVersion": "Privacy notice version {version}",
+  "@insightsPrivacyVersion": {
+    "description": "Privacy notice version shown under the Insights section.",
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "insightsLastSent": "Last sent: {time}",
+  "@insightsLastSent": {
+    "description": "Last successful Insights upload time.",
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "insightsNeverSent": "Not sent yet",
+  "insightsPendingCount": "Queued locally: {days} days · {events} metrics",
+  "@insightsPendingCount": {
+    "description": "Summary of the local Insights queue.",
+    "placeholders": {
+      "days": {
+        "type": "int"
+      },
+      "events": {
+        "type": "int"
+      }
+    }
+  },
+  "usageStatsMacPaused": "The Mac port is not protocol-compatible with upstream usage statistics, so sending is paused. Your existing switch preference is kept here, is not merged with DSH Insights, and sending will only resume after the recipient and data scope are explained again."
+}

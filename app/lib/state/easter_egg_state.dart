@@ -6,7 +6,6 @@
 // Lifecycle of `pendingCompanionEcho` & `pendingStargazerEcho`:
 // - `pendingCompanionEcho` is set `true` once when `unlockFromKnocks` first
 //   unlocks the secret door; `pendingStargazerEcho` is set `true` once when
-//   `recordVerifiedStargazer` first records a GitHub-verified star.
 // - Cleared to `false` atomically by `takeCompanionEcho` / `takeStargazerEcho`
 //   when `CompanionPage` claims its arrival greeting slot (`_takeGreeting`).
 // - If the person never opens 伙伴小屋, the flags stay dormant in local prefs
@@ -19,7 +18,6 @@ import 'dart:math' as math;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../whale_island/whale_island_client.dart' show WhaleIslandClaimResult;
 import '../whale_island/whale_island_dna.dart';
 
 const easterEggStorageKey = 'dsh_easter_egg_v1';
@@ -73,12 +71,7 @@ enum WorkshopMilestoneKind {
 /// One-shot celebration cue for 伙伴小屋 when a creator's Workshop works cross a
 /// new like or install milestone.
 class WorkshopMilestoneEcho {
-  const WorkshopMilestoneEcho({
-    required this.kind,
-    required this.milestone,
-    required this.total,
-    this.topWorkTitle,
-  });
+  const WorkshopMilestoneEcho({required this.kind, required this.milestone, required this.total, this.topWorkTitle});
 
   final WorkshopMilestoneKind kind;
   final int milestone;
@@ -102,12 +95,7 @@ class WorkshopMilestoneEcho {
     }
     final titleRaw = raw['topWorkTitle'];
     final title = titleRaw is String && titleRaw.trim().isNotEmpty ? titleRaw.trim() : null;
-    return WorkshopMilestoneEcho(
-      kind: kind,
-      milestone: milestone,
-      total: total,
-      topWorkTitle: title,
-    );
+    return WorkshopMilestoneEcho(kind: kind, milestone: milestone, total: total, topWorkTitle: title);
   }
 
   @override
@@ -571,81 +559,8 @@ class EasterEggController extends Notifier<EasterEggState> {
     return (newlyUnlocked: !wasUnlocked, newBadges: added);
   }
 
-  /// Records a GitHub-verified Stargazer medal and engraves `@login` + star timestamp.
-  bool recordVerifiedStargazer({
-    required int githubId,
-    required String login,
-    int? starredAtMs,
-    int? serialNo,
-    WhaleIslandDna? islandDna,
-    String? dnaHash,
-    String? claimedAt,
-    int? totalClaimed,
-    DateTime? now,
-  }) {
-    final verifiedAt = (now ?? ref.read(easterEggClockProvider)()).toUtc().millisecondsSinceEpoch;
-    final existing = state.stargazer;
-    final sameUser = existing != null && existing.githubId == githubId;
-    final starTs = starredAtMs ?? (sameUser ? existing.starredAtMs : null) ?? verifiedAt;
-    final wasStargazer = state.isStargazer;
-    final record = StargazerRecord(
-      githubId: githubId,
-      login: login,
-      starredAtMs: starTs,
-      verifiedAtMs: verifiedAt,
-      serialNo: serialNo ?? (sameUser ? existing.serialNo : null),
-      islandDna: islandDna ?? (sameUser ? existing.islandDna : null),
-      dnaHash: dnaHash ?? (sameUser ? existing.dnaHash : null),
-      claimedAt: claimedAt ?? (sameUser ? existing.claimedAt : null),
-      totalClaimed: totalClaimed ?? (sameUser ? existing.totalClaimed : null),
-    );
-    final nextBadges = <EasterEggBadgeId, int>{...state.badges};
-    nextBadges[EasterEggBadgeId.stargazer] = starTs;
-    final next = state.copyWith(
-      stargazer: record,
-      pendingStargazerEcho: wasStargazer ? state.pendingStargazerEcho : true,
-      badges: nextBadges,
-    );
-    state = next;
-    unawaited(_persist(next));
-    return !wasStargazer;
-  }
-
-  /// Locks authoritative global `serialNo` & `dna` returned by `/api/island/claim`.
-  void recordWhaleIslandClaim(WhaleIslandClaimResult claim, {DateTime? now}) {
-    final existing = state.stargazer;
-    final nowMs = (now ?? ref.read(easterEggClockProvider)()).toUtc().millisecondsSinceEpoch;
-    final claimedAtMs = claim.claimedAtTime?.toUtc().millisecondsSinceEpoch;
-    final sameUser = existing != null && existing.githubId == claim.githubId;
-    final starTs = (sameUser ? existing.starredAtMs : null) ?? claimedAtMs ?? nowMs;
-    final record = StargazerRecord(
-      githubId: claim.githubId,
-      login: claim.handle,
-      starredAtMs: starTs,
-      verifiedAtMs: (sameUser ? existing.verifiedAtMs : null) ?? nowMs,
-      serialNo: claim.serialNo,
-      islandDna: claim.dna,
-      dnaHash: claim.dnaHash,
-      claimedAt: claim.claimedAt,
-      totalClaimed: claim.totalClaimed,
-    );
-    final nextBadges = <EasterEggBadgeId, int>{...state.badges};
-    nextBadges.putIfAbsent(EasterEggBadgeId.stargazer, () => starTs);
-    final next = state.copyWith(
-      stargazer: record,
-      pendingStargazerEcho: state.isStargazer ? state.pendingStargazerEcho : true,
-      badges: nextBadges,
-    );
-    state = next;
-    unawaited(_persist(next));
-  }
-
   /// Re-evaluates ambient badges once the secret door has already been unlocked.
-  List<EasterEggBadgeId> syncAmbientBadges({
-    DateTime? now,
-    bool hasCompanion = false,
-    bool hasRemoteHost = false,
-  }) {
+  List<EasterEggBadgeId> syncAmbientBadges({DateTime? now, bool hasCompanion = false, bool hasRemoteHost = false}) {
     if (!state.isUnlocked) return const [];
     final clock = (now ?? ref.read(easterEggClockProvider)()).toLocal();
     final ts = clock.toUtc().millisecondsSinceEpoch;

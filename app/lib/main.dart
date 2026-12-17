@@ -10,12 +10,14 @@ import 'app.dart';
 import 'dev/frame_probe.dart';
 import 'diagnostics/app_error_log.dart';
 import 'feel/feel.dart';
+import 'insights/insights_controller.dart';
 import 'launch/launch_state.dart';
 import 'macos/mac_runtime.dart';
 import 'macos/menu_bar.dart';
 import 'macos/macos_support.dart';
 import 'macos/official_dsh.dart';
 import 'performance/performance_state.dart';
+import 'runtime/runtime_bridge.dart' show RuntimePhase;
 import 'runtime/runtime_state.dart';
 import 'links/page_links.dart' show registerPageLink, tavernPageLink;
 import 'runtime/local_paths.dart';
@@ -73,16 +75,22 @@ Future<void> _startApp() async {
     overrides: [
       if (macRuntime != null) runtimeBridgeProvider.overrideWithValue(macRuntime),
       if (macRuntime != null) macRuntimeBridgeProvider.overrideWithValue(macRuntime),
-      // Mac 是桌面性能档：别因为拿不到手机的性能快照就把默认判成「轻量」，
-      // 那会关掉自动启动和桌宠。
+      // Mac 是桌面性能档：自动模式按原生快照（物理内存分档、热状态、内存压力）
+      // 决定效果档位；桌宠和本地自启默认保留，手动偏好始终优先。
       if (isMacDesktop)
         performanceDefaultsProvider.overrideWith((ref) {
           final prefs = ref.watch(performancePrefsProvider);
+          final snapshot = ref.watch(performanceProvider);
+          final base = PerformanceDefaults.resolve(snapshot, prefs);
           return PerformanceDefaults(
-            lightweight: false,
-            blur: prefs.blur ?? true,
-            reduceMotion: !(prefs.animations ?? true),
-            fluidMotion: !(prefs.animations ?? true) ? false : (prefs.fluid ?? true),
+            lightweight: base.lightweight,
+            blur: base.blur,
+            reduceMotion: base.reduceMotion,
+            fluidMotion: base.fluidMotion,
+            progressiveBlur: base.progressiveBlur,
+            textShimmer: base.textShimmer,
+            textScramble: base.textScramble,
+            dynamicToolbar: base.dynamicToolbar,
             petEnabled: true,
             autoStartLocal: true,
             recommendRemote: false,
@@ -91,6 +99,12 @@ Future<void> _startApp() async {
     ],
   );
   if (isMacDesktop) MacMenuBar(container).start();
+  // DSH Insights: an engine failure while running counts as an abnormal exit.
+  container.listen<RuntimePhase>(localRuntimeProvider.select((s) => s.status.phase), (previous, next) {
+    if (previous == RuntimePhase.running && next == RuntimePhase.error) {
+      container.read(insightsProvider.notifier).recordRuntimeAbnormalExit();
+    }
+  });
   runApp(UncontrolledProviderScope(container: container, child: const DshApp()));
   _scheduleDeferredWarmup();
 }

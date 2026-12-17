@@ -300,6 +300,9 @@ class PluginInstallsController extends Notifier<Map<String, PluginInstallJob>> {
     PluginInstallJob finish(PluginInstallJob Function(PluginInstallJob) change) {
       _update(name, requestId, change);
       final current = ref.mounted ? state[name] : null;
+      if (ref.mounted && current?.phase == PluginInstallPhase.succeeded) {
+        ref.read(insightsProvider.notifier).recordFeature(InsightsFeature.plugins);
+      }
       // A newer host may be installing the same package. Its visible job is
       // never the result of this request, including duplicate callers.
       final finished = current?.requestId == requestId ? current! : change(job);

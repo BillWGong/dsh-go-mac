@@ -9,6 +9,10 @@ import '../update/update_config.dart' show updateMirrorOrigin, updateRepo;
 abstract final class AppInfo {
   static const version = String.fromEnvironment('DSH_APP_VERSION', defaultValue: '2.0.0+1');
 
+  /// Telemetry identity for this Mac port. The app's own version stays 2.0.0;
+  /// only the usage-telemetry label carries the `-mac` suffix.
+  static const telemetryVersion = '2.0.0-mac';
+
   /// "1.0.0 (1)" for display.
   static String get displayVersion {
     final parts = version.split('+');

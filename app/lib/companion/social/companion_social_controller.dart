@@ -10,10 +10,8 @@ import 'package:flutter_riverpod/misc.dart' show ProviderException;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqlite3/sqlite3.dart' show SqlError, SqliteException;
 
-import '../../state/easter_egg_state.dart';
 import '../../state/slim_mode_state.dart';
 import '../../state/workshop_account_state.dart';
-import '../../whale_island/whale_island_client.dart';
 import '../companion_roster.dart' show currentSocialRosterOwner;
 import 'companion_social_roster.dart';
 import '../companion_float.dart' show companionPackNameProvider;
@@ -204,8 +202,7 @@ class RealCompanionSocialController extends CompanionSocialController {
 
   // A Notifier is reused after invalidation. Async work keeps the build that
   // started it, including queued work whose callback has not run yet.
-  T _inGeneration<T>(T Function() action) =>
-      runZoned(action, zoneValues: {this: Zone.current[this] ?? _generation});
+  T _inGeneration<T>(T Function() action) => runZoned(action, zoneValues: {this: Zone.current[this] ?? _generation});
 
   /// Bookkeeping (what is running, what is open) belongs to the build that
   /// started it, whether or not she is shown right now.
@@ -240,9 +237,7 @@ class RealCompanionSocialController extends CompanionSocialController {
       return await action();
     } catch (error) {
       if (error is _SocialActionCancelled || !_isCurrent(epoch)) return null;
-      if (error is SocketException ||
-          error is TimeoutException ||
-          error is WhaleIslandClaimException && error.error == WhaleIslandClaimError.networkError) {
+      if (error is SocketException || error is TimeoutException) {
         throw const SocialException(SocialFailure.offline);
       }
       rethrow;
@@ -431,28 +426,11 @@ class RealCompanionSocialController extends CompanionSocialController {
       return;
     }
     requirePublicText(socialCardText(card));
-    await Future.wait([ref.read(workshopAccountProvider.notifier).ready, ref.read(easterEggProvider.notifier).ready]);
     _checkLive(epoch);
-    final account = ref.read(workshopAccountProvider);
-    final record = ref.read(easterEggProvider).stargazer;
-    Map<String, dynamic>? island;
-    if (account.credential != null &&
-        record != null &&
-        record.hasClaimedIsland &&
-        account.id == record.githubId &&
-        card.githubLogin == account.login) {
-      final claim = await ref.read(whaleIslandClientProvider).claim(account.credential!.token, fishId: _self.fishId);
-      _checkLive(epoch);
-      if (claim.githubId == record.githubId &&
-          claim.workerSignature != null &&
-          identical(account.credential, ref.read(workshopAccountProvider).credential)) {
-        requirePublicText([claim.handle]);
-        island = claim.toJson();
-      }
-    }
     final stamp = await _self.nextPublicationTime(_now.millisecondsSinceEpoch, after: _db.lastPublishedAtMs);
     _checkLive(epoch);
-    final signed = await _client.codec.sign(card, _self, updatedAtMs: stamp, whaleIsland: island);
+    // Star-bound Whale Island claims are retired: cards publish without one.
+    final signed = await _client.codec.sign(card, _self, updatedAtMs: stamp);
     _checkLive(epoch);
     final updates = <String, Uint8List>{};
     if (!state.hidden) {
@@ -586,16 +564,18 @@ class RealCompanionSocialController extends CompanionSocialController {
   }
 
   @override
-  Future<void> sync() => _inGeneration(() => _syncing ??= _ordered(_poll)
-      .whenComplete(() {
-        if (!_ownGeneration) return;
-        _syncing = null;
-        // A porch that failed to open is retried by the caller's next sync, not behind its back.
-        if (ref.mounted && _opening != null) _resumeDialogues();
-      })
-      .then((_) async {
-        if (_isCurrent(null)) await _local(_draftRosterIfNeeded);
-      }));
+  Future<void> sync() => _inGeneration(
+    () => _syncing ??= _ordered(_poll)
+        .whenComplete(() {
+          if (!_ownGeneration) return;
+          _syncing = null;
+          // A porch that failed to open is retried by the caller's next sync, not behind its back.
+          if (ref.mounted && _opening != null) _resumeDialogues();
+        })
+        .then((_) async {
+          if (_isCurrent(null)) await _local(_draftRosterIfNeeded);
+        }),
+  );
 
   Future<void> _poll() async {
     _render();

@@ -23,7 +23,8 @@ class MacMenuBar {
   final ProviderContainer _container;
   Timer? _ticker;
   Timer? _doneTimer;
-  ProviderSubscription<ChatState>? _chat;
+  ProviderSubscription<bool>? _chat;
+  String? _lastSignature;
 
   String? _session;
   DateTime? _startedAt;
@@ -56,11 +57,16 @@ class MacMenuBar {
     _startedAt = null;
     final session = _session;
     if (session == null) return;
-    _chat = _container.listen<ChatState>(chatProvider(session), (previous, next) => _onChat(next), fireImmediately: true);
+    // Only the turn's running flag matters here. Listening to the whole chat
+    // state would push a MethodChannel call for every streamed token.
+    _chat = _container.listen<bool>(
+      chatProvider(session).select((s) => s.running),
+      (previous, running) => _onRunning(running),
+      fireImmediately: true,
+    );
   }
 
-  void _onChat(ChatState state) {
-    final running = state.running;
+  void _onRunning(bool running) {
     if (running && !_running) {
       _startedAt = DateTime.now();
       _doneTimer?.cancel();
@@ -93,7 +99,7 @@ class MacMenuBar {
         : '远程主机';
     final elapsed = _startedAt == null ? 0 : DateTime.now().difference(_startedAt!).inSeconds;
     final firstPending = pending.keys.isEmpty ? null : pending.keys.first;
-    _send({
+    final payload = <String, Object?>{
       'running': _running,
       'elapsed': elapsed,
       'done': _done,
@@ -103,7 +109,11 @@ class MacMenuBar {
       'host': label,
       'official': official,
       'session': _session,
-    });
+    };
+    final signature = payload.toString();
+    if (signature == _lastSignature) return;
+    _lastSignature = signature;
+    _send(payload);
   }
 
   Future<void> _send(Map<String, Object?> state) async {

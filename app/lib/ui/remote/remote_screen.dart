@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../insights/insights_controller.dart';
+import '../../insights/insights_models.dart';
 import '../../l10n/l10n.dart';
 import '../../remote/relay/relay_backend.dart';
 import '../../runtime/local_footprint.dart';
@@ -54,6 +56,7 @@ class _RemoteScreenState extends ConsumerState<RemoteScreen> {
   @override
   void initState() {
     super.initState();
+    ref.read(insightsProvider.notifier).recordFeature(InsightsFeature.remote);
     // The account's hosts as they are now: who came online since the list
     // was read (it is read once at start). Signed out: nothing to do. After
     // the first frame: providers can't change while the tree builds.

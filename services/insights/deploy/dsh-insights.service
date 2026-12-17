@@ -1,0 +1,22 @@
+[Unit]
+Description=DSH Insights API (dshgomac.lz-s.cn)
+After=network.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/dsh-insights
+EnvironmentFile=/etc/dsh-insights/env
+ExecStart=/opt/dsh-insights/node/bin/node /opt/dsh-insights/app/server.mjs
+Restart=always
+RestartSec=3
+MemoryMax=192M
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ReadWritePaths=/var/lib/dsh-insights
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

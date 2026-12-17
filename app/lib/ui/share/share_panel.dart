@@ -16,6 +16,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../feel/feel.dart';
+import '../../insights/insights_controller.dart';
+import '../../insights/insights_models.dart';
 import '../../l10n/l10n.dart';
 import '../../share_code/conversation_export.dart';
 import '../../share_code/conversation_html.dart';
@@ -630,7 +632,10 @@ class SharePanelModel extends ChangeNotifier {
 
   /// Something went out (usage statistics). The panel may be gone by then.
   void _shared() {
-    if (!_disposed) _ref.read(usageStatsProvider.notifier).count(UsageCount.share);
+    if (!_disposed) {
+      _ref.read(usageStatsProvider.notifier).count(UsageCount.share);
+      _ref.read(insightsProvider.notifier).recordFeature(InsightsFeature.share);
+    }
   }
 
   Future<void> shareText() => _busy(ShareWork.text, () async {

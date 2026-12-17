@@ -10,6 +10,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../companion/companion_state.dart';
 import '../diagnostics/app_error_log.dart';
+import '../insights/insights_controller.dart';
+import '../insights/insights_models.dart';
 import '../l10n/l10n.dart';
 import '../usage/usage_stats.dart';
 import 'attachments.dart';
@@ -1251,6 +1253,7 @@ class ChatController extends Notifier<ChatState> {
     switch (event) {
       case ModelSelectedEvent(:final selection?):
         _model = selection;
+        _noteModel(selection);
       case SessionSnapshotEvent(:final events, :final projections, :final isResync):
         ModelSelection? latest;
         for (final e in events) {
@@ -1259,9 +1262,17 @@ class ChatController extends Notifier<ChatState> {
           }
         }
         _model = latest ?? (isResync ? _model : null) ?? projections.nextModel ?? _model;
+        _noteModel(latest ?? projections.nextModel);
       default:
         break;
     }
+  }
+
+  /// DSH Insights model preference: only the whitelisted family is recorded,
+  /// never the model id itself (no-op unless the person joined Insights).
+  void _noteModel(ModelSelection? selection) {
+    if (selection == null) return;
+    ref.read(insightsProvider.notifier).recordModel(selection.provider, selection.model);
   }
 
   /// Coalesces streaming updates to roughly one rebuild per frame.
@@ -1668,6 +1679,7 @@ class ChatController extends Notifier<ChatState> {
   void _sent() {
     if (!ref.mounted) return;
     ref.read(usageStatsProvider.notifier).count(UsageCount.turns);
+    ref.read(insightsProvider.notifier).recordFeature(InsightsFeature.chat);
     if (!ref.read(companionSessionFilterProvider)(ref.read(activeHostProvider), sessionId)) {
       ref.read(talkDaysProvider.notifier).count();
     }

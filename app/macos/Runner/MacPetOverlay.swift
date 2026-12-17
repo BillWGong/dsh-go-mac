@@ -20,7 +20,7 @@ final class MacPetOverlay: NSObject {
   private var channel: FlutterMethodChannel?
   private var panel: PetPanel?
   private var view: PetView?
-  private var timer: Timer?
+  private var snoozeTimer: Timer?
 
   private var enabled = UserDefaults.standard.bool(forKey: MacPetOverlay.enabledKey)
   private var alwaysShow = UserDefaults.standard.bool(forKey: MacPetOverlay.alwaysKey)
@@ -32,9 +32,6 @@ final class MacPetOverlay: NSObject {
     channel = FlutterMethodChannel(name: "dsh/pet_overlay", binaryMessenger: messenger)
     channel?.setMethodCallHandler { [weak self] call, result in
       self?.handle(call, result: result)
-    }
-    timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-      self?.refresh()
     }
     NotificationCenter.default.addObserver(
       forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
@@ -120,9 +117,21 @@ final class MacPetOverlay: NSObject {
       UserDefaults.standard.removeObject(forKey: Self.snoozeKey)
     }
     if shouldShow() {
+      snoozeTimer?.invalidate()
+      snoozeTimer = nil
       showPanel()
     } else {
-      panel?.orderOut(nil)
+      if panel?.isVisible == true { panel?.orderOut(nil) }
+      // Hidden pets must not keep a frame timer (or a 1 Hz poll) alive: pause
+      // the animation and wait with a single one-shot timer for the snooze end.
+      view?.setAnimationActive(false)
+      snoozeTimer?.invalidate()
+      snoozeTimer = nil
+      if let until = snoozedUntil, until > Date() {
+        snoozeTimer = Timer.scheduledTimer(withTimeInterval: until.timeIntervalSinceNow, repeats: false) { [weak self] _ in
+          self?.refresh()
+        }
+      }
     }
     notifyStatus()
   }
@@ -133,6 +142,7 @@ final class MacPetOverlay: NSObject {
     if !panel.isVisible {
       panel.orderFrontRegardless()
     }
+    view?.setAnimationActive(panel.isVisible)
   }
 
   private func makePanel() -> PetPanel {
@@ -359,6 +369,17 @@ final class PetView: NSView {
   private var frameIndex = 0
   private var frameTimer: Timer?
   private var bubbleText: String?
+  private var animationActive = false
+  private var pausedAt: Date?
+
+  /// Decoded atlas frames, bounded by atlas count and total frames. Playing an
+  /// animation again reuses its cropped frames instead of re-reading the PNG.
+  private static let frameCache: NSCache<NSString, NSArray> = {
+    let cache = NSCache<NSString, NSArray>()
+    cache.countLimit = 24
+    cache.totalCostLimit = 600
+    return cache
+  }()
 
   private var stateSize = "medium"
   private var dragOrigin: NSPoint = .zero
@@ -458,18 +479,88 @@ final class PetView: NSView {
     animationName = name
     frames = Self.extractFrames(animation: animation, packId: pack.id)
     frameIndex = 0
+    pausedAt = animationActive ? nil : Date()
     guard !frames.isEmpty else {
       needsDisplay = true
       return
     }
-    scheduleNext(after: animation.frames[0].ms)
+    if animationActive { scheduleNext(after: animation.frames[0].ms) }
     needsDisplay = true
+  }
+
+  /// Called by the panel when it becomes visible (true) or hidden (false).
+  /// Hidden pets keep no timer; showing again resumes in phase with elapsed time.
+  func setAnimationActive(_ active: Bool) {
+    if active == animationActive {
+      if active, frameTimer == nil, !frames.isEmpty { resumeAnimation() }
+      return
+    }
+    animationActive = active
+    if active {
+      resumeAnimation()
+    } else {
+      pauseAnimation()
+    }
+  }
+
+  private func pauseAnimation() {
+    frameTimer?.invalidate()
+    frameTimer = nil
+    if pausedAt == nil { pausedAt = Date() }
+  }
+
+  private func resumeAnimation() {
+    guard animationActive, let animation, !frames.isEmpty else { return }
+    if let paused = pausedAt {
+      let elapsedMs = Int(max(0, Date().timeIntervalSince(paused) * 1000))
+      pausedAt = nil
+      if elapsedMs > 0 { advance(byMs: elapsedMs, animation: animation) }
+    }
+    frameTimer?.invalidate()
+    frameTimer = nil
+    needsDisplay = true
+    let index = min(max(frameIndex, 0), animation.frames.count - 1)
+    scheduleNext(after: animation.frames[index].ms)
+  }
+
+  /// Moves [frameIndex] forward by [elapsedMs] of animation time (looping
+  /// modulo the total duration; non-loop animations clamp on their last frame).
+  private func advance(byMs elapsedMs: Int, animation: PetAnimation) {
+    let count = animation.frames.count
+    guard count > 0 else { return }
+    var index = min(max(frameIndex, 0), count - 1)
+    var remaining = elapsedMs
+    if animation.loop {
+      let total = animation.frames.reduce(0) { $0 + max(20, $1.ms) }
+      guard total > 0 else { return }
+      remaining %= total
+    }
+    var steps = 0
+    while steps < count * 4 {
+      let duration = max(20, animation.frames[index].ms)
+      if remaining < duration { break }
+      remaining -= duration
+      if index + 1 < count {
+        index += 1
+      } else if animation.loop {
+        index = 0
+      } else {
+        break
+      }
+      steps += 1
+    }
+    frameIndex = index
   }
 
   private func scheduleNext(after ms: Int) {
     frameTimer?.invalidate()
+    frameTimer = nil
+    guard animationActive, !frames.isEmpty else {
+      if !animationActive, pausedAt == nil { pausedAt = Date() }
+      return
+    }
     frameTimer = Timer.scheduledTimer(withTimeInterval: max(0.02, Double(ms) / 1000), repeats: false) { [weak self] _ in
-      guard let self, let animation = self.animation, !self.frames.isEmpty else { return }
+      guard let self, self.animationActive, let animation = self.animation, !self.frames.isEmpty else { return }
       if self.frameIndex + 1 < self.frames.count {
         self.frameIndex += 1
       } else if animation.loop {
@@ -478,12 +569,16 @@ final class PetView: NSView {
         return
       }
       self.needsDisplay = true
-      self.scheduleNext(after: animation.frames[self.frameIndex].ms)
+      let next = min(self.frameIndex, animation.frames.count - 1)
+      self.scheduleNext(after: animation.frames[next].ms)
     }
   }
 
-  /// 按 cols 把图集裁成一帧一张（CGImage 的原点在左上角）。
+  /// 按 cols 把图集裁成一帧一张（CGImage 的原点在左上角），并按图集缓存。
   private static func extractFrames(animation: PetAnimation, packId: String) -> [NSImage] {
+    let signature = animation.frames.map { "\($0.index)" }.joined(separator: ",")
+    let key = "\(packId)|\(animation.sheet)|\(Int(animation.frameW))x\(Int(animation.frameH))|\(animation.cols)|\(signature)" as NSString
+    if let cached = frameCache.object(forKey: key) as? [NSImage] { return cached }
     let path = "\(PetPack.assetRoot)/assets/pets/\(packId)/\(animation.sheet)"
     guard let sheet = NSImage(contentsOfFile: path),
           let cg = sheet.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return [] }
@@ -499,6 +594,9 @@ final class PetView: NSView {
       ).integral
       guard let cropped = cg.cropping(to: rect) else { continue }
       result.append(NSImage(cgImage: cropped, size: NSSize(width: animation.frameW, height: animation.frameH)))
+    }
+    if !result.isEmpty {
+      frameCache.setObject(result as NSArray, forKey: key, cost: result.count)
     }
     return result
   }

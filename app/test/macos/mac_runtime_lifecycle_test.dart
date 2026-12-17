@@ -1,0 +1,381 @@
+// Fault-injection tests for the macOS runtime lifecycle: reset transactions
+// (R1), start/stop races (R2), managed-skill cancellation (R3) and handshake
+// token redaction (L1). Everything runs in temp directories with fake
+// processes and fake archives; no real user data or runtime is touched.
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+import 'package:dsh_app/macos/mac_runtime.dart';
+import 'package:dsh_app/runtime/runtime_bridge.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+const _manifest = <String, Object?>{
+  'runtimeVersion': 'test-r1',
+  'dshVersion': '0.0.0-test',
+  'nodeVersion': '24.0.0',
+  'launch': <String, Object?>{
+    'argv': <String>['{RUNTIME}/node/bin/node', 'web', '--port', '{PORT}'],
+  },
+};
+
+Future<Directory> _support() async {
+  final dir = await Directory.systemTemp.createTemp('dsh-mac-lifecycle-');
+  addTearDown(() async {
+    try {
+      await Process.run('/bin/chmod', ['-R', 'u+rwX', dir.path]);
+    } catch (_) {}
+    if (await dir.exists()) await dir.delete(recursive: true);
+  });
+  return dir;
+}
+
+Future<void> _writeInstalled(Directory support, {Set<String> skills = const {}}) async {
+  final runtime = Directory('${support.path}/runtime');
+  final node = File('${runtime.path}/node/bin/node');
+  await node.parent.create(recursive: true);
+  await node.writeAsString('#!/bin/sh\nsleep 30\n');
+  for (final skill in skills) {
+    final file = File('${runtime.path}/home/.dsh/skills/$skill/SKILL.md');
+    await file.parent.create(recursive: true);
+    await file.writeAsString('skill $skill\n');
+  }
+  await File('${support.path}/runtime-state.json')
+      .writeAsString(jsonEncode({'installedVersion': 'test-r1', 'managedSkillGeneration': 0}));
+}
+
+Future<File> _runtimeArchive(Directory dir) async {
+  final pkg = Directory('${dir.path}/pkg/runtime');
+  final node = File('${pkg.path}/node/bin/node');
+  await node.parent.create(recursive: true);
+  await node.writeAsString('#!/bin/sh\nexit 0\n');
+  final readme = File('${pkg.path}/home/.dsh/README.md');
+  await readme.parent.create(recursive: true);
+  await readme.writeAsString('new runtime\n');
+  final archive = File('${dir.path}/runtime.tar.gz');
+  final result = await Process.run('/usr/bin/tar', ['-czf', archive.path, '-C', '${dir.path}/pkg', 'runtime']);
+  if (result.exitCode != 0) throw StateError('tar failed: ${result.stderr}');
+  return archive;
+}
+
+Future<Map<String, Object?>> _manifestFor(File archive) async {
+  final digest = await sha256.bind(archive.openRead()).first;
+  return {..._manifest, 'archiveSha256': digest.toString(), 'uncompressedBytes': 0};
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  group('L1 handshake token redaction', () {
+    test('redactRuntimeLine removes tokens, keys, passwords and bearer values', () {
+      expect(redactRuntimeLine('dsh web: http://127.0.0.1:1234/?token=SECRET_abc-123'), isNot(contains('SECRET')));
+      expect(redactRuntimeLine('api_key=sk-live-123 password: hunter2'), isNot(contains('sk-live')));
+      expect(redactRuntimeLine('api_key=sk-live-123 password: hunter2'), isNot(contains('hunter2')));
+      expect(redactRuntimeLine('Authorization: Bearer abc.def.ghi'), isNot(contains('abc.def.ghi')));
+      expect(redactRuntimeLine('hello world'), 'hello world');
+    });
+
+    test('a token printed by the engine never reaches logs, events, diagnostics or failure tails', () async {
+      final support = await _support();
+      await _writeInstalled(support);
+      final home = await Directory.systemTemp.createTemp('dsh-test-home-');
+      addTearDown(() => home.delete(recursive: true));
+      final bridge = MacRuntimeBridge(
+        appSupportPath: support.path,
+        manifestOverride: _manifest,
+        userHomeOverride: home.path,
+        processStarterOverride: (argv, env, cwd) => Process.start('/bin/sh', [
+          '-c',
+          'printf "dsh web: http://127.0.0.1:9/?token=SECRET_TOKEN_123\\n"; sleep 20',
+        ]),
+      );
+      final events = <RuntimeEvent>[];
+      final sub = bridge.events.listen(events.add);
+      addTearDown(sub.cancel);
+
+      await bridge.start();
+      // Wait until the handshake line has been processed.
+      final deadline = DateTime.now().add(const Duration(seconds: 4));
+      while (DateTime.now().isBefore(deadline) && !(await bridge.logs()).any((line) => line.contains('redacted'))) {
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+      }
+      // Give diagnostics a moment; it is written off the handshake path.
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      await bridge.stop();
+
+      final logs = await bridge.logs();
+      expect(logs, isNotEmpty);
+      expect(logs.any((line) => line.contains('SECRET_TOKEN_123')), isFalse);
+      expect(logs.any((line) => line.contains('token=<redacted>')), isTrue);
+      final logEvents = events.whereType<RuntimeLogEvent>().map((e) => e.line);
+      expect(logEvents.any((line) => line.contains('SECRET_TOKEN_123')), isFalse);
+      // RuntimeStatusEvent.token is the connection credential the UI needs;
+      // it is a structured field, never the raw handshake line in logs/events.
+      final failureLog = await bridge.failureLog();
+      expect(failureLog.any((line) => line.contains('SECRET_TOKEN_123')), isFalse);
+      final diagnostics = File('${support.path}/runtime/home/.dsh/dsh-app/diagnostics.md');
+      if (await diagnostics.exists()) {
+        expect(await diagnostics.readAsString(), isNot(contains('SECRET_TOKEN_123')));
+      }
+      // The phone attach file is the documented 0600 handshake carrier; it is
+      // outside logs/events and deleted on stop.
+      expect(await File('${home.path}/.dsh-app-remote/web.pid').exists(), isFalse);
+    });
+  });
+
+  group('R2 start/stop race', () {
+    test('stop while spawn is pending reclaims the late process and never reports running', () async {
+      final support = await _support();
+      await _writeInstalled(support);
+      final home = await Directory.systemTemp.createTemp('dsh-test-home-');
+      addTearDown(() => home.delete(recursive: true));
+      final entered = Completer<void>();
+      final gate = Completer<void>();
+      Process? spawned;
+      var spawnCount = 0;
+      final bridge = MacRuntimeBridge(
+        appSupportPath: support.path,
+        manifestOverride: _manifest,
+        userHomeOverride: home.path,
+        processStarterOverride: (argv, env, cwd) async {
+          spawnCount += 1;
+          entered.complete();
+          await gate.future;
+          spawned = await Process.start('/bin/sleep', ['20']);
+          return spawned!;
+        },
+      );
+      final phases = <RuntimePhase>[];
+      final sub = bridge.events.listen((event) {
+        if (event is RuntimeStatusEvent) phases.add(event.status.phase);
+      });
+      addTearDown(sub.cancel);
+      await bridge.status();
+
+      final starting = bridge.start();
+      final secondStart = bridge.start(); // duplicate start is a no-op
+      await entered.future;
+      await secondStart;
+      final stopping = bridge.stop();
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      gate.complete();
+      await starting;
+      await stopping;
+
+      expect(spawnCount, 1);
+      expect(spawned, isNotNull);
+      await spawned!.exitCode.timeout(const Duration(seconds: 3));
+      expect(phases, isNot(contains(RuntimePhase.running)));
+      final status = await bridge.status();
+      expect(status.phase, RuntimePhase.installed);
+      expect(await File('${support.path}/runtime/tmp/dsh-web.pid').exists(), isFalse);
+    });
+
+    test('stop during readiness cancels the probe without failing the engine', () async {
+      final support = await _support();
+      await _writeInstalled(support);
+      final home = await Directory.systemTemp.createTemp('dsh-test-home-');
+      addTearDown(() => home.delete(recursive: true));
+      final bridge = MacRuntimeBridge(
+        appSupportPath: support.path,
+        manifestOverride: _manifest,
+        userHomeOverride: home.path,
+        processStarterOverride: (argv, env, cwd) =>
+            Process.start('/bin/sh', ['-c', 'printf "dsh web: http://127.0.0.1:9/?token=ready-token\\n"; sleep 20']),
+      );
+      await bridge.status();
+      final phases = <RuntimePhase>[];
+      final sub = bridge.events.listen((event) {
+        if (event is RuntimeStatusEvent) phases.add(event.status.phase);
+      });
+      addTearDown(sub.cancel);
+      await bridge.start();
+      final deadline = DateTime.now().add(const Duration(seconds: 4));
+      while (DateTime.now().isBefore(deadline) && !(await bridge.logs()).any((line) => line.contains('redacted'))) {
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+      }
+      final stopping = bridge.stop();
+      await stopping.timeout(const Duration(seconds: 6));
+      expect(phases, isNot(contains(RuntimePhase.error)));
+      final status = await bridge.status();
+      expect(status.phase, RuntimePhase.installed);
+      expect(phases, isNot(contains(RuntimePhase.running)), reason: 'stopped before healthy');
+    });
+  });
+
+  group('R1 reset transaction', () {
+    test('keeps data across reset/install and restores legacy pending-keep too', () async {
+      final support = await _support();
+      await _writeInstalled(support, skills: {'keep-skill'});
+      final legacy = Directory('${support.path}/pending-keep');
+      await legacy.create(recursive: true);
+      await File('${legacy.path}/legacy.txt').writeAsString('legacy\n');
+      final bridge = MacRuntimeBridge(appSupportPath: support.path, manifestOverride: _manifest);
+      await bridge.status();
+
+      await bridge.reset(keep: const ResetKeep(uiAndSkills: true));
+      expect((await bridge.status()).phase, RuntimePhase.notInstalled);
+      expect(await Directory('${support.path}/runtime').exists(), isFalse);
+      expect(await File('${support.path}/reset-journal.json').exists(), isTrue);
+      final keptEntries = await Directory('${support.path}/kept').list().toList();
+      expect(keptEntries.whereType<Directory>(), hasLength(1));
+
+      final archive = await _runtimeArchive(await _support());
+      final installer = MacRuntimeBridge(
+        appSupportPath: support.path,
+        manifestOverride: await _manifestFor(archive),
+        archiveFileOverride: archive,
+      );
+      await installer.install();
+      expect((await installer.status()).phase, RuntimePhase.installed);
+      const restoredSkill = 'runtime/home/.dsh/skills/keep-skill/SKILL.md';
+      expect(await File('${support.path}/$restoredSkill').exists(), isTrue);
+      expect(await File('${support.path}/runtime/home/.dsh/legacy.txt').readAsString(), 'legacy\n');
+      expect(await File('${support.path}/pending-keep').exists(), isFalse);
+      expect(await File('${support.path}/reset-journal.json').exists(), isFalse);
+      final keptAfter = await Directory('${support.path}/kept').list().toList();
+      expect(keptAfter, isEmpty);
+    });
+
+    test('a copy failure aborts reset without touching the runtime or state', () async {
+      final support = await _support();
+      await _writeInstalled(support, skills: {'keep-skill'});
+      final bridge = MacRuntimeBridge(appSupportPath: support.path, manifestOverride: _manifest);
+      await bridge.status();
+      final keptRoot = Directory('${support.path}/kept');
+      await keptRoot.create(recursive: true);
+      await Process.run('/bin/chmod', ['555', keptRoot.path]);
+      addTearDown(() => Process.run('/bin/chmod', ['755', keptRoot.path]));
+
+      await expectLater(
+        bridge.reset(keep: const ResetKeep(uiAndSkills: true)),
+        throwsA(isA<PlatformException>().having((e) => e.code, 'code', 'reset_failed')),
+      );
+      expect(await File('${support.path}/runtime/node/bin/node').exists(), isTrue);
+      expect((await bridge.status()).phase, RuntimePhase.installed);
+      expect(await File('${support.path}/reset-journal.json').exists(), isFalse);
+      expect(await Directory('${support.path}/kept/.staging-marker').exists(), isFalse);
+    });
+
+    test('two consecutive resets restore every kept generation', () async {
+      final support = await _support();
+      await _writeInstalled(support, skills: {'first'});
+      final firstBridge = MacRuntimeBridge(appSupportPath: support.path, manifestOverride: _manifest);
+      await firstBridge.status();
+      await firstBridge.reset(keep: const ResetKeep(uiAndSkills: true));
+
+      final archive = await _runtimeArchive(await _support());
+      final manifest = await _manifestFor(archive);
+      final installer = MacRuntimeBridge(
+        appSupportPath: support.path,
+        manifestOverride: manifest,
+        archiveFileOverride: archive,
+      );
+      await installer.install();
+      expect(await File('${support.path}/runtime/home/.dsh/skills/first/SKILL.md').exists(), isTrue);
+
+      // Second cycle: add another skill, reset again, reinstall again.
+      final second = File('${support.path}/runtime/home/.dsh/skills/second/SKILL.md');
+      await second.parent.create(recursive: true);
+      await second.writeAsString('second\n');
+      final secondBridge = MacRuntimeBridge(appSupportPath: support.path, manifestOverride: manifest);
+      await secondBridge.status();
+      await secondBridge.reset(keep: const ResetKeep(uiAndSkills: true));
+      final installer2 = MacRuntimeBridge(
+        appSupportPath: support.path,
+        manifestOverride: manifest,
+        archiveFileOverride: archive,
+      );
+      await installer2.install();
+      expect(await File('${support.path}/runtime/home/.dsh/skills/first/SKILL.md').exists(), isTrue);
+      expect(await File('${support.path}/runtime/home/.dsh/skills/second/SKILL.md').exists(), isTrue);
+      expect(await File('${support.path}/reset-journal.json').exists(), isFalse);
+    });
+  });
+
+  group('R3 managed skill cancel contract', () {
+    test('installs atomically, rejects stale generations and path traversal', () async {
+      final support = await _support();
+      await _writeInstalled(support);
+      final bridge = MacRuntimeBridge(appSupportPath: support.path, manifestOverride: _manifest);
+      final ok = await bridge.installManagedSkill(
+        requestId: 'req-1',
+        expectedRoot: '${support.path}/runtime/home/.dsh',
+        expectedToken: 'macos',
+        expectedGeneration: null,
+        name: 'demo',
+        files: {'SKILL.md': 'hello\n'},
+      );
+      expect(ok.current, isTrue);
+      expect(ok.result, endsWith('/skills/demo'));
+      expect(await File('${ok.result}/SKILL.md').readAsString(), 'hello\n');
+      expect((await bridge.status()).managedSkillGeneration, 1);
+
+      final stale = await bridge.installManagedSkill(
+        requestId: 'req-stale',
+        expectedRoot: '${support.path}/runtime/home/.dsh',
+        expectedToken: 'macos',
+        expectedGeneration: 0,
+        name: 'stale',
+        files: {'SKILL.md': 'nope'},
+      );
+      expect(stale.current, isFalse);
+      expect(stale.reason, 'stale');
+
+      final evil = await bridge.installManagedSkill(
+        requestId: 'req-evil',
+        expectedRoot: '${support.path}/runtime/home/.dsh',
+        expectedToken: 'macos',
+        expectedGeneration: 1,
+        name: 'evil',
+        files: {'../escape.txt': 'x'},
+      );
+      expect(evil.current, isFalse);
+      expect(evil.reason, 'invalid');
+      expect(await File('${support.path}/runtime/home/.dsh/escape.txt').exists(), isFalse);
+    });
+
+    test('cancel before or during an install prevents any success receipt or leftover', () async {
+      final support = await _support();
+      await _writeInstalled(support);
+      final bridge = MacRuntimeBridge(appSupportPath: support.path, manifestOverride: _manifest);
+
+      await bridge.cancelManagedSkill('req-cancelled');
+      final early = await bridge.installManagedSkill(
+        requestId: 'req-cancelled',
+        expectedRoot: '${support.path}/runtime/home/.dsh',
+        expectedToken: 'macos',
+        expectedGeneration: 0,
+        name: 'cancelled',
+        files: {'SKILL.md': 'x'},
+      );
+      expect(early.current, isFalse);
+      expect(early.reason, 'cancelled');
+      expect(await Directory('${support.path}/runtime/home/.dsh/skills/cancelled').exists(), isFalse);
+
+      final future = bridge.installManagedSkill(
+        requestId: 'req-mid',
+        expectedRoot: '${support.path}/runtime/home/.dsh',
+        expectedToken: 'macos',
+        expectedGeneration: 0,
+        name: 'midway',
+        files: {for (var i = 0; i < 40; i++) 'f$i.txt': 'x' * 200},
+      );
+      await bridge.cancelManagedSkill('req-mid');
+      final mid = await future;
+      expect(mid.current, isFalse);
+      expect(mid.result, isNull);
+      expect(await Directory('${support.path}/runtime/home/.dsh/skills/midway').exists(), isFalse);
+      // Generation must not have advanced for a cancelled request.
+      expect((await bridge.status()).managedSkillGeneration, isNull);
+      final skillsDir = Directory('${support.path}/runtime/home/.dsh/skills');
+      final leftovers = await skillsDir.exists()
+          ? await skillsDir.list().where((e) => e.path.contains('.install-') || e.path.contains('.backup-')).toList()
+          : <FileSystemEntity>[];
+      expect(leftovers, isEmpty);
+    });
+  });
+}

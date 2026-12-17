@@ -12118,119 +12118,12 @@ class L10nZh extends L10n {
   String get stargazerBadgeHint => '线索：在关于页点亮并核验一颗 GitHub Star，铸造专属鎏金铭牌';
 
   @override
-  String get stargazerInviteEyebrow => 'STARGAZER · 纪念星章';
-
-  @override
-  String get stargazerInviteTitle => '星海同行者 · 像素铭牌';
-
-  @override
-  String get stargazerInviteBody => '点亮 GitHub Star，嵌入金星并镌刻背面钢印';
-
-  @override
-  String get stargazerInviteAction => '视检 / 点亮';
-
-  @override
-  String get stargazerPlaqueEyebrow => 'STARGAZER TAG';
-
-  @override
-  String get stargazerPlaqueTitle => '轻触进入 3D 视检';
-
-  @override
-  String get stargazerTiltHint => '拖拽可 360° 旋转视检 · 轻点按钮翻转正反面';
-
-  @override
-  String get stargazerSheetTitle => '铭牌视检';
-
-  @override
-  String get stargazerInspectFront => '正面浮雕';
-
-  @override
-  String get stargazerInspectBack => '背面钢印';
-
-  @override
-  String get stargazerInspectZoom => '放大微距';
-
-  @override
-  String get stargazerSheetLead => '每一颗 Star 都是让这条小飞鱼游向更远海域的灯塔。通过 GitHub 零权限只读核验后，这枚珐琅鎏金星章将永久镌刻你的名字。';
-
-  @override
-  String get stargazerSignInTitle => '连接 GitHub 核验 Star';
-
-  @override
-  String get stargazerSignInLead => '仅读取公开资料与公开点星状态（零代码与写权限）。';
-
-  @override
-  String stargazerVerifySignedIn(String login) {
-    return '一键核验 @$login 并铸造星章';
-  }
-
-  @override
-  String get stargazerConnectAndVerify => '连接 GitHub 核验点亮';
-
-  @override
-  String get stargazerOpenRepo => '去 GitHub 仓库点颗 Star';
-
-  @override
-  String stargazerChecking(String login) {
-    return '正在向星海航标核验 @$login 的点星记录…';
-  }
-
-  @override
-  String stargazerNotYetStarred(String login) {
-    return '已连接 @$login，不过还没在仓库看到你的星星。点下方去仓库点一下 Star，回来点「再验一次」即可立即铸造！';
-  }
-
-  @override
-  String get stargazerVerifyAgain => '点好啦，再验一次';
-
-  @override
-  String get stargazerNetworkError => '暂时没连上 GitHub 接口，请稍后再试一次。';
-
-  @override
-  String get stargazerUnconfigured => '当前构建未配置 GitHub 设备流客户端，请在发行版中核验。';
-
-  @override
-  String get stargazerForgedTitle => '鎏金星章已为你铸就';
-
-  @override
-  String get stargazerForgedBody => '这枚星章已常驻在关于页与深海藏品匣中；下次去伙伴小屋看看，她也有一句悄悄话想对你说。';
-
-  @override
-  String get stargazerEngravedAccount => '镌刻署名';
-
-  @override
-  String get stargazerEngravedDate => '点星纪年';
-
-  @override
-  String get stargazerSwitchAccount => '切换 GitHub 账号';
-
-  @override
-  String get whaleIslandTitle => '鲸屿 · 3D 盒庭';
-
-  @override
   String whaleIslandNumberedTitle(int serialNo) {
     return '第 $serialNo 号鲸屿';
   }
 
   @override
   String get whaleIslandCardLitPendingSubtitle => '暖灯已亮 · 同步领取你的全球鲸屿编号';
-
-  @override
-  String get whaleIslandOneTapStarCta => '一键前往点 Star，领取我的专属鲸屿';
-
-  @override
-  String whaleIslandVerifyNowSignedIn(String login) {
-    return '已点过 Star？立即核验 @$login';
-  }
-
-  @override
-  String get whaleIslandVerifyNowConnect => '已点过 Star？连接 GitHub 立即领取';
-
-  @override
-  String get whaleIslandReturnGuideSignedIn => '点完 Star 切回应用，将自动为你核验并刻上专属编号';
-
-  @override
-  String get whaleIslandReturnGuideSignIn => '点完 Star 回来后，一步连接 GitHub 即可领取全球唯一编号';
 
   @override
   String whaleIslandDaysTogether(int days) {
@@ -12259,22 +12152,10 @@ class L10nZh extends L10n {
   String get whaleIslandSyncNumber => '同步鲸屿编号';
 
   @override
-  String get whaleIslandSyncingNumber => '正在领取全球鲸屿编号…';
-
-  @override
-  String get whaleIslandClaimSyncError => 'Star 已核验成功！鲸屿发号服务暂时未连上，可随时轻点「同步鲸屿编号」补领全球顺号。';
-
-  @override
-  String get whaleIslandClaimUnauthorized => 'GitHub 登录态已失效，请重新连接后同步鲸屿编号。';
-
-  @override
   String get whaleIslandStageLoading => '正在点亮 3D 鲸屿暖灯…';
 
   @override
   String get whaleIslandStageUnavailable => '3D 鲸屿引擎暂时无法加载，可稍后重试。';
-
-  @override
-  String get whaleIslandZeroScopeNote => '零仓库写权限 · 仅核验公开点星状态';
 
   @override
   String whaleIslandUnlockCelebration(int serialNo) {
@@ -12282,15 +12163,10 @@ class L10nZh extends L10n {
   }
 
   @override
-  String whaleIslandStatsScarcity(int claimed, String nextSerial) {
-    return '$claimed 位观星者已入驻 · 下一顺号 NO. $nextSerial';
-  }
-
-  @override
   String get whaleIslandSettingsEntryTitle => '鲸屿 · 专属 3D 小屋';
 
   @override
-  String get whaleIslandSettingsEntryUnlit => '点 Star 领取专属编号';
+  String get whaleIslandSettingsEntryUnlit => '专属 3D 小屋';
 
   @override
   String get whaleIslandEntryValueUnlit => '点 Star 领取';
@@ -12299,15 +12175,6 @@ class L10nZh extends L10n {
   String whaleIslandSettingsEntryLit(int serial) {
     return '第 $serial 号鲸屿 · 进入 360° 盒庭';
   }
-
-  @override
-  String get whaleIslandStarPromptCardTitle => '点亮 Star，领走你的全球唯一 3D 小屋';
-
-  @override
-  String get whaleIslandStarPromptCardSub => '829,440 种绝版组合 · 专属金属浮雕编号铭牌';
-
-  @override
-  String get whaleIslandStarPromptPreviewBtn => '先逛 3D 小屋';
 
   @override
   String get whaleIslandPosterBtn => '卡片';
@@ -12353,6 +12220,100 @@ class L10nZh extends L10n {
 
   @override
   String get whaleIslandCardVerseSakuraLoft => '茶凉了一半，\n花还在落。';
+
+  @override
+  String get insightsSection => 'DSH Insights 产品分析';
+
+  @override
+  String get insightsFooter =>
+      '独立的、默认关闭的产品分析，与上面的上游统计完全分开（独立授权、安装标识、队列和服务器）。仅统计授权安装实例的功能使用、版本、平台、粗粒度地区、模型类别、更新漏斗和标准化错误类别；不收集对话、提示词、回复、代码、文件路径、命令、密钥、设备序列号或原始日志。统计的是授权安装实例，不是真实自然人数。';
+
+  @override
+  String get insightsStatusUndecided => '未开启';
+
+  @override
+  String get insightsStatusGranted => '已开启';
+
+  @override
+  String get insightsStatusDenied => '已拒绝';
+
+  @override
+  String get insightsToggleTitle => '加入 DSH Insights';
+
+  @override
+  String get insightsToggleSubtitle => '默认关闭。开启前不会创建统计标识，也不会发送任何数据。';
+
+  @override
+  String get insightsToggleOnSubtitle => '授权安装实例的匿名产品分析，可随时撤回并清理本地队列。';
+
+  @override
+  String get insightsToggleDeniedSubtitle => '已拒绝；不会收集或发送任何 Insights 数据。';
+
+  @override
+  String get insightsViewData => '查看本地暂存数据';
+
+  @override
+  String get insightsViewDataSubtitle => '只显示指标类别与计数，不含任何对话内容';
+
+  @override
+  String get insightsDataTitle => '本地暂存的 Insights 统计';
+
+  @override
+  String get insightsDataEmpty => '本地没有暂存数据。';
+
+  @override
+  String get insightsKindActive => '活跃';
+
+  @override
+  String get insightsKindModel => '模型类别';
+
+  @override
+  String get insightsKindFeature => '功能使用';
+
+  @override
+  String get insightsKindUpdate => '更新事件';
+
+  @override
+  String get insightsKindStability => '稳定性';
+
+  @override
+  String get insightsDelete => '删除我的数据';
+
+  @override
+  String get insightsDeleteSubtitle => '用独立删除凭据清除服务器上的统计，并销毁本地标识';
+
+  @override
+  String get insightsDeleteConfirmTitle => '删除 DSH Insights 数据？';
+
+  @override
+  String get insightsDeleteConfirmBody => '将清除这台安装已上传的统计和本地标识。删除后需要重新选择加入才会重新统计，此操作不可撤销。';
+
+  @override
+  String get insightsDeletePending => '删除请求未完成，点击重试';
+
+  @override
+  String get insightsDeleteFailed => '删除失败，请检查网络后重试';
+
+  @override
+  String insightsPrivacyVersion(String version) {
+    return '隐私说明版本 $version';
+  }
+
+  @override
+  String insightsLastSent(String time) {
+    return '最近发送：$time';
+  }
+
+  @override
+  String get insightsNeverSent => '尚未发送';
+
+  @override
+  String insightsPendingCount(int days, int events) {
+    return '本地暂存 $days 天 · $events 项指标';
+  }
+
+  @override
+  String get usageStatsMacPaused => 'Mac 移植版与上游使用统计协议不兼容，已暂停发送；这里保留你原来的开关偏好，不合并到 DSH Insights，恢复发送前会重新说明接收方和数据范围。';
 
   @override
   String get iosSaveToFiles => '存到「文件」';
@@ -21964,9 +21925,6 @@ class L10nZh extends L10n {
   String get searchKwCommunity => '交流群,QQ 群,论坛,反馈';
 
   @override
-  String get searchKwStar => 'GitHub,星标,点赞';
-
-  @override
   String get searchKwLicenses => '许可证,开源,License';
 
   @override
@@ -22177,6 +22135,9 @@ class L10nZh extends L10n {
 
   @override
   String get searchKwSlimMode => '精简,简洁,收起,隐藏,功能太多,臃肿,伙伴,小屋,酒馆,桌宠,宠物,鲸屿,社区,论坛';
+
+  @override
+  String get searchKwInsights => '洞察,产品分析,遥测,统计,隐私,数据,DSH Insights';
 
   @override
   String get selfUpdateTransport => '安装路线';
@@ -24391,69 +24352,6 @@ class L10nZh extends L10n {
 
   @override
   String get speechInsecure => '服务地址非 HTTPS，为防泄露不会发送 Key。';
-
-  @override
-  String starPromptTitle(int hours) {
-    String _temp0 = intl.Intl.pluralLogic(
-      hours,
-      locale: localeName,
-      other: '本鱼已经在 DSH Go 里陪你 $hours 个小时啦⁠~',
-      one: '本鱼已经在 DSH Go 里陪你一个小时啦⁠~',
-      zero: '本鱼已经在 DSH Go 里陪你半个小时啦⁠~',
-    );
-    return '$_temp0';
-  }
-
-  @override
-  String get starPromptBody => '这是一个免费开源的项目，如果它让你的移动端体验更好了一点，拜托点个 Star 支持一下，这对本鱼是很大的鼓励！';
-
-  @override
-  String get starPromptPlea => '拜托你啦~ 这真的很重要！！';
-
-  @override
-  String get starPromptBody2 => '看来你挺喜欢这里嘛！点个 Star 只要几秒钟，却能让更多人发现 DSH Go，本鱼也会更有干劲！';
-
-  @override
-  String get starPromptPlea2 => '就差你这一颗星星啦~';
-
-  @override
-  String get starPromptBody3 => 'DSH Go 不收费、没有广告，全靠大家的 Star 让更多人看到。如果它帮到了你，就送本鱼一颗星星吧！';
-
-  @override
-  String get starPromptPlea3 => '本鱼眼巴巴地等着呢~';
-
-  @override
-  String get starPromptBody4 => '这么久了，本鱼一直都在。如果 DSH Go 已经成了你每天都会打开的 App，点个 Star 就是给作者最好的回礼。';
-
-  @override
-  String get starPromptPlea4 => '求求你啦，就点一下下~';
-
-  @override
-  String get starPromptBody5 => '这是本鱼最后一次问你啦。不管点不点，本鱼都会一直陪着你。要是愿意的话，点个 Star 让本鱼开心一下吧！';
-
-  @override
-  String get starPromptPlea5 => '最后一次，拜托啦！';
-
-  @override
-  String get starPromptStar => '去 GitHub 点 Star';
-
-  @override
-  String get starPromptDone => '已经点过啦';
-
-  @override
-  String get starPromptLater => '下次再说';
-
-  @override
-  String get starSettingsTitle => '给 DSH Go 点个 star';
-
-  @override
-  String get starMonthTitle => 'DSH Go 满月啦⁠~';
-
-  @override
-  String get starMonthBody => '公测一个月，DSH Go 发了 20 多个版本、加了超多新功能，而且一直免费开源。Star 越多，就有越多人能发现它——满月这天，能不能点一颗支持一下？';
-
-  @override
-  String get starMonthPlea => '已经有 3.5 万多位朋友点亮了星星，就差你这一颗啦⁠~ 一起助力 AI 普惠的梦想！';
 
   @override
   String get hubStartPage => '起始页';
@@ -30032,9 +29930,6 @@ class L10nZh extends L10n {
   String get updateExportApkFailed => '没能导出安装包';
 
   @override
-  String get updateStarProject => '去 Star';
-
-  @override
   String get updateCancelDownload => '取消下载';
 
   @override
@@ -32258,14 +32153,6 @@ class L10nZh extends L10n {
   @override
   String visitTopLine(int count) {
     return '来过 $count 天';
-  }
-
-  @override
-  String visitStarsLine(int stars) {
-    final intl.NumberFormat starsNumberFormat = intl.NumberFormat.decimalPattern(localeName);
-    final String starsString = starsNumberFormat.format(stars);
-
-    return '$starsString 人在 GitHub 点了 Star';
   }
 
   @override

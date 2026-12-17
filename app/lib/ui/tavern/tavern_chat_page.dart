@@ -15,6 +15,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../feel/feel.dart';
+import '../../insights/insights_controller.dart';
+import '../../insights/insights_models.dart';
 import '../../l10n/l10n.dart';
 import '../../speech/read_aloud.dart';
 import '../../speech/voice_cloud.dart';
@@ -944,10 +946,7 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
                 _finish(
                   error: l10n.tavernFiltered,
                   calm: true,
-                  action: (
-                    label: l10n.tavernRegenerate,
-                    onPressed: () => _runReply(message.nodeId),
-                  ),
+                  action: (label: l10n.tavernRegenerate, onPressed: () => _runReply(message.nodeId)),
                 );
               default:
                 if (_overCost(message) case final over?) {
@@ -1175,6 +1174,7 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
   void _countMessage({required bool said}) {
     if (_tavern is TavernPreview) return;
     ref.read(usageStatsProvider.notifier).count(UsageCount.tavern);
+    ref.read(insightsProvider.notifier).recordFeature(InsightsFeature.tavern);
     if (said) ref.read(talkDaysProvider.notifier).count();
   }
 
@@ -1570,9 +1570,8 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
   }
 
   void _runReply(String nodeId, {bool continuing = false}) {
-    Stream<TavernEvent> start() => continuing
-        ? _tavern.continueReply(widget.chatId, nodeId)
-        : _tavern.regenerate(widget.chatId, nodeId);
+    Stream<TavernEvent> start() =>
+        continuing ? _tavern.continueReply(widget.chatId, nodeId) : _tavern.regenerate(widget.chatId, nodeId);
     _run(() {
       if (_groupChat || _mvuOn == null || _mvuSettled) return start();
       _waitingMvuReply = true;
@@ -2293,7 +2292,8 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
                       if (metrics != null && metrics.axis == Axis.vertical) {
                         // A layout correction can start a ballistic scroll synchronously.
                         // Let the ensuing metrics notification update the chrome after layout.
-                        if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) return false;
+                        if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks)
+                          return false;
                         // Shaded whenever the story is longer than the screen, at either
                         // end too: the oldest message sits close under the header and an
                         // overscroll pulls the text under it.
