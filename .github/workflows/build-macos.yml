@@ -1,7 +1,11 @@
 name: build-macos
 
-# Builds the macOS DMG once for a commit. The accepted artifact is later
-# published as-is by release-macos.yml (which never rebuilds).
+# Builds the macOS DMG once for a commit and, when every gate is green, tags
+# that commit and publishes the very same DMG through release-macos.yml (which
+# never rebuilds). Green means: the checks workflow passes (run here as the
+# `tests` job), the DMG builds, and the run is on main for a version that has
+# no release yet. There is no separate confirmation step: dispatch this
+# workflow on main when app/pubspec.yaml carries the version to ship.
 on:
   workflow_dispatch:
 
@@ -9,9 +13,19 @@ permissions:
   contents: read
 
 jobs:
+  tests:
+    uses: ./.github/workflows/checks.yml
+
   build:
+    needs: tests
     runs-on: macos-15
     timeout-minutes: 60
+    permissions:
+      contents: write # push the release tag after the DMG is built
+    outputs:
+      tag: ${{ steps.gate.outputs.tag }}
+      publish: ${{ steps.gate.outputs.publish }}
+      sha256: ${{ steps.meta.outputs.sha256 }}
 
     steps:
       - uses: actions/checkout@v4
@@ -65,6 +79,7 @@ jobs:
           DEVELOPER_DIR: ${{ env.DEVELOPER_DIR }}
 
       - name: checksums and build metadata
+        id: meta
         working-directory: app/build/macos
         run: |
           shasum -a 256 ./*.dmg | tee SHA256SUMS
@@ -89,6 +104,7 @@ jobs:
               json.dump(meta, f, ensure_ascii=False, indent=2, sort_keys=True)
           print(json.dumps(meta, ensure_ascii=False, indent=2, sort_keys=True))
           PY
+          echo "sha256=$(python3 -c "import json;print(json.load(open('build-meta.json'))['sha256'])")" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -99,3 +115,70 @@ jobs:
             app/build/macos/build-meta.json
           if-no-files-found: error
           retention-days: 14
+
+      # Publishing is version-driven: a build only ships when main carries a
+      # version without a release yet. Other branches and already released
+      # versions still produce the artifact, they just stop here.
+      - name: decide whether this build gets published
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ github.ref }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          version="$(grep -m1 '^version:' app/pubspec.yaml | awk '{print $2}' | cut -d+ -f1)"
+          tag="v$version"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if [[ "$REF" != "refs/heads/main" ]]; then
+            echo "::notice::built from $REF, not main: build only, no release"
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::notice::$tag is already released: build only, no release (bump app/pubspec.yaml to ship)"
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # A tag without a release is an earlier publish attempt that died
+          # halfway; reuse it only when it sits on this very commit.
+          tag_commit="$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha 2>/dev/null || true)"
+          if [[ -n "$tag_commit" && "$tag_commit" != "$COMMIT" ]]; then
+            echo "::error::tag $tag points at $tag_commit, not at this build commit $COMMIT; bump the version"
+            exit 1
+          fi
+          if [[ -n "$tag_commit" ]]; then
+            echo "tag_exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag_exists=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "publish=true" >> "$GITHUB_OUTPUT"
+
+      - name: tag the build commit
+        if: steps.gate.outputs.publish == 'true'
+        env:
+          TAG: ${{ steps.gate.outputs.tag }}
+          TAG_EXISTS: ${{ steps.gate.outputs.tag_exists }}
+        run: |
+          set -euo pipefail
+          if [[ "$TAG_EXISTS" == "true" ]]; then
+            echo "tag $TAG already on this commit"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" -m "DSH Go Mac ${TAG#v}"
+          git push origin "refs/tags/$TAG"
+
+  # Publishes the artifact of this very run: no rebuild, no second approval.
+  publish:
+    needs: build
+    if: needs.build.outputs.publish == 'true'
+    permissions:
+      contents: write
+      actions: read
+    uses: ./.github/workflows/release-macos.yml
+    with:
+      tag: ${{ needs.build.outputs.tag }}
+      run_id: ${{ github.run_id }}
+      sha256: ${{ needs.build.outputs.sha256 }}

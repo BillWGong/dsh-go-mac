@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Also the test gate of build-macos: a release only ships when these pass on
+  # the same commit.
+  workflow_call:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}

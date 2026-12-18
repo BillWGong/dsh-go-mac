@@ -1,12 +1,15 @@
 name: release-macos
 
 # Publishes the exact DMG artifact produced by an accepted build-macos run.
-# It NEVER builds: pushing a tag does not trigger it; run it manually with
-# the accepted run id and SHA-256 after the developer has verified the app.
-#
-#   gh workflow run release-macos.yml -f tag=v2.0.1 -f run_id=<build run id> -f sha256=<64 hex>
+# It NEVER builds. It is reached two ways:
+#   - automatically: build-macos calls it as a reusable workflow once the
+#     tests and the DMG are green, with the tag it just pushed;
+#   - manually (recovery): gh workflow run release-macos.yml -f tag=v2.0.1 \
+#     -f run_id=<build run id> -f sha256=<64 hex>
 #
 # The workflow verifies:
+#   - the build run succeeded (skipped when it runs inside that very run, where
+#     the caller's `needs: build` already enforces it);
 #   - the tag commit equals the build run's commit;
 #   - the tag exists and matches app/pubspec.yaml's version;
 #   - build-meta.json (commit, version, asset, sha256) matches the artifact;
@@ -23,6 +26,20 @@ on:
       sha256:
         description: '已验收 DMG 的 SHA-256（64 位十六进制）'
         required: true
+  workflow_call:
+    inputs:
+      tag:
+        description: '要发布的 tag（build-macos 在构建通过后推到该提交）'
+        required: true
+        type: string
+      run_id:
+        description: 'build-macos 运行 ID'
+        required: true
+        type: string
+      sha256:
+        description: 'build-meta.json 记录的 DMG SHA-256'
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -53,8 +70,15 @@ jobs:
           conclusion="$(jq -r '.conclusion' <<<"$run_json")"
           head_sha="$(jq -r '.headSha' <<<"$run_json")"
           workflow="$(jq -r '.workflowName' <<<"$run_json")"
-          [[ "$conclusion" == "success" ]] || { echo "::error::build run $RUN_ID is not successful"; exit 1; }
           [[ "$workflow" == "build-macos" ]] || { echo "::error::run $RUN_ID is not a build-macos run"; exit 1; }
+          if [[ "$RUN_ID" == "$GITHUB_RUN_ID" ]]; then
+            # Called by build-macos from inside that run, which is therefore not
+            # finished yet; `needs: build` in the caller already requires it to
+            # be green.
+            echo "publishing from build run $RUN_ID itself"
+          else
+            [[ "$conclusion" == "success" ]] || { echo "::error::build run $RUN_ID is not successful"; exit 1; }
+          fi
           tag_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object.sha' 2>/dev/null || true)"
           if [[ -z "$tag_sha" ]]; then
             echo "::error::tag $TAG does not exist; push the tag on the accepted commit first"
