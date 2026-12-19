@@ -130,7 +130,7 @@ export function Hero({ ready }: { ready: boolean }) {
               animate={ready ? { opacity: 1 } : {}}
               transition={{ duration: 0.9, delay: 1.05 }}
             >
-              <span>macOS 12+</span><span>Apple Silicon</span><span>AGPL-3.0</span><span>v2.1.0</span><span>DSH 0.3.0</span>
+              <span>macOS 12+</span><span>Apple Silicon</span><span>AGPL-3.0</span><span>v2.1.1</span><span>DSH 0.3.0</span>
             </motion.div>
 
             <motion.p

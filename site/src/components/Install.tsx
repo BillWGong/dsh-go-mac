@@ -19,7 +19,7 @@ export function Install() {
         <span className="kicker">05 / INSTALL</span>
         <RevealTitle>装上，<em>再评判</em>。</RevealTitle>
         <p className="install-note">
-          2.1.0 内置引擎为 DSH 0.3.0-rc.1（Node 24，基于上游 DSH Go 1.9.2 的能力），面向 macOS 独立设计：新增菜单栏 Agent 与 ⌥Space 快速任务、自建下载镜像与更新清单、统一窗口安全区；Insights 默认开启，可在「设置 › 隐私与分享」关闭或删除。升级会替换运行时，对话、插件和设置保留；运行时里手动安装的依赖需要重装。当前构建为 ad-hoc 签名（未公证），暂未接入 Sparkle 2 增量更新；上游 2.1.x 蜂巢依赖新版运行时协议，暂未移植，也未添加占位入口。
+          2.1.1 修复 macOS 凭据保存失败（DeepSeek API Key / 自定义 Provider Key 改走登录钥匙串，issue #7），并包含菜单栏 Agent 与 ⌥Space 快速任务、自建下载镜像与更新清单、统一窗口安全区；内置引擎为 DSH 0.3.0-rc.1（Node 24，基于上游 DSH Go 1.9.2 的能力）。Insights 默认开启，可在「设置 › 隐私与分享」关闭或删除。升级会替换运行时，对话、插件和设置保留；运行时里手动安装的依赖需要重装。当前构建为 ad-hoc 签名（未公证），暂未接入 Sparkle 2 增量更新；上游 2.1.x 蜂巢依赖新版运行时协议，暂未移植，也未添加占位入口。
         </p>
 
         <div className="install-grid">

@@ -4,7 +4,7 @@ name: release-macos
 # It NEVER builds: pushing a tag does not trigger it; run it manually with
 # the accepted run id and SHA-256 after the developer has verified the app.
 #
-#   gh workflow run release-macos.yml -f tag=v2.1.0 -f run_id=<build run id> -f sha256=<64 hex>
+#   gh workflow run release-macos.yml -f tag=v2.1.1 -f run_id=<build run id> -f sha256=<64 hex>
 #
 # The workflow verifies:
 #   - the tag commit equals the build run's commit;

@@ -16,7 +16,7 @@
 面向 macOS 独立设计的桌面 Agent 客户端：本机引擎开箱即用、菜单栏/全局快捷键快速发任务、Mac 操控权限透明、本机与远程主机统一会话。</p>
 
 <p>
-<a href="https://dshgomac.lz-s.cn/download/2.1.0/dsh-go-mac-2.1.0-macos-arm64.dmg?v=e38ba489"><b>下载 DMG（镜像）</b></a> ·
+<a href="https://dshgomac.lz-s.cn/download/2.1.1/dsh-go-mac-2.1.1-macos-arm64.dmg"><b>下载 DMG（镜像）</b></a> ·
 <a href="https://github.com/BillWGong/dsh-go-mac/releases/latest">GitHub Releases 备用</a> ·
 <a href="https://github.com/BillWGong/homebrew-tap">brew install --cask BillWGong/tap/dsh-go-mac</a> ·
 <a href="https://www.bilibili.com/video/BV1njxJ6WE59/">演示视频</a> ·
@@ -33,21 +33,22 @@
 
 ---
 
-## v2.1.0：面向 macOS 的桌面 Agent 客户端
+## v2.1.1：面向 macOS 的桌面 Agent 客户端
 
-这一版把桌面效率、分发基础设施与品牌一致性补齐，并纳入此前内部测试版（2.0.1 已撤回，非公开版本）的全部修复。
+这一版修复 macOS 凭据保存失败（[#7](https://github.com/BillWGong/dsh-go-mac/issues/7)），并纳入 2.1.0 的桌面效率、分发基础设施与品牌一致性升级（2.1.0 因该凭据问题已撤回；2.0.1 为内部测试版）。
 
 | | |
 | :--- | :--- |
+| **凭据保存修复（#7）** | macOS 的 DeepSeek API Key、自定义 Provider Key 等改走登录钥匙串（`usesDataProtectionKeychain=false`），修复 ad-hoc 签名下 `-34018` 保存失败；失败日志不再只显示「重试」 |
 | **菜单栏 Agent + 快速任务** | 状态栏实时显示回合/耗时/待批准/主机；「快速任务」或全局快捷键 ⌥Space 可把任务发给当前会话或新建对话，状态全部来自真实运行时会话，不读剪贴板/屏幕，不绕过审批 |
 | **自建下载镜像 + 更新清单** | `dshgomac.lz-s.cn/download/...` 下载镜像与 `/updates/latest.json` 正式清单，应用优先查询镜像并校验 SHA-256，GitHub Releases / `update.json` / API / 加速器依次回退 |
 | **桌面统一安全区** | 终端、会话搜索、输出、媒体查看、Diff、论坛、启动/壁纸编辑、伙伴日志、Bot 对话等所有自绘顶栏页面统一避开红黄绿按钮；窗口拖动、双击缩放、⌘, 设置、居中玻璃弹层 |
 | **品牌统一** | 导出海报、截图/长图文件名、分享码文件名与 metadata、系统权限提示统一为 DSH Go Mac / `dsh-go-mac`；上游署名、AGPL、`dshgo://` 与 `.dshgo` 兼容格式保留 |
-| **Insights** | 默认开启（首次启动展示范围，可随时关闭/删除；明确拒绝或删除过的保持关闭），遥测标识 `2.1.0-mac` |
+| **Insights** | 默认开启（首次启动展示范围，可随时关闭/删除；明确拒绝或删除过的保持关闭），遥测标识 `2.1.1-mac` |
 | **首次启动与归属** | 下载来源确认页指向本项目 GitHub Releases；设置/关于区分 DSH Go Mac、维护者与上游原作者；清理「点 Star 领取」及手机措辞 |
 | **鲸屿 3D** | macOS 暂未移植实时 WebView 场景，显示同主题 3D 渲染预览与说明 |
 
-**下载**：[自建镜像（推荐）](https://dshgomac.lz-s.cn/download/2.1.0/dsh-go-mac-2.1.0-macos-arm64.dmg?v=e38ba489) · [GitHub Releases](https://github.com/BillWGong/dsh-go-mac/releases) · 校验值见 `SHA256SUMS` / `update.json`。未签名构建首次打开被 Gatekeeper 拦时右键「打开」或执行 `xattr -dr com.apple.quarantine "/Applications/DSH Go Mac.app"`。
+**下载**：[自建镜像（推荐）](https://dshgomac.lz-s.cn/download/2.1.1/dsh-go-mac-2.1.1-macos-arm64.dmg) · [GitHub Releases](https://github.com/BillWGong/dsh-go-mac/releases) · 校验值见 `SHA256SUMS` / `update.json`。未签名构建首次打开被 Gatekeeper 拦时右键「打开」或执行 `xattr -dr com.apple.quarantine "/Applications/DSH Go Mac.app"`。
 
 **已知限制**：真实增量更新（Sparkle 2）需要 Developer ID 签名与公证，当前项目为 ad-hoc 签名且无签名证书，本版继续使用 SHA-256 校验的完整 DMG + 自建更新清单；上游 2.1.x 的 Agent Hive/蜂巢依赖新版 `agent-host` 运行时协议，当前内置 DSH 0.3.0-rc.1 不含该协议，因此未添加占位入口，留待运行时同步后移植。完整说明见 [CHANGELOG](docs/changelog.md)。
 
@@ -157,7 +158,7 @@ DSH Go Mac
 | | |
 | :--- | :--- |
 | ✅ 可以日常用 | 本机引擎、官方直连、远程、通知审批、文件/PDF/语音、桌宠、手机连接、分享卡、应用内更新 |
-| ✅ v2.1.0 | 菜单栏 Agent + ⌥Space 快速任务、下载镜像与更新清单、统一安全区、品牌统一、Insights 默认开启 |
+| ✅ v2.1.1 | macOS 凭据保存修复（#7）、菜单栏 Agent + ⌥Space 快速任务、下载镜像与更新清单、统一安全区、品牌统一、Insights 默认开启 |
 | ✅ v2.0.0 | DSH 0.3、官方自动电脑操作、时间线、连接器与 MCP、执行主机、可视化回复、精简模式、新插件市场 |
 | 🚧 还没做 | 签名/公证、Intel 构建、视频壁纸原生播放 |
 | ❌ 不做 | Intel Mac、Windows |
@@ -175,7 +176,7 @@ DSH Go Mac
 
 **视频壁纸为什么不动？** 原生视频纹理尚未移植到 macOS，显示首帧；图片壁纸和动态帧壁纸正常。
 
-**提示「dsh_go 已损坏」？** 这是 1.5.0 的 DMG 问题，1.5.1 已修复。请下载 2.1.0；DMG 里是「DSH Go Mac.app」，会直接覆盖旧版本，不必先删。
+**提示「dsh_go 已损坏」？** 这是 1.5.0 的 DMG 问题，1.5.1 已修复。请下载 2.1.1；DMG 里是「DSH Go Mac.app」，会直接覆盖旧版本，不必先删。
 
 </details>
 

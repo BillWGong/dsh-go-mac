@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
@@ -29,7 +30,14 @@ class AppSecureStorage {
   bool get _ohos => _injected == null && (_platform ?? Platform.operatingSystem) == 'ohos';
   FlutterSecureStorage get _fallback =>
       _injected ??
-      const FlutterSecureStorage(iOptions: IOSOptions(accessibility: KeychainAccessibility.unlocked_this_device));
+      const FlutterSecureStorage(
+        iOptions: IOSOptions(accessibility: KeychainAccessibility.unlocked_this_device),
+        // ad-hoc 签名的 macOS 构建没有 application-identifier / keychain-access-groups
+        // entitlement，Data Protection Keychain 的 SecItemAdd 会报 -34018
+        // (errSecMissingEntitlement)。macOS 必须落回登录钥匙串（useDataProtectionKeychain=false），
+        // 否则 DeepSeek API Key、自定义 Provider Key 等全部保存失败（issue #7）。
+        mOptions: MacOsOptions(usesDataProtectionKeychain: false),
+      );
 
   Future<String?> read({required String key}) async {
     if (!_ohos) return _fallback.read(key: key);
@@ -39,7 +47,15 @@ class AppSecureStorage {
   }
 
   Future<void> write({required String key, required String? value}) async {
-    if (!_ohos) return _fallback.write(key: key, value: value);
+    if (!_ohos) {
+      try {
+        return await _fallback.write(key: key, value: value);
+      } catch (error) {
+        // 只记录错误类型/错误码定位问题，不打印 key 或 value（可能含密钥）。
+        debugPrint('AppSecureStorage.write($key) failed: $error');
+        rethrow;
+      }
+    }
     if (value == null) return delete(key: key);
     await _channel.invokeMethod<void>('write', {'key': key, 'value': value});
   }

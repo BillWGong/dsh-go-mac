@@ -15,27 +15,27 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support.dart';
 
-const _dmgName = 'dsh-go-mac-2.1.0-macos-arm64.dmg';
-final _dmgBytes = utf8.encode('pretend this is a signed disk image for 2.1.0');
+const _dmgName = 'dsh-go-mac-2.1.1-macos-arm64.dmg';
+final _dmgBytes = utf8.encode('pretend this is a signed disk image for 2.1.1');
 final _dmgSha = sha256.convert(_dmgBytes).toString();
 
 Map<String, Object?> _githubRelease({required bool withDmg}) => {
-  'tag_name': 'v2.1.0',
-  'name': 'DSH Go Mac 2.1.0',
+  'tag_name': 'v2.1.1',
+  'name': 'DSH Go Mac 2.1.1',
   'body': 'notes',
-  'html_url': 'https://github.com/BillWGong/dsh-go-mac/releases/tag/v2.1.0',
+  'html_url': 'https://github.com/BillWGong/dsh-go-mac/releases/tag/v2.1.1',
   'published_at': '2026-12-16T00:00:00Z',
   'assets': [
     {
-      'name': 'dsh-go-2.1.0-arm64.apk',
-      'browser_download_url': 'https://github.com/BillWGong/dsh-go-mac/releases/download/v2.1.0/dsh-go-2.1.0-arm64.apk',
+      'name': 'dsh-go-2.1.1-arm64.apk',
+      'browser_download_url': 'https://github.com/BillWGong/dsh-go-mac/releases/download/v2.1.1/dsh-go-2.1.1-arm64.apk',
       'size': 10,
       'digest': 'sha256:${'a' * 64}',
     },
     if (withDmg)
       {
         'name': _dmgName,
-        'browser_download_url': 'https://github.com/BillWGong/dsh-go-mac/releases/download/v2.1.0/$_dmgName',
+        'browser_download_url': 'https://github.com/BillWGong/dsh-go-mac/releases/download/v2.1.1/$_dmgName',
         'size': _dmgBytes.length,
         'digest': 'sha256:$_dmgSha',
       },
@@ -85,7 +85,7 @@ void main() {
 
   test('a mixed release selects the DMG (never the APK) and requires a matching digest before opening', () async {
     http.routes[githubLatestApi.toString()] = (_, _) => textResponse(jsonEncode(_githubRelease(withDmg: true)));
-    http.routes['https://github.com/BillWGong/dsh-go-mac/releases/download/v2.1.0/$_dmgName'] = fileRoute(_dmgBytes);
+    http.routes['https://github.com/BillWGong/dsh-go-mac/releases/download/v2.1.1/$_dmgName'] = fileRoute(_dmgBytes);
     final c = container();
     final controller = c.read(appUpdateProvider.notifier);
     await controller.ready;
@@ -104,7 +104,7 @@ void main() {
 
   test('a DMG modified after download is refused before opening', () async {
     http.routes[githubLatestApi.toString()] = (_, _) => textResponse(jsonEncode(_githubRelease(withDmg: true)));
-    http.routes['https://github.com/BillWGong/dsh-go-mac/releases/download/v2.1.0/$_dmgName'] = fileRoute(_dmgBytes);
+    http.routes['https://github.com/BillWGong/dsh-go-mac/releases/download/v2.1.1/$_dmgName'] = fileRoute(_dmgBytes);
     final c = container();
     final controller = c.read(appUpdateProvider.notifier);
     await controller.ready;

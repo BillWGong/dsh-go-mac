@@ -2,7 +2,57 @@
 
 每个版本先中文、后英文。发版时把对应版本的正文（不含版本标题）作为 Release 正文，见 `docs/release.md`。
 
-## 2.1.0 · 2026-12-19
+## 2.1.1 · 2026-12-19
+
+### 中文
+
+**DSH Go Mac 2.1.1：修复 macOS 凭据保存失败（#7），并包含 2.1.0 的全部桌面升级。** 2.1.0 因下述凭据问题已撤回，2.1.1 是 2.1 系列首个正式公开版本。
+
+#### 修复
+
+- **修复 macOS 上 DeepSeek API Key / 自定义 Provider Key 等凭据无法保存（[#7](https://github.com/BillWGong/dsh-go-mac/issues/7)）**：ad-hoc 签名的 macOS 构建没有 Data Protection Keychain 所需的 entitlement，`flutter_secure_storage` 默认走 Data Protection Keychain 时 `SecItemAdd` 返回 `-34018`。`AppSecureStorage` 现在为 macOS 传入 `MacOsOptions(usesDataProtectionKeychain: false)`，改用登录钥匙串；伙伴语音设置中直接使用 `FlutterSecureStorage()` 的同类问题一并修正。保存失败时会把底层错误记录到日志（不含密钥内容），便于排查。
+- 新增针对上述问题的回归测试：校验 macOS 的 read/write/delete/readAll 均携带 `usesDataProtectionKeychain=false`，且底层错误原样抛出。
+
+#### 2.1.0 已包含的新功能与改进
+
+- **菜单栏 Agent + 快速任务（⌥Space）**：状态栏实时显示当前回合、耗时、待批准数量与主机；新增「快速任务」入口与全局快捷键 ⌥Space，可把一句话发送到当前会话，或新建对话发送并直接跳到进度页面。所有状态来自真实运行时会话，不读取剪贴板、屏幕或其他应用内容，不绕过任何审批。
+- **自建下载镜像与正式更新清单**：`https://dshgomac.lz-s.cn/download/<版本>/<文件>` 下载镜像与 `https://dshgomac.lz-s.cn/updates/latest.json` 更新清单，应用默认优先查询镜像清单与镜像下载，GitHub Release `update.json`、REST API 与既有加速器依次回退；所有下载仍校验 SHA-256。GitHub Releases 继续作为公开发布与备用渠道。
+- **桌面统一安全区**：所有自绘顶栏页面统一使用 `dshPagePadding`，返回按钮与页面标题不再与红黄绿窗口按钮重叠；窗口拖动、双击缩放、⌘, 设置、居中玻璃弹层一并保留。
+- **品牌统一**：鲸屿海报印章、截图/长图导出文件名、分享码文件名、分享导出 metadata、远端主机说明与系统权限提示统一为 **DSH Go Mac** / `dsh-go-mac`；上游 DSH Go 署名、AGPL 许可证、`dshgo://` 与 `.dshgo` 兼容格式保持不变。
+- **DSH Insights 默认开启**：新安装与升级用户（此前未做过选择）自动加入，首次启动流程展示用途、数据类别与关闭/删除方式；明确关闭/拒绝或删除过数据的用户保持关闭；遥测标识升级为 `2.1.1-mac`。
+- **首次启动下载来源确认、设置与关于页、鲸屿静态 3D 渲染预览**：同 2.1.0。
+
+#### 已知限制
+
+- **真实增量更新（Sparkle 2）暂未上线**：项目当前为 ad-hoc 签名（`CODE_SIGN_IDENTITY = "-"`），本地钥匙串无 Developer ID 签名证书，仓库未配置签名/公证 secrets，安装包未经 Apple 公证。缺少这些条件时接入 Sparkle 2 / EdDSA 增量更新无法安全验证更新包身份，因此本版本继续使用 SHA-256 校验的完整 DMG 更新 + 自建更新清单；待具备 Developer ID 证书、Hardened Runtime 与公证流水线后再落地 Sparkle 2 与真实 delta。
+- **上游 Agent Hive / 蜂巢未移植**：上游 2.1.x 的蜂巢依赖新版 `agent-host` 运行时的 `lib/hive/*` 流/房间协议与跨设备节点；本项目内置运行时仍为 DSH `0.3.0-rc.1`（web profile），不含 Hive 协议。本版本不添加占位入口或伪造功能，蜂巢留待同步运行时后再移植。
+- 鲸屿实时 3D 交互场景、完整的多窗口/Inspector 布局重构与部分上游新功能列入后续版本路线图。
+
+### English
+
+**DSH Go Mac 2.1.1 fixes macOS credential saving (#7) and includes every desktop upgrade from 2.1.0.** 2.1.0 was withdrawn because of the credential bug below; 2.1.1 is the first public 2.1 release.
+
+#### Fixes
+
+- **macOS could not save the DeepSeek API key / custom provider keys ([#7](https://github.com/BillWGong/dsh-go-mac/issues/7))**: ad-hoc signed macOS builds lack the entitlement required by the Data Protection Keychain, so `flutter_secure_storage` failed with `-34018` (`errSecMissingEntitlement`). `AppSecureStorage` now passes `MacOsOptions(usesDataProtectionKeychain: false)` on macOS to use the login keychain; the companion voice settings that called `FlutterSecureStorage()` directly were fixed the same way. Save failures now log the underlying error without logging any secret value.
+- Added regression tests: macOS read/write/delete/readAll all carry `usesDataProtectionKeychain=false`, and the underlying error still propagates.
+
+#### Everything new in 2.1.0
+
+- **Menu-bar agent + Quick Task (⌥Space)**: the status item shows the real running turn, elapsed time, pending approvals and host; Quick Task or ⌥Space sends a task to the current chat or creates a new chat and jumps to its progress. State comes from live runtime sessions; no clipboard, screen or other app content is read, and no approval is bypassed.
+- **Self-hosted download mirror & update feed**: `https://dshgomac.lz-s.cn/download/<version>/<file>` serves installers and `https://dshgomac.lz-s.cn/updates/latest.json` carries the installer SHA-256 and size. The app checks the mirror feed first, then GitHub `update.json`, REST API and existing accelerators as fallbacks; GitHub Releases remains the public publishing channel. Every download is SHA-256 verified.
+- **Unified desktop safe area**: every custom-top-bar page uses `dshPagePadding`, so back buttons and titles never overlap the traffic lights; window drag, double-click zoom, ⌘, Settings and centered glass sheets stay.
+- **Brand consistency**: Whale Island poster stamp, screenshot/long-image export filenames, share-code filenames, share metadata, remote-host copy and permission prompts now say **DSH Go Mac** / `dsh-go-mac`; upstream credit, AGPL and `dshgo://` / `.dshgo` compatibility stay intact.
+- **DSH Insights on by default**: fresh installs and upgrades without a previous choice auto-enroll; an explicit decline or deletion stays off; telemetry label is now `2.1.1-mac`.
+- **First-run download-source notice, Settings/About cleanup and the bundled static 3D render for Whale Island** as in 2.1.0.
+
+#### Known limitations
+
+- **True incremental updates (Sparkle 2) are not shipped yet**: builds are ad-hoc signed (`CODE_SIGN_IDENTITY = "-"`), there is no Developer ID certificate in the keychain, no signing/notarization secrets in the repository, and the DMG is not notarized. Without these, Sparkle 2 / EdDSA identity verification cannot be done safely, so 2.1.1 keeps SHA-256-verified full-DMG updates plus the self-hosted manifest; Sparkle 2 and real deltas wait for a Developer ID + notarization pipeline.
+- **Upstream Agent Hive is not ported**: upstream 2.1.x Hive relies on the newer `agent-host` runtime `lib/hive/*` feed/room protocol and cross-device nodes; the bundled runtime here is still DSH `0.3.0-rc.1` (web profile) without Hive. No placeholder entry or fake feature is added.
+- Live interactive 3D, a full multi-window/Inspector layout overhaul and some newer upstream features are roadmap items.
+
+## 2.1.0 · 2026-12-19（已撤回 / withdrawn）
 
 ### 中文
 
