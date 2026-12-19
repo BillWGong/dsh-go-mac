@@ -72,6 +72,8 @@ final class MacHost: NSObject {
     MacPerformance.shared.attach(messenger: messenger)
     MacVoice.shared.attach(messenger: messenger)
     MacPetOverlay.shared.attach(messenger: messenger)
+    // 状态栏胶囊 + 全局快捷键 ⌥Space：必须挂上，否则 Dart 侧 `dsh/menubar` 静默失效。
+    MacMenuBar.shared.attach(messenger: messenger)
     MacStubs.attach(messenger: messenger)
 
     mode = MacWindowMode(rawValue: UserDefaults.standard.string(forKey: Self.modeKey) ?? "") ?? .adaptive
