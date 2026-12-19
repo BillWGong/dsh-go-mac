@@ -16,7 +16,7 @@
 A desktop agent client designed for macOS: bundled local engine, menu-bar + global-shortcut Quick Task, transparent Mac Control permissions, and one view for local and remote hosts.</p>
 
 <p>
-<a href="https://dshgomac.lz-s.cn/download/2.1.0/dsh-go-mac-2.1.0-macos-arm64.dmg"><b>Download DMG (mirror)</b></a> ·
+<a href="https://dshgomac.lz-s.cn/download/2.1.0/dsh-go-mac-2.1.0-macos-arm64.dmg?v=e38ba489"><b>Download DMG (mirror)</b></a> ·
 <a href="https://github.com/BillWGong/dsh-go-mac/releases/latest">GitHub Releases fallback</a> ·
 <a href="https://github.com/BillWGong/homebrew-tap">brew install --cask BillWGong/tap/dsh-go-mac</a> ·
 <a href="https://www.bilibili.com/video/BV1njxJ6WE59/">Demo</a> ·
@@ -47,7 +47,7 @@ This release completes the desktop workflow, distribution infrastructure and bra
 | **First-run & credit** | Download-source notice points to this repository's GitHub Releases; Settings/About separate the port project, maintainer and upstream author; stale Star claim and phone wording cleaned up |
 | **Whale Island 3D** | The live WebView scene is not ported to macOS yet; the bundled themed 3D render preview is shown |
 
-**Download**: [self-hosted mirror (recommended)](https://dshgomac.lz-s.cn/download/2.1.0/dsh-go-mac-2.1.0-macos-arm64.dmg) · [GitHub Releases](https://github.com/BillWGong/dsh-go-mac/releases) · checksums in `SHA256SUMS` / `update.json`. Unsigned build: if Gatekeeper blocks first open, right-click → Open or run `xattr -dr com.apple.quarantine "/Applications/DSH Go Mac.app"`.
+**Download**: [self-hosted mirror (recommended)](https://dshgomac.lz-s.cn/download/2.1.0/dsh-go-mac-2.1.0-macos-arm64.dmg?v=e38ba489) · [GitHub Releases](https://github.com/BillWGong/dsh-go-mac/releases) · checksums in `SHA256SUMS` / `update.json`. Unsigned build: if Gatekeeper blocks first open, right-click → Open or run `xattr -dr com.apple.quarantine "/Applications/DSH Go Mac.app"`.
 
 **Known limitations**: true incremental updates (Sparkle 2) require Developer ID signing and notarization; builds are ad-hoc signed with no certificate, so 2.1.0 keeps SHA-256-verified full DMG updates plus the self-hosted manifest. Upstream 2.1.x Agent Hive depends on the newer `agent-host` runtime protocol, which the bundled DSH 0.3.0-rc.1 runtime does not include, so no placeholder entry was added. See [CHANGELOG](docs/changelog.md).
 
