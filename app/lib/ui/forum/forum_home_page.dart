@@ -27,6 +27,7 @@ import 'forum_notifications_page.dart';
 import 'forum_search_page.dart';
 import 'forum_topic_page.dart';
 import 'forum_widgets.dart';
+import '../../macos/window_chrome.dart';
 
 class ForumHomePage extends ConsumerStatefulWidget {
   const ForumHomePage({super.key});
@@ -76,7 +77,7 @@ class _ForumHomePageState extends ConsumerState<ForumHomePage> {
     final site = ref.watch(forumSiteProvider).value;
     final async = ref.watch(forumTopicsProvider(_feed));
     final list = async.value;
-    final padding = MediaQuery.paddingOf(context);
+    final padding = dshPagePadding(context);
 
     final capsules = SizedBox(
       height: 52,

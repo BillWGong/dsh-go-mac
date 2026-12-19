@@ -35,11 +35,11 @@
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>DSH Go 用麦克风做语音输入。</string>
+	<string>DSH Go Mac 用麦克风做语音输入。</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
-	<string>DSH Go 把你说的话转成文字，填进输入框。</string>
+	<string>DSH Go Mac 把你说的话转成文字，填进输入框。</string>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>DSH Go 需要打开你指定的链接和应用。</string>
+	<string>DSH Go Mac 需要打开你指定的链接和应用。</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -61,6 +61,6 @@
 		<true/>
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>DSH Go 连接你在局域网里的 DSH 主机（远程主机、DSH Remote）。</string>
+	<string>DSH Go Mac 连接你在局域网里的 DSH 主机（远程主机、DSH Remote）。</string>
 </dict>
 </plist>

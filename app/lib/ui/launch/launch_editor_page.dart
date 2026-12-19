@@ -23,6 +23,7 @@ import '../../state/launch_screen_state.dart';
 import '../common/pressable.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
+import '../../macos/window_chrome.dart';
 
 Future<void> showLaunchEditor(BuildContext context, CustomLaunch custom) => Navigator.of(context).push(
   PageRouteBuilder<void>(
@@ -153,7 +154,7 @@ class _LaunchEditorPageState extends ConsumerState<LaunchEditorPage> {
 
   Widget _page(BuildContext context) {
     final l10n = context.l10n;
-    final padding = MediaQuery.paddingOf(context);
+    final padding = dshPagePadding(context);
     final screen = MediaQuery.sizeOf(context);
     final dark = MediaQuery.platformBrightnessOf(context) == Brightness.dark;
     final picture = _picture;
@@ -308,7 +309,7 @@ class _Shade extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final padding = MediaQuery.paddingOf(context);
+    final padding = dshPagePadding(context);
     const shade = Color(0x59000000);
     return Column(
       children: [

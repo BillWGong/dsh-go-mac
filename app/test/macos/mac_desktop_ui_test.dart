@@ -6,6 +6,7 @@
 // goldens stay as they were); these tests opt in with [debugForceMacChrome].
 
 import 'package:dsh_app/l10n/l10n.dart';
+import 'package:dsh_app/macos/quick_task.dart';
 import 'package:dsh_app/macos/window_chrome.dart';
 import 'package:dsh_app/runtime/runtime_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
@@ -15,6 +16,8 @@ import 'package:dsh_app/ui/settings/about_page.dart';
 import 'package:dsh_app/ui/settings/index/spot_anchor.dart';
 import 'package:dsh_app/ui/settings/settings_screen.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart' show ProviderScope;
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -148,5 +151,28 @@ void main() {
     expect(find.text('@BillWGong'), findsOneWidget);
     expect(find.text('@ccch1mneyyy'), findsOneWidget);
     expect(find.text('ccch1mneyyy'), findsOneWidget);
+  });
+
+  testWidgets('Mac Quick Task launcher opens from the menu-bar request and closes on Esc', (tester) async {
+    await tester.runAsync(loadGoldenFonts);
+    useMacSurface(tester);
+    await tester.pumpWidget(
+      goldenApp(
+        brightness: Brightness.light,
+        home: const MacQuickTaskHost(child: Scaffold(body: Center(child: Text('home-body')))),
+      ),
+    );
+    final container = ProviderScope.containerOf(tester.element(find.text('home-body')));
+    container.read(quickTaskRequestProvider.notifier).open();
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('quick-task-input')), findsOneWidget);
+    expect(find.byKey(const ValueKey('quick-task-send')), findsOneWidget);
+    expect(find.text(appL10n.shellQuickTaskTargetNew), findsOneWidget);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('quick-task-input')), findsNothing);
+    expect(find.text('home-body'), findsOneWidget);
   });
 }

@@ -1,4 +1,5 @@
 import Cocoa
+import Carbon
 import FlutterMacOS
 import QuartzCore
 
@@ -521,6 +522,50 @@ final class MacMenuBar: NSObject {
       result(nil)
     }
     self.channel = channel
+    registerQuickTaskHotKey()
+  }
+
+  // MARK: - 全局快捷键 ⌥Space：唤起快速任务输入框
+
+  private var hotKeyRef: EventHotKeyRef?
+  private var hotKeyHandler: EventHandlerRef?
+
+  private func registerQuickTaskHotKey() {
+    guard hotKeyRef == nil else { return }
+    var eventType = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+    let pointer = Unmanaged.passUnretained(self).toOpaque()
+    InstallEventHandler(
+      GetApplicationEventTarget(),
+      { _, event, userData -> OSStatus in
+        guard let event, let userData else { return noErr }
+        var hotKey = EventHotKeyID()
+        GetEventParameter(
+          event,
+          EventParamName(kEventParamDirectObject),
+          EventParamType(typeEventHotKeyID),
+          nil,
+          MemoryLayout<EventHotKeyID>.size,
+          nil,
+          &hotKey
+        )
+        if hotKey.id == 1 {
+          let bar = Unmanaged<MacMenuBar>.fromOpaque(userData).takeUnretainedValue()
+          DispatchQueue.main.async { bar.triggerQuickTask() }
+        }
+        return noErr
+      },
+      1,
+      &eventType,
+      pointer,
+      &hotKeyHandler
+    )
+    let id = EventHotKeyID(signature: OSType(0x44534D43), id: 1) // 'DSMC'
+    RegisterEventHotKey(UInt32(kVK_Space), UInt32(optionKey), id, GetApplicationEventTarget(), 0, &hotKeyRef)
+  }
+
+  private func triggerQuickTask() {
+    showWindow()
+    channel?.invokeMethod("action", arguments: "quickTask")
   }
 
   private func apply(_ args: [String: Any]) {
@@ -648,6 +693,8 @@ private final class MacMenuBarPanel: NSViewController {
       let kindText = kind == "approval" ? "批准" : (kind == "plan" ? "计划" : (kind == "question" ? "提问" : "确认"))
       stack.addArrangedSubview(button("去处理\(kindText)", action: "openPending", prominent: true))
     }
+
+    stack.addArrangedSubview(button("快速任务  ⌥Space", action: "quickTask", prominent: true))
 
     let row = NSStackView()
     row.orientation = .horizontal

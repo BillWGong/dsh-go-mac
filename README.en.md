@@ -13,10 +13,11 @@
 </p>
 
 <p><b>Treat the run as the interface.</b><br/>
-A native macOS client for DeepSeek Harness. The same Flutter UI, the platform layer rewritten in Swift, and no Linux for the local engine.</p>
+A desktop agent client designed for macOS: bundled local engine, menu-bar + global-shortcut Quick Task, transparent Mac Control permissions, and one view for local and remote hosts.</p>
 
 <p>
-<a href="https://github.com/BillWGong/dsh-go-mac/releases/latest"><b>Download DMG</b></a> ·
+<a href="https://dshgomac.lz-s.cn/download/2.1.0/dsh-go-mac-2.1.0-macos-arm64.dmg"><b>Download DMG (mirror)</b></a> ·
+<a href="https://github.com/BillWGong/dsh-go-mac/releases/latest">GitHub Releases fallback</a> ·
 <a href="https://github.com/BillWGong/homebrew-tap">brew install --cask BillWGong/tap/dsh-go-mac</a> ·
 <a href="https://www.bilibili.com/video/BV1njxJ6WE59/">Demo</a> ·
 <a href="https://dsh.billw.top/">Site</a> ·
@@ -25,28 +26,30 @@ A native macOS client for DeepSeek Harness. The same Flutter UI, the platform la
 
 </div>
 
-> [!IMPORTANT]
-> **Star the original project first: [ccch1mneyyy/dsh-go](https://github.com/ccch1mneyyy/dsh-go)**
+> [!NOTE]
+> **About upstream:** DSH Go Mac is an independently maintained third-party macOS client built on the ecosystem of [ccch1mneyyy/dsh-go](https://github.com/ccch1mneyyy/dsh-go). It is not affiliated with the upstream project or DeepSeek. Upstream credit and the AGPL license are always preserved.
 >
-> This repo is only a port. Without the original DSH Go, DSH Go Mac would not exist.
->
-> [![Star the original](https://img.shields.io/github/stars/ccch1mneyyy/dsh-go?style=for-the-badge&logo=github&label=STAR%20THE%20ORIGINAL)](https://github.com/ccch1mneyyy/dsh-go)
+> [![Upstream DSH Go](https://img.shields.io/github/stars/ccch1mneyyy/dsh-go?style=for-the-badge&logo=github&label=UPSTREAM%20DSH%20GO)](https://github.com/ccch1mneyyy/dsh-go)
 
 ---
 
-## v2.0.1 — macOS desktop polish & download-source notice
+## v2.1.0 — a desktop agent client for macOS
 
-A desktop-experience and delivery fix release, with no large features:
+This release completes the desktop workflow, distribution infrastructure and brand consistency, and includes all fixes from the internal 2.0.1 test build (withdrawn, never an official release).
 
 | | |
 | :--- | :--- |
-| **Window & top bars** | First-run, settings and chat bars clear the traffic lights and align with the sidebar; drag, double-click zoom and ⌘, Settings |
-| **Desktop sheets** | In wide windows every in-app sheet is a centered glass dialog instead of a bottom sheet |
-| **Settings cleanup** | Android-only background keep-alive, system permissions and local OCR entries are hidden, replaced by Mac background and permission notes |
-| **Project credit** | First-run download-source notice and About separate DSH Go Mac, its maintainer and the upstream DSH Go original author |
-| **Telemetry & updates** | DSH Insights label is `2.0.1-mac` and on by default (turn it off or delete data in Settings › Privacy & Sharing); upstream usage stats stay paused on Mac; usage statistics no longer count or send before the notice is seen |
+| **Menu-bar agent + Quick Task** | The status item shows the live turn, elapsed time, pending approvals and host; Quick Task or global ⌥Space sends a task to the current chat or a new chat. State comes from real runtime sessions; no clipboard/screen access, no approval bypass |
+| **Self-hosted mirror + update feed** | `dshgomac.lz-s.cn/download/...` mirror and `/updates/latest.json` manifest; the app asks the mirror first and verifies SHA-256, falling back to GitHub Releases / `update.json` / API / accelerators |
+| **Unified desktop safe area** | Terminal, session search, output, media viewers, diff, forum, launch/wallpaper editors, companion log, Bot chat and more all clear the traffic lights; drag, double-click zoom, ⌘, Settings and centered glass sheets |
+| **Brand consistency** | Export posters, screenshot/long-image filenames, share-code filenames/metadata and permission prompts use DSH Go Mac / `dsh-go-mac`; upstream credit, AGPL, `dshgo://` and `.dshgo` compatibility stay intact |
+| **Insights** | On by default (first-run explains scope; turn off/delete anytime; explicit declines/deletions stay off), label `2.1.0-mac` |
+| **First-run & credit** | Download-source notice points to this repository's GitHub Releases; Settings/About separate the port project, maintainer and upstream author; stale Star claim and phone wording cleaned up |
+| **Whale Island 3D** | The live WebView scene is not ported to macOS yet; the bundled themed 3D render preview is shown |
 
-Downloads are on [Releases](https://github.com/BillWGong/dsh-go-mac/releases); checksums are in `SHA256SUMS`.
+**Download**: [self-hosted mirror (recommended)](https://dshgomac.lz-s.cn/download/2.1.0/dsh-go-mac-2.1.0-macos-arm64.dmg) · [GitHub Releases](https://github.com/BillWGong/dsh-go-mac/releases) · checksums in `SHA256SUMS` / `update.json`. Unsigned build: if Gatekeeper blocks first open, right-click → Open or run `xattr -dr com.apple.quarantine "/Applications/DSH Go Mac.app"`.
+
+**Known limitations**: true incremental updates (Sparkle 2) require Developer ID signing and notarization; builds are ad-hoc signed with no certificate, so 2.1.0 keeps SHA-256-verified full DMG updates plus the self-hosted manifest. Upstream 2.1.x Agent Hive depends on the newer `agent-host` runtime protocol, which the bundled DSH 0.3.0-rc.1 runtime does not include, so no placeholder entry was added. See [CHANGELOG](docs/changelog.md).
 
 ---
 
@@ -148,7 +151,7 @@ Each capability is mapped, not translated:
 | | |
 | :--- | :--- |
 | ✅ Daily driver | local engine, official link, remote, notification approvals, files/PDF/speech, pet, phone link, share cards, in-app updates |
-| ✅ v2.0.1 | macOS desktop UI, centered sheets, redesigned download-source notice, settings & credit cleanup |
+| ✅ v2.1.0 | Menu-bar agent + ⌥Space Quick Task, download mirror & update feed, unified safe area, brand consistency, Insights on by default |
 | ✅ v2.0.0 | DSH 0.3, official Computer Use, Timeline, Connectors & MCP, execution hosts, visual replies, Slim Mode, new Plugin Market |
 | 🚧 Not yet | signing/notarization, Intel builds, native video wallpaper |
 | ❌ Out of scope | Intel Macs, Windows |
@@ -166,7 +169,7 @@ Each capability is mapped, not translated:
 
 **Why doesn't a video wallpaper play?** The native video texture is not ported to macOS yet; it shows the first frame. Image and frame wallpapers work.
 
-**“dsh_go is damaged”?** That was the 1.5.0 DMG, fixed in 1.5.1. Download 2.0.1; the disk image contains “DSH Go Mac.app”, which replaces the old install directly.
+**“dsh_go is damaged”?** That was the 1.5.0 DMG, fixed in 1.5.1. Download 2.1.0; the disk image contains “DSH Go Mac.app”, which replaces the old install directly.
 
 </details>
 

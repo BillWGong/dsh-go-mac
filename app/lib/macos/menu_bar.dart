@@ -14,6 +14,7 @@ import '../state/chat_state.dart';
 import '../state/hosts_state.dart';
 import '../state/session_attention_state.dart';
 import '../state/sessions_state.dart';
+import 'quick_task.dart';
 
 class MacMenuBar {
   MacMenuBar(this._container);
@@ -140,6 +141,8 @@ class MacMenuBar {
             if (pending.isNotEmpty) {
               _container.read(currentSessionProvider.notifier).select(pending.keys.first);
             }
+          case 'quickTask':
+            _container.read(quickTaskRequestProvider.notifier).open();
         }
     }
     return null;

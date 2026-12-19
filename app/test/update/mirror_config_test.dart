@@ -39,11 +39,15 @@ void main() {
       expect([for (final e in endpoints) e.url.host], isNot(contains('go.dshtui.com')));
     });
 
-    test('the shipped configuration (no token in tests) is the same', () {
+    test('the shipped configuration prefers the self-hosted Mac mirror', () {
       final shipped = defaultUpdateSources();
       expect(shipped.channel, isNull);
-      expect(shipped.feed, isNull);
-      expect(shipped.metadataEndpoints().first.id, 'api');
+      expect(shipped.feed.toString(), macUpdateFeedUrl);
+      expect(shipped.metadataEndpoints().first.id, 'feed');
+      expect(shipped.mirrors.map((m) => m.id), ['dshgo', 'github', 'ghfast', 'gh-proxy']);
+      final urls = shipped.downloadUrls([Uri.parse(_githubApk)]);
+      expect(urls.first.url.toString(), 'https://dshgomac.lz-s.cn/download/0.9.0/$_apk');
+      expect(urls.map((u) => u.url.toString()), contains(_githubApk));
     });
   });
 

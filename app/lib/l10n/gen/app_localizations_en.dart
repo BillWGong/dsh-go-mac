@@ -23882,6 +23882,34 @@ class L10nEn extends L10n {
   String get shellMacSourceUpstreamRole => 'Independent project · original author @ccch1mneyyy';
 
   @override
+  String get shellQuickTaskTitle => 'Quick task';
+
+  @override
+  String get shellQuickTaskHint => 'Describe a task for the agent, press Return to send';
+
+  @override
+  String get shellQuickTaskTargetNew => 'New chat';
+
+  @override
+  String get shellQuickTaskTargetCurrent => 'Current chat';
+
+  @override
+  String get shellQuickTaskSend => 'Send';
+
+  @override
+  String get shellQuickTaskSending => 'Sending…';
+
+  @override
+  String get shellQuickTaskError => 'Could not send — check the host connection and try again';
+
+  @override
+  String get shellQuickTaskShortcutHint =>
+      'Open from the menu bar icon or ⌥Space anytime; no other app or clipboard content is read.';
+
+  @override
+  String get shellQuickTaskLocalHost => 'This Mac';
+
+  @override
   String get shellUsagePrivacyNotice => 'Use and privacy notice';
 
   @override

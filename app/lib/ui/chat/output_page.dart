@@ -16,6 +16,7 @@ import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'render/ansi_text.dart';
+import '../../macos/window_chrome.dart';
 
 /// 千分位的整数(「12,480 行」)。
 String formatCount(BuildContext context, int value) =>
@@ -140,7 +141,7 @@ class _OutputPageState extends State<OutputPage> {
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final dsh = DshColors.of(context);
-    final padding = MediaQuery.paddingOf(context);
+    final padding = dshPagePadding(context);
     final style = AppType.mono(size: 12.5, color: widget.color ?? dsh.codeWellFg, height: 1.55);
 
     final source = _source;

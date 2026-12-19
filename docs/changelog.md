@@ -2,43 +2,69 @@
 
 每个版本先中文、后英文。发版时把对应版本的正文（不含版本标题）作为 Release 正文，见 `docs/release.md`。
 
-## 2.0.1 · 2026-12-17
+## 2.1.0 · 2026-12-19
 
 ### 中文
 
-本次是 macOS 桌面体验与安装包交付的修复版本：没有新增大型功能，重点是把手机端遗留的界面与交互改成 Mac 习惯，并让首次启动的下载来源说明与本项目归属保持一致。DSH Insights 的 `client` 遥测标识同步升级为 `2.0.1-mac`，可与 2.0.0 区分；DSH Insights 改为默认开启（新安装与升级用户自动加入，可在 设置 › 隐私与分享 随时关闭并删除数据，之前明确关闭过的保持关闭）。
+**DSH Go Mac 2.1.0：面向 macOS 的独立桌面客户端。** 这一版把桌面效率、分发基础设施与品牌一致性补齐，并纳入此前内部测试版的全部修复（2.0.1 为内部测试构建，已撤回，不作为公开版本提供）。
 
-#### 桌面体验
+#### 新功能
 
-- **窗口与标题栏。** 首次启动、设置与聊天顶栏为红黄绿窗口按钮让出安全区并支持拖动；聊天顶栏在宽窗口中与侧栏/导航轨对齐；侧边栏顶部可拖动；双击顶栏空白处缩放窗口；新增标准「设置…」（⌘,）菜单项。
-- **弹窗桌面化。** 所有应用内弹层在 macOS 宽窗口中改为居中的玻璃对话框（限制宽高、淡入缩放、点击遮罩关闭），不再从屏幕底部升起；手机竖屏版式仍保留底部弹层。
-- **设置与归属。** 移除 Mac 上不适用的 Android 后台保活/系统权限/本地 OCR 入口，提供 Mac 专属的后台运行说明与权限说明；「关于」页明确区分 DSH Go Mac 项目、移植维护者与上游 DSH Go 原作者，并修正了维护者链接；欢迎页改为桌面措辞，不再显示已暂停的上游匿名统计开关。
-- **首次启动下载来源提示。** 重做为 Mac 版：明确 DSH Go Mac 是独立维护的第三方 macOS 移植（非 DeepSeek 官方产品，也非上游 Android 版），只信任本仓库 GitHub Releases；并排展示官方下载渠道、项目归属与上游署名；最矮窗口下按钮无需滚动即可见。
-- **手机端残留文案清理。** 伙伴小屋、执行主机、工坊、分享卡、备份与语音等界面里的「这台手机 / 手机上」统一改为「这台 Mac」，并移除鲸屿入口里已失效的「点 Star 领取」提示。
-- **鲸屿 3D 小屋。** macOS 暂未移植实时 WebView 场景，现在显示随包的主题 3D 渲染图作为预览，不再停在「暂时打不开」。
+- **菜单栏 Agent + 快速任务（⌥Space）**：菜单栏状态项实时显示当前回合、耗时、待批准数量与主机；新增「快速任务」入口与全局快捷键 ⌥Space，唤起后可把一句话发送到当前会话，或新建对话发送并直接跳到进度页面。所有状态来自真实运行时会话，不读取剪贴板、屏幕或其他应用内容，不绕过任何审批。
+- **自建下载镜像与正式更新清单**：新增 `https://dshgomac.lz-s.cn/download/<版本>/<文件>` 下载镜像与 `https://dshgomac.lz-s.cn/updates/latest.json` 更新清单，应用默认优先查询镜像清单与镜像下载，GitHub Release `update.json`、REST API 与既有加速器依次回退；所有下载仍校验 SHA-256。GitHub Releases 继续作为公开发布与备用渠道。
+- **桌面统一安全区**：所有自绘顶栏页面（终端、会话搜索、输出、媒体/图片查看、Diff、Mermaid 预览、论坛、启动/壁纸编辑、Bot 详情、伙伴日志、Bot 对话等）统一使用 `dshPagePadding`，返回按钮与页面标题不再与红黄绿窗口按钮重叠；此前内部版的窗口拖动、双击缩放、⌘, 设置、居中玻璃弹层一并转正。
+- **品牌统一**：鲸屿海报印章、截图/长图导出文件名、分享码文件名、分享导出 metadata、远端主机说明与系统权限提示统一为 **DSH Go Mac** / `dsh-go-mac`；上游 DSH Go 署名、AGPL 许可证、`dshgo://` 与 `.dshgo` 兼容格式保持不变。
+
+#### 改进
+
+- **DSH Insights 默认开启**：新安装与升级用户（此前未做过选择）自动加入，首次启动流程展示用途、数据类别与关闭/删除方式；明确关闭/拒绝或删除过数据的用户保持关闭，升级不会重新开启；关闭立即停止采集并清空本地队列。遥测标识升级为 `2.1.0-mac`，可与旧版本区分。
+- **首次启动下载来源确认**：明确本项目是独立维护的第三方 macOS 客户端（非 DeepSeek 官方产品、非上游 Android 版），官方渠道仅为本仓库 GitHub Releases，并保留上游 DSH Go 原作者署名。
+- **设置与关于页**：隐藏 Android 专属的后台保活/系统权限/本地 OCR 入口，提供 Mac 后台运行与系统权限说明；关于页区分 DSH Go Mac 项目、移植维护者与上游原作者；清理「点 Star 领取」及 30+ 处「手机」措辞（菜单栏、伙伴小屋、执行主机、工坊、分享卡、备份、语音等）。
+- **鲸屿 3D 小屋**：macOS 暂未移植实时 WebView 场景，显示同主题 3D 渲染预览与说明，不再报「暂时打不开」。
 
 #### 修复
 
-- 上游匿名统计在用户看到开关之前不再计时或发送（未确认前不计入本地账本，也不发起请求）。
-- 聊天与侧栏在 macOS 桌面版式下的顶栏错位：聊天顶栏现在与导航轨首行、侧边栏内容对齐。
+- 修复手机式底部弹层在宽窗口中从底部升起的问题：macOS 宽窗口改为居中玻璃对话框（限宽限高、遮罩/Esc 关闭）。
+- 修复聊天顶栏与侧栏/导航轨在 macOS 宽窗下错位 28px。
+- 修复上游匿名统计在用户看到开关前即计数/发送的问题；Mac 版的上游统计保持暂停。
+- 修复分享/导出仍使用旧品牌的问题（见「品牌统一」）。
+
+#### 已知限制
+
+- **真实增量更新（Sparkle 2）暂未上线**：项目当前为 ad-hoc 签名（`CODE_SIGN_IDENTITY = "-"`），本地钥匙串无 Developer ID 签名证书，仓库未配置签名/公证 secrets，安装包未经 Apple 公证。缺少这些条件时接入 Sparkle 2 / EdDSA 增量更新无法安全验证更新包身份，因此本版本继续使用 SHA-256 校验的完整 DMG 更新 + 自建更新清单；待具备 Developer ID 证书、Hardened Runtime 与公证流水线后再落地 Sparkle 2 与真实 delta。
+- **上游 Agent Hive / 蜂巢未移植**：上游 2.1.x 的蜂巢依赖新版 `agent-host` 运行时的 `lib/hive/*` 流/房间协议与跨设备节点；本项目内置运行时仍为 DSH `0.3.0-rc.1`（web profile），不含 Hive 协议。本版本不添加占位入口或伪造功能，蜂巢留待同步运行时后再移植。
+- 鲸屿实时 3D 交互场景、完整的多窗口/Inspector 布局重构与部分上游新功能（外部 Agent 默认启动项等）列入后续版本路线图。
 
 ### English
 
-A macOS desktop polish and packaging release. No large features: phone-era UI and interactions were brought in line with Mac habits, and the first-run download-source notice now states project ownership correctly. The DSH Insights `client` telemetry label is now `2.0.1-mac`, distinct from 2.0.0; DSH Insights is on by default for fresh installs and upgrades, and can be turned off or deleted anytime in Settings › Privacy & Sharing (an explicit previous opt-out stays off).
+**DSH Go Mac 2.1.0 — a native desktop client for macOS.** This release completes the desktop workflow, self-hosted update infrastructure and brand consistency, and includes every fix from the internal 2.0.1 test build (2.0.1 was never an official release and has been withdrawn).
 
-#### Desktop experience
+#### New
 
-- **Window & title bar.** First-run, settings and chat top bars reserve space for the traffic lights and support dragging; the chat header aligns with the sidebar/rail in wide windows; the sidebar top band drags; double-clicking the top bar zooms the window; a standard Settings… (⌘,) menu item opens Settings.
-- **Desktop sheets.** In wide macOS windows, in-app sheets open as centered glass dialogs (bounded width/height, fade+scale, barrier tap to dismiss) instead of rising from the bottom; phone portrait mode keeps bottom sheets.
-- **Settings & credit.** Android-only background keep-alive, system permissions and local OCR entries are hidden on Mac, replaced by Mac-specific background and permissions pages; About now separates the DSH Go Mac project, its maintainer and the upstream DSH Go original author, fixes the maintainer link, and the welcome page uses desktop wording without the paused upstream stats switch.
-- **First-run download-source notice.** Redesigned for Mac: DSH Go Mac is an independently maintained third-party macOS port (not an official DeepSeek product or the upstream Android release); trust this repository's GitHub Releases only; official download channel, project ownership and upstream credit are shown side by side, with the Continue button visible at the minimum window size.
-- **Phone-era copy cleaned up.** Companion, execution hosts, Workshop, share cards, backups and speech screens now say “this Mac” instead of “this phone”; the stale “Star to claim” label on Whale Island is gone.
-- **Whale Island 3D cabin.** The live WebView scene isn’t ported to macOS yet; the sheet now shows the bundled themed 3D render as a preview instead of an unavailable error.
+- **Menu-bar agent + Quick Task (⌥Space)**: the status item shows the real running turn, elapsed time, pending approvals and host. A Quick Task button and the global ⌥Space shortcut open a small launcher that sends a task to the current chat or creates a new chat and jumps straight to its progress. State comes from live runtime sessions; no clipboard, screen or other app content is read, and no approval is bypassed.
+- **Self-hosted download mirror & official update feed**: `https://dshgomac.lz-s.cn/download/<version>/<file>` serves installers and `https://dshgomac.lz-s.cn/updates/latest.json` is the update manifest carrying the installer's SHA-256 and size. The app checks the mirror feed first, then GitHub `update.json`, REST API and existing accelerators as fallbacks; GitHub Releases remains the public publishing channel. Every download is SHA-256 verified.
+- **Unified desktop safe area**: every custom-top-bar page (terminal, session search, output, media/image viewers, diff, Mermaid preview, forum, launch/wallpaper editors, Bot details, companion log, Bot chat, etc.) now uses `dshPagePadding`, so back buttons and titles never overlap the traffic lights. Window drag, double-click zoom, ⌘, Settings and centered glass sheets from the internal build are promoted.
+- **Brand consistency**: Whale Island poster stamp, screenshot/long-image export filenames, share-code filenames, share metadata, remote-host copy and system permission prompts now say **DSH Go Mac** / `dsh-go-mac`; upstream DSH Go credit, AGPL license and `dshgo://` / `.dshgo` compatibility stay intact.
+
+#### Improvements
+
+- **DSH Insights on by default**: fresh installs and upgrades without a previous choice auto-enroll, with purpose, data categories and opt-out/delete shown in first-run; an explicit decline or deletion stays off across upgrades; turning it off stops collection and clears the queue immediately. Telemetry label is now `2.1.0-mac`.
+- **First-run download-source notice** redesigned for the Mac client: independent third-party macOS client, not an official DeepSeek product or the upstream Android release; only this repository's GitHub Releases is the official channel, with upstream credit preserved.
+- **Settings & About**: Android-only keep-alive/permissions/local OCR entries are hidden on Mac and replaced with Mac background/permission notes; About separates the port project, maintainer and upstream author; the stale “Star to claim” label and 30+ “phone” strings were cleaned up.
+- **Whale Island 3D cabin**: the live WebView scene is not ported to macOS yet; the bundled themed 3D render is shown instead of an error.
 
 #### Fixes
 
-- Upstream anonymous usage statistics no longer count or send anything before the person has seen the switch.
-- Chat header misalignment against the rail/sidebar in macOS desktop layout.
+- Phone-style bottom sheets became centered glass dialogs in wide macOS windows.
+- Chat header aligned with the sidebar/rail (28px mismatch fixed).
+- Upstream anonymous usage stats no longer count or send before the notice is seen; upstream stats stay paused on Mac.
+- Old-brand export/share strings fixed (see Brand consistency).
+
+#### Known limitations
+
+- **True incremental updates (Sparkle 2) are not shipped yet**: builds are ad-hoc signed (`CODE_SIGN_IDENTITY = "-"`), there is no Developer ID certificate in the keychain, no signing/notarization secrets in the repository, and the DMG is not notarized. Without these, Sparkle 2 / EdDSA identity verification cannot be done safely, so 2.1.0 keeps SHA-256-verified full-DMG updates plus the self-hosted manifest; Sparkle 2 and real deltas wait for a Developer ID + notarization pipeline.
+- **Upstream Agent Hive is not ported**: upstream 2.1.x Hive relies on the newer `agent-host` runtime `lib/hive/*` feed/room protocol and cross-device nodes; the bundled runtime here is still DSH `0.3.0-rc.1` (web profile) without Hive. No placeholder entry or fake feature is added.
+- Live interactive 3D, a full multi-window/Inspector layout overhaul and some newer upstream features (e.g. external-agent default startup) are roadmap items.
 
 ## 2.0.0 · 2026-12-15
 

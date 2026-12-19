@@ -51,6 +51,7 @@ import '../web/web_view_page.dart' show RendererGone;
 import 'media/media_video_viewer.dart' show MediaVideoViewerPage;
 import 'preview/page_server.dart';
 import 'preview/zip_listing.dart';
+import '../../macos/window_chrome.dart';
 
 part 'preview/rich_previews.dart';
 
@@ -784,7 +785,7 @@ class _FramePage extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final theme = Theme.of(context);
-    final padding = MediaQuery.paddingOf(context);
+    final padding = dshPagePadding(context);
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: dshSystemOverlay(theme.brightness),
       child: AppBackdrop(
@@ -1705,7 +1706,7 @@ class _ImageViewerFrame extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final padding = MediaQuery.paddingOf(context);
+    final padding = dshPagePadding(context);
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle.light,
       child: Scaffold(

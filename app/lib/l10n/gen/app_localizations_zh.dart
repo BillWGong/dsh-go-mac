@@ -22674,6 +22674,33 @@ class L10nZh extends L10n {
   String get shellMacSourceUpstreamRole => '独立项目 · 原作者 @ccch1mneyyy';
 
   @override
+  String get shellQuickTaskTitle => '快速任务';
+
+  @override
+  String get shellQuickTaskHint => '描述要交给 Agent 的任务，回车发送';
+
+  @override
+  String get shellQuickTaskTargetNew => '新建对话';
+
+  @override
+  String get shellQuickTaskTargetCurrent => '当前会话';
+
+  @override
+  String get shellQuickTaskSend => '发送';
+
+  @override
+  String get shellQuickTaskSending => '发送中…';
+
+  @override
+  String get shellQuickTaskError => '发送失败，请确认主机已连接后重试';
+
+  @override
+  String get shellQuickTaskShortcutHint => '菜单栏图标或 ⌥Space 可随时唤起；不会读取其他应用或剪贴板内容。';
+
+  @override
+  String get shellQuickTaskLocalHost => '本机 Mac';
+
+  @override
   String get shellUsagePrivacyNotice => '使用与隐私说明';
 
   @override

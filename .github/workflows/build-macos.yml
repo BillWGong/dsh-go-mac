@@ -88,6 +88,29 @@ jobs:
           with open('build-meta.json', 'w', encoding='utf-8') as f:
               json.dump(meta, f, ensure_ascii=False, indent=2, sort_keys=True)
           print(json.dumps(meta, ensure_ascii=False, indent=2, sort_keys=True))
+          changelog = open('../../docs/changelog.md', encoding='utf-8').read()
+          m = re.search(rf'^## {re.escape(version)}\b.*$(.*?)(?=^## |\Z)', changelog, re.M | re.S)
+          notes = m.group(0).strip() if m else ''
+          tag = f'v{version}'
+          manifest = {
+              'schema': 1,
+              'version': version,
+              'tag': tag,
+              'title': f'DSH Go Mac {version}',
+              'notes': notes,
+              'page': f'https://github.com/BillWGong/dsh-go-mac/releases/tag/{tag}',
+              'assets': {
+                  'macos-arm64': {
+                      'name': dmg[0],
+                      'url': f'https://github.com/BillWGong/dsh-go-mac/releases/download/{tag}/{dmg[0]}',
+                      'size': os.path.getsize(dmg[0]),
+                      'sha256': digest,
+                  },
+              },
+          }
+          with open('update.json', 'w', encoding='utf-8') as f:
+              json.dump(manifest, f, ensure_ascii=False, indent=2, sort_keys=True)
+          print('update.json', manifest['version'], manifest['assets']['macos-arm64']['sha256'])
           PY
 
       - uses: actions/upload-artifact@v4
@@ -97,5 +120,6 @@ jobs:
             app/build/macos/*.dmg
             app/build/macos/SHA256SUMS
             app/build/macos/build-meta.json
+            app/build/macos/update.json
           if-no-files-found: error
           retention-days: 14

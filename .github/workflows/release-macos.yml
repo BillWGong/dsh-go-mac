@@ -4,7 +4,7 @@ name: release-macos
 # It NEVER builds: pushing a tag does not trigger it; run it manually with
 # the accepted run id and SHA-256 after the developer has verified the app.
 #
-#   gh workflow run release-macos.yml -f tag=v2.0.1 -f run_id=<build run id> -f sha256=<64 hex>
+#   gh workflow run release-macos.yml -f tag=v2.1.0 -f run_id=<build run id> -f sha256=<64 hex>
 #
 # The workflow verifies:
 #   - the tag commit equals the build run's commit;
@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: '要发布的 tag（例如 v2.0.1，必须先推到已验收的提交）'
+        description: '要发布的 tag（例如 v2.1.0，必须先推到已验收的提交）'
         required: true
       run_id:
         description: '已验收的 build-macos 运行 ID'
@@ -95,11 +95,12 @@ jobs:
           meta="$(find dist -name build-meta.json -print -quit)"
           dmg="$(find dist -name '*.dmg' -print -quit)"
           sums="$(find dist -name SHA256SUMS -print -quit)"
-          [[ -f "$meta" && -f "$dmg" && -f "$sums" ]] || { echo "::error::artifact is incomplete"; exit 1; }
+          manifest="$(find dist -name update.json -print -quit)"
+          [[ -f "$meta" && -f "$dmg" && -f "$sums" && -f "$manifest" ]] || { echo "::error::artifact is incomplete"; exit 1; }
           cat "$meta"; echo; cat "$sums"
-          python3 - "$meta" "$dmg" "$sums" "$version" "$TAG_COMMIT" "$EXPECTED_SHA" <<'PY'
+          python3 - "$meta" "$dmg" "$sums" "$version" "$TAG_COMMIT" "$EXPECTED_SHA" "$manifest" <<'PY'
           import hashlib, json, os, re, sys
-          meta_path, dmg_path, sums_path, version, commit, expected = sys.argv[1:]
+          meta_path, dmg_path, sums_path, version, commit, expected, manifest_path = sys.argv[1:]
           meta = json.load(open(meta_path, encoding='utf-8'))
           assert meta['commit'] == commit, (meta['commit'], commit)
           assert meta['version'] == version, (meta['version'], version)
@@ -110,10 +111,14 @@ jobs:
           sums = open(sums_path, encoding='utf-8').read()
           m = re.search(r'^([0-9a-f]{64})\s+\*?(\S+)$', sums, re.M)
           assert m and m.group(1) == digest and os.path.basename(m.group(2)) == meta['asset'], sums
-          print('verified', meta['asset'], digest)
+          manifest = json.load(open(manifest_path, encoding='utf-8'))
+          assert manifest['schema'] == 1 and manifest['version'] == version and manifest['tag'] == 'v' + version, manifest
+          asset = manifest['assets']['macos-arm64']
+          assert asset['name'] == meta['asset'] and asset['sha256'] == digest and asset['size'] == meta['size'], asset
+          print('verified', meta['asset'], digest, 'manifest ok')
           PY
           mkdir -p upload
-          cp "$dmg" "$sums" upload/
+          cp "$dmg" "$sums" "$manifest" upload/
           echo "DMG_NAME=$(basename "$dmg")" >> "$GITHUB_ENV"
 
       - name: build release notes
@@ -156,7 +161,7 @@ jobs:
             echo "::error::release $TAG already exists; refusing to overwrite historical assets"
             exit 1
           fi
-          gh release create "$TAG" upload/*.dmg upload/SHA256SUMS \
+          gh release create "$TAG" upload/*.dmg upload/SHA256SUMS upload/update.json \
             --verify-tag \
             --title "DSH Go Mac ${TAG#v}" \
             --notes-file "$RUNNER_TEMP/notes.md"

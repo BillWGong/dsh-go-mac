@@ -5,6 +5,9 @@ import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+
+import 'window_mode.dart';
 
 class MacWindowChrome {
   static const _channel = MethodChannel('dsh/window');
@@ -39,3 +42,13 @@ bool get macDesktopUi =>
 
 @visibleForTesting
 bool debugForceMacChrome = false;
+
+
+/// 统一的页面顶部安全区：macOS 全尺寸内容下，页面自己画顶栏时用这个替代
+/// `MediaQuery.paddingOf(context)`，其 top 会额外包含标题栏高度（28），
+/// 返回按钮、页面标题就不会压到红黄绿窗口按钮。测试与手机竖屏版式下不变。
+EdgeInsets dshPagePadding(BuildContext context) {
+  final padding = MediaQuery.paddingOf(context);
+  if (!macDesktopUi || MacWindow.mode.value == MacWindowMode.phone) return padding;
+  return padding.copyWith(top: padding.top + MacWindowChrome.titleBarHeight);
+}

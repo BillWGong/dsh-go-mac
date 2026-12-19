@@ -17,6 +17,7 @@ import '../../theme/app_icons.dart';
 import '../../theme/theme.dart';
 import '../../web/web_view_guard.dart';
 import '../../web/web_view_page.dart' show RendererGone;
+import '../../../macos/window_chrome.dart';
 
 /// Where Mermaid is fetched from, in order: npmmirror first (reachable in
 /// mainland China), then jsDelivr and unpkg.
@@ -174,7 +175,7 @@ class _MermaidPreviewPageState extends State<MermaidPreviewPage> {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final theme = Theme.of(context);
-    final padding = MediaQuery.paddingOf(context);
+    final padding = dshPagePadding(context);
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: dshSystemOverlay(theme.brightness),
       child: Scaffold(

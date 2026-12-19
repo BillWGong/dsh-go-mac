@@ -11,6 +11,7 @@ import '../../../plugins/seams/seams.dart';
 import '../../../state/sessions_state.dart';
 import '../../features/feature_widgets.dart' show openSessionInChat;
 import '../islands/island_view.dart';
+import '../../../macos/window_chrome.dart';
 
 class SeatIslandView extends ConsumerWidget {
   const SeatIslandView({super.key, required this.spec, required this.items, required this.fallback});
@@ -33,7 +34,7 @@ class SeatIslandView extends ConsumerWidget {
       insets: switch (spec.form) {
         IslandForm.page => EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom),
         IslandForm.overlay => EdgeInsets.only(
-          top: MediaQuery.paddingOf(context).top,
+          top: dshPagePadding(context).top,
           bottom: MediaQuery.viewInsetsOf(context).bottom > MediaQuery.paddingOf(context).bottom
               ? MediaQuery.viewInsetsOf(context).bottom
               : MediaQuery.paddingOf(context).bottom,

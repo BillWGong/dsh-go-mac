@@ -13,6 +13,7 @@ import '../chat/chat_header.dart' show ChatHeader;
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'wallpaper_backdrop.dart';
+import '../../macos/window_chrome.dart';
 
 Future<void> showWallpaperPreview(BuildContext context) => Navigator.of(context).push(
   PageRouteBuilder<void>(
@@ -67,7 +68,7 @@ class WallpaperSampleChat extends ConsumerWidget {
     final scheme = theme.colorScheme;
     final colors = DshColors.of(context);
     final surfaces = DshSurfaces.of(context);
-    final padding = MediaQuery.paddingOf(context);
+    final padding = dshPagePadding(context);
     final body = theme.textTheme.bodyLarge?.copyWith(height: 1.6, color: scheme.onSurface);
     return Stack(
       fit: StackFit.expand,

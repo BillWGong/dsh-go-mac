@@ -27,6 +27,7 @@ import 'bot_sheets.dart';
 import 'duplicate_bot_row.dart';
 import 'memory_card.dart';
 import 'working_folder_sheet.dart';
+import '../../macos/window_chrome.dart';
 
 class BotDetailsPage extends ConsumerWidget {
   const BotDetailsPage({super.key, required this.botId});
@@ -441,7 +442,7 @@ class BotRecordPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final padding = MediaQuery.paddingOf(context);
+    final padding = dshPagePadding(context);
     const bar = 56.0;
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: dshSystemOverlay(Theme.of(context).brightness),

@@ -106,8 +106,8 @@ export function Hero({ ready }: { ready: boolean }) {
               animate={ready ? { opacity: 1, y: 0 } : {}}
               transition={{ duration: 0.9, delay: 0.85 }}
             >
-              DeepSeek Harness 的第二个 macOS 客户端。同一个引擎，零迁移。
-              它把一轮任务的全貌摆在你面前，而不是折进聊天记录。
+              基于 DSH Go 技术生态、为 macOS 独立设计的桌面 Agent 客户端。同一个引擎，零迁移。
+              菜单栏与 ⌥Space 快速任务把一轮运行放在手边，而不是折进聊天记录。
             </motion.p>
 
             <motion.div
@@ -120,6 +120,7 @@ export function Hero({ ready }: { ready: boolean }) {
                 <a className="btn" href={LINKS.download} target="_blank" rel="noopener">下载 DMG <span>↗</span></a>
               </Magnetic>
               <a className="link" href="#install">或用 Homebrew 安装 <span>↓</span></a>
+              <a className="link" href={LINKS.githubDownload} target="_blank" rel="noopener">GitHub 备用 ↗</a>
               <a className="link" href={LINKS.video} target="_blank" rel="noopener">看 10 秒录屏 ↗</a>
             </motion.div>
 
@@ -129,7 +130,7 @@ export function Hero({ ready }: { ready: boolean }) {
               animate={ready ? { opacity: 1 } : {}}
               transition={{ duration: 0.9, delay: 1.05 }}
             >
-              <span>macOS 12+</span><span>Apple Silicon</span><span>AGPL-3.0</span><span>v2.0.0</span><span>UPSTREAM 1.9.2</span>
+              <span>macOS 12+</span><span>Apple Silicon</span><span>AGPL-3.0</span><span>v2.1.0</span><span>DSH 0.3.0</span>
             </motion.div>
 
             <motion.p

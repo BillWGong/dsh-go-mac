@@ -56,6 +56,7 @@ import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'conversation_panes.dart';
 import 'session_tab.dart';
+import '../../macos/window_chrome.dart';
 
 export 'session_tab.dart';
 
@@ -347,7 +348,7 @@ class _SessionDetailPageState extends ConsumerState<SessionDetailPage> with Tick
     });
     final theme = Theme.of(context);
     final surfaces = DshSurfaces.of(context);
-    final padding = MediaQuery.paddingOf(context);
+    final padding = dshPagePadding(context);
     final id = widget.sessionId;
     final title = ref.watch(chatProvider(id).select((s) => s.title?.trim() ?? ''));
     final shownTitle = title.isEmpty ? l10n.commonUntitledChat : title;

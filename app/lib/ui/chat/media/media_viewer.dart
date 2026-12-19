@@ -33,6 +33,7 @@ import '../widgets/message_actions.dart' show copyMessage;
 import 'media_card.dart';
 import 'media_format.dart';
 import 'media_image_feedback.dart';
+import '../../../macos/window_chrome.dart';
 
 /// The viewer's measured geometry; `test/media/media_card_test.dart` (viewer).
 abstract final class MediaViewerMetrics {
@@ -146,7 +147,7 @@ class _MediaViewerPageState extends ConsumerState<MediaViewerPage> {
     if (widget.pictures case final pictures?) return _picturesPage(context, pictures);
     final meta = widget.meta!;
     final l10n = context.l10n;
-    final padding = MediaQuery.paddingOf(context);
+    final padding = dshPagePadding(context);
     final item = _items[_index];
     final title = _items.length > 1 ? l10n.mediaPageOf(_index + 1, _items.length) : item.name;
     final duration = AppMotion.of(context, AppMotion.quick);
@@ -289,7 +290,7 @@ class _MediaViewerPageState extends ConsumerState<MediaViewerPage> {
 
   Widget _picturesPage(BuildContext context, List<ViewerPicture> pictures) {
     final l10n = context.l10n;
-    final padding = MediaQuery.paddingOf(context);
+    final padding = dshPagePadding(context);
     final picture = pictures[_index.clamp(0, pictures.length - 1)];
     final title = pictures.length > 1 ? l10n.mediaPageOf(_index + 1, pictures.length) : picture.name;
     final duration = AppMotion.of(context, AppMotion.quick);

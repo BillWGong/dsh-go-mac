@@ -7,11 +7,11 @@ import '../update/update_config.dart' show updateMirrorOrigin, updateRepo;
 /// constant kept in sync with `pubspec.yaml` (checked by tooling tests). Release builds can
 /// override it with `--dart-define=DSH_APP_VERSION=1.2.0+7`.
 abstract final class AppInfo {
-  static const version = String.fromEnvironment('DSH_APP_VERSION', defaultValue: '2.0.1+2');
+  static const version = String.fromEnvironment('DSH_APP_VERSION', defaultValue: '2.1.0+3');
 
   /// Telemetry identity for this Mac port (two fields, so DSH Insights can
-  /// tell releases apart): `2.0.1-mac` while the app version is `2.0.1`.
-  static const telemetryVersion = '2.0.1-mac';
+  /// tell releases apart): `2.1.0-mac` while the app version is `2.1.0`.
+  static const telemetryVersion = '2.1.0-mac';
 
   /// "1.0.0 (1)" for display.
   static String get displayVersion {

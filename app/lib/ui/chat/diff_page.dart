@@ -17,6 +17,7 @@ import 'render/diff_view.dart';
 import 'turn_summary.dart';
 import 'widgets/change_card.dart';
 import '../common/brief_notice.dart';
+import '../../macos/window_chrome.dart';
 
 /// 换行开关在一次运行内记住(上次怎么看,下次还怎么看)。默认换行:
 /// 手机上横向滚动的代码会吃掉"左右滑切文件"的手势,不换行时切文件靠
@@ -90,7 +91,7 @@ class _ChangeDiffPageState extends State<ChangeDiffPage> {
     final theme = Theme.of(context);
     final dsh = DshColors.of(context);
     final files = widget.files;
-    final padding = MediaQuery.paddingOf(context);
+    final padding = dshPagePadding(context);
     const barHeight = 56.0;
     final added = files.fold(0, (sum, f) => sum + f.added);
     final removed = files.fold(0, (sum, f) => sum + f.removed);

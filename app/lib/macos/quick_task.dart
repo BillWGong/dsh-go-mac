@@ -1,0 +1,257 @@
+// macOS 快速任务：菜单栏「快速任务」按钮或全局快捷键 ⌥Space 唤起，
+// 把一句话交给当前会话/某个 Agent，或新建对话发送后直接看到进度。
+// 只使用应用自身的会话与连接状态，不读取剪贴板、屏幕或其他应用内容。
+
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../l10n/l10n.dart';
+import '../state/chat_state.dart';
+import '../state/hosts_state.dart';
+import '../state/sessions_state.dart';
+
+/// 递增的唤起请求：菜单栏 / 全局快捷键让它 +1，[MacQuickTaskHost] 据此弹窗。
+class QuickTaskRequest extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  void open() => state = state + 1;
+}
+
+final quickTaskRequestProvider = NotifierProvider<QuickTaskRequest, int>(QuickTaskRequest.new);
+
+/// 包在应用根页外层，负责在收到请求时打开 [QuickTaskDialog]。
+class MacQuickTaskHost extends ConsumerStatefulWidget {
+  const MacQuickTaskHost({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  ConsumerState<MacQuickTaskHost> createState() => _MacQuickTaskHostState();
+}
+
+class _MacQuickTaskHostState extends ConsumerState<MacQuickTaskHost> {
+  bool _open = false;
+
+  Future<void> _show() async {
+    if (_open || !mounted) return;
+    _open = true;
+    try {
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: true,
+        builder: (_) => const QuickTaskDialog(),
+      );
+    } finally {
+      _open = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ref.listen<int>(quickTaskRequestProvider, (previous, next) {
+      if (next > (previous ?? 0)) unawaited(_show());
+    });
+    return widget.child;
+  }
+}
+
+class QuickTaskDialog extends ConsumerStatefulWidget {
+  const QuickTaskDialog({super.key});
+
+  @override
+  ConsumerState<QuickTaskDialog> createState() => _QuickTaskDialogState();
+}
+
+class _QuickTaskDialogState extends ConsumerState<QuickTaskDialog> {
+  final _text = TextEditingController();
+  final _focus = FocusNode();
+  bool _sending = false;
+  bool? _useCurrent;
+  String? _error;
+
+  @override
+  void dispose() {
+    _text.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  Future<void> _send() async {
+    if (_sending) return;
+    final text = _text.text.trim();
+    if (text.isEmpty) return;
+    final session = ref.read(currentSessionProvider);
+    final useCurrent = _useCurrent ?? session != null;
+    setState(() {
+      _sending = true;
+      _error = null;
+    });
+    try {
+      var ok = false;
+      if (useCurrent && session != null) {
+        ok = await ref.read(chatProvider(session).notifier).send(text);
+      } else {
+        final id = await ref.read(sessionsProvider.notifier).create();
+        ref.read(currentSessionProvider.notifier).select(id);
+        // 新会话由 ChatScreen 挂起后才会连上 ChatController；短暂等待它可发送。
+        for (var i = 0; i < 50 && !ok; i++) {
+          if (!mounted) return;
+          ok = await ref.read(chatProvider(id).notifier).send(text);
+          if (!ok) await Future<void>.delayed(const Duration(milliseconds: 120));
+        }
+      }
+      if (!mounted) return;
+      if (ok) {
+        Navigator.of(context).pop();
+      } else {
+        setState(() {
+          _sending = false;
+          _error = context.l10n.shellQuickTaskError;
+        });
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _sending = false;
+        _error = context.l10n.shellQuickTaskError;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final session = ref.watch(currentSessionProvider);
+    final host = ref.watch(activeHostProvider);
+    final hostName = host.isLocal
+        ? l10n.shellQuickTaskLocalHost
+        : (host.name?.isNotEmpty == true ? host.name! : l10n.commonRemoteHost);
+    final useCurrent = _useCurrent ?? session != null;
+    return Dialog(
+      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 560),
+        child: Material(
+          color: scheme.surfaceContainerHigh,
+          elevation: 18,
+          shadowColor: Colors.black54,
+          borderRadius: BorderRadius.circular(18),
+          clipBehavior: Clip.antiAlias,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.bolt_rounded, size: 20, color: scheme.primary),
+                    const SizedBox(width: 8),
+                    Expanded(child: Text(l10n.shellQuickTaskTitle, style: theme.textTheme.titleMedium)),
+                    Text(
+                      hostName,
+                      style: theme.textTheme.labelSmall?.copyWith(color: scheme.onSurfaceVariant),
+                    ),
+                    const SizedBox(width: 4),
+                    IconButton(
+                      onPressed: _sending ? null : () => Navigator.of(context).pop(),
+                      icon: const Icon(Icons.close_rounded, size: 18),
+                      visualDensity: VisualDensity.compact,
+                      tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                CallbackShortcuts(
+                  bindings: {
+                    const SingleActivator(LogicalKeyboardKey.escape): () {
+                      if (!_sending) Navigator.of(context).pop();
+                    },
+                  },
+                  child: TextField(
+                    key: const ValueKey('quick-task-input'),
+                    controller: _text,
+                    focusNode: _focus,
+                    autofocus: true,
+                    enabled: !_sending,
+                    textInputAction: TextInputAction.send,
+                    onSubmitted: (_) => unawaited(_send()),
+                    minLines: 1,
+                    maxLines: 3,
+                    decoration: InputDecoration(
+                      hintText: l10n.shellQuickTaskHint,
+                      border: const OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                ),
+                if (session != null) ...[
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      ChoiceChip(
+                        key: const ValueKey('quick-task-current'),
+                        label: Text(l10n.shellQuickTaskTargetCurrent),
+                        selected: useCurrent,
+                        onSelected: _sending ? null : (_) => setState(() => _useCurrent = true),
+                      ),
+                      ChoiceChip(
+                        key: const ValueKey('quick-task-new'),
+                        label: Text(l10n.shellQuickTaskTargetNew),
+                        selected: !useCurrent,
+                        onSelected: _sending ? null : (_) => setState(() => _useCurrent = false),
+                      ),
+                    ],
+                  ),
+                ] else ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    l10n.shellQuickTaskTargetNew,
+                    style: theme.textTheme.labelMedium?.copyWith(color: scheme.onSurfaceVariant),
+                  ),
+                ],
+                if (_error case final error?) ...[
+                  const SizedBox(height: 10),
+                  Text(error, style: theme.textTheme.bodySmall?.copyWith(color: scheme.error)),
+                ],
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        l10n.shellQuickTaskShortcutHint,
+                        style: theme.textTheme.labelSmall?.copyWith(color: scheme.onSurfaceVariant),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    FilledButton.icon(
+                      key: const ValueKey('quick-task-send'),
+                      onPressed: _sending ? null : () => unawaited(_send()),
+                      icon: _sending
+                          ? const SizedBox.square(
+                              dimension: 14,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.send_rounded, size: 16),
+                      label: Text(_sending ? l10n.shellQuickTaskSending : l10n.shellQuickTaskSend),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

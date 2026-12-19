@@ -28,6 +28,7 @@ import '../launch/launch_overlay.dart' show LaunchUnder;
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'wallpaper_backdrop.dart';
+import '../../macos/window_chrome.dart';
 
 Future<void> showWallpaperEditor(BuildContext context, CustomWallpaper wallpaper) => Navigator.of(context).push(
   PageRouteBuilder<void>(
@@ -156,7 +157,7 @@ class _WallpaperEditorPageState extends ConsumerState<WallpaperEditorPage> {
 
   Widget _page(BuildContext context) {
     final l10n = context.l10n;
-    final padding = MediaQuery.paddingOf(context);
+    final padding = dshPagePadding(context);
     final screen = MediaQuery.sizeOf(context);
     final picture = _picture;
     if (picture != null && _screen != screen) {
@@ -349,7 +350,7 @@ class _Shade extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final padding = MediaQuery.paddingOf(context);
+    final padding = dshPagePadding(context);
     const shade = Color(0x59000000);
     return Column(
       children: [

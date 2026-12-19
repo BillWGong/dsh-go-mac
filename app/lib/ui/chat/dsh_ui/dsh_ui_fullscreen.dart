@@ -44,6 +44,7 @@ import 'dsh_ui_plot.dart';
 import 'dsh_ui_plugin_styles.dart';
 import 'dsh_ui_style.dart';
 import 'dsh_ui_widgets.dart' show DshUiNodeView;
+import '../../../macos/window_chrome.dart';
 
 /// Whether [node] is worth a full-screen page: every plot (zoom is new
 /// there), charts but donuts and gauges (already whole in the card), tables
@@ -395,7 +396,7 @@ class _FullscreenPageState extends State<_FullscreenPage> with DshUiPictureTaker
     final node = widget.node;
     final l10n = context.l10n;
     final theme = Theme.of(context);
-    final padding = MediaQuery.paddingOf(context);
+    final padding = dshPagePadding(context);
     final inset = sideInsetFor(padding);
     final name =
         widget.title ??

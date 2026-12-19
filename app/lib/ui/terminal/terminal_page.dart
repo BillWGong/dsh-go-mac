@@ -30,6 +30,7 @@ import '../theme/theme.dart';
 import '../workspace/text_prompt.dart';
 import 'terminal_keys.dart';
 import 'terminal_screen.dart';
+import '../../macos/window_chrome.dart';
 
 /// The conversation's terminal (a full-screen detail page): the bar with
 /// 「终端」 over the current directory, a row of capsule tabs, then one dark
@@ -169,7 +170,7 @@ class _TerminalPageState extends ConsumerState<TerminalPage> {
     final state = ref.watch(_provider);
     final workspace = ref.read(_provider.notifier);
     final selected = state.selected;
-    final padding = MediaQuery.paddingOf(context);
+    final padding = dshPagePadding(context);
     final cwd = selected?.info?.cwd ?? state.environment?.cwd ?? '';
     // HarmonyOS's own engine has no PTY and says so; asked before the first attach fails.
     final ohos = ref.watch(operatingSystemProvider) == 'ohos';

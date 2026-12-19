@@ -20,6 +20,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
+import '../../macos/window_chrome.dart';
 import '../../share_code/conversation_share.dart';
 import '../../state/attachments.dart' show sessionImageProvider;
 import '../../state/compose_inbox.dart';
@@ -417,7 +418,7 @@ class ReplayHeader extends StatelessWidget {
   }
 
   static double heightOf(BuildContext context) =>
-      MediaQuery.paddingOf(context).top + _top + titleHeightOf(context) + _gap + keySize + _bottom;
+      dshPagePadding(context).top + _top + titleHeightOf(context) + _gap + keySize + _bottom;
 
   @override
   Widget build(BuildContext context) {
@@ -425,7 +426,7 @@ class ReplayHeader extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final dsh = DshColors.of(context);
-    final top = MediaQuery.paddingOf(context).top;
+    final top = dshPagePadding(context).top;
     final height = heightOf(context);
     final ended = position.value >= duration && !playing;
     return Stack(

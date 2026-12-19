@@ -39,6 +39,7 @@ import '../theme/semantic_colors.dart';
 import '../theme/surfaces.dart';
 import '../theme/typography.dart';
 import 'companion_chrome.dart';
+import '../../macos/window_chrome.dart';
 
 /// Her colour in the log: the pink of her bond pearls.
 const companionLogHerTone = Color(0xFFFF9DB5);
@@ -833,7 +834,7 @@ class _CompanionLogState extends State<CompanionLog> {
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final surfaces = DshSurfaces.of(context);
-    final padding = MediaQuery.paddingOf(context);
+    final padding = dshPagePadding(context);
     final blur = surfaces.blurEnabled;
     final topBase = surfaces.backdropTop;
     final bottomBase = surfaces.backdropBottom;

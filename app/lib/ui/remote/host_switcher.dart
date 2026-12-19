@@ -183,7 +183,7 @@ class HostSheet extends ConsumerWidget {
                     _HostRow(
                       host: HostRef.local,
                       title: en ? 'Local DSH · bundled' : '本地 DSH · 自带',
-                      subtitle: en ? 'The runtime shipped with DSH Go' : 'DSH Go 自带的运行环境',
+                      subtitle: en ? 'The runtime shipped with DSH Go Mac' : 'DSH Go Mac 自带的运行环境',
                       active: active.isLocal && !officialMode,
                       onTap: localMissing && !officialMode ? installLocal : () => pickLocal(official: false),
                     ),

@@ -1,5 +1,10 @@
+const VERSION = '2.1.0';
+
 export const LINKS = {
-  download: 'https://github.com/BillWGong/dsh-go-mac/releases/latest',
+  download: `https://dshgomac.lz-s.cn/download/${VERSION}/dsh-go-mac-${VERSION}-macos-arm64.dmg`,
+  mirror: 'https://dshgomac.lz-s.cn',
+  updates: 'https://dshgomac.lz-s.cn/updates/latest.json',
+  githubDownload: 'https://github.com/BillWGong/dsh-go-mac/releases/latest',
   github: 'https://github.com/BillWGong/dsh-go-mac',
   releases: 'https://github.com/BillWGong/dsh-go-mac/releases',
   issues: 'https://github.com/BillWGong/dsh-go-mac/issues',

@@ -30,6 +30,7 @@ import '../theme/theme.dart';
 import 'bot_avatar.dart';
 import 'bot_format.dart';
 import 'bots_page.dart' show BotTag;
+import '../../macos/window_chrome.dart';
 
 // ── Header ───────────────────────────────────────────────────────────────────
 
@@ -77,14 +78,14 @@ class BotChatHeader extends StatelessWidget {
     return math.max(barHeight, scaler.scale(15) * 1.3 + scaler.scale(small) * 1.25 + 12);
   }
 
-  static double heightOf(BuildContext context) => MediaQuery.paddingOf(context).top + barHeightOf(context) + 8;
+  static double heightOf(BuildContext context) => dshPagePadding(context).top + barHeightOf(context) + 8;
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final dsh = DshColors.of(context);
-    final top = MediaQuery.paddingOf(context).top;
+    final top = dshPagePadding(context).top;
     final faceInset = (key44 - faceSize) / 2;
     return Stack(
       clipBehavior: Clip.none,

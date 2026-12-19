@@ -41736,6 +41736,60 @@ abstract class L10n {
   /// **'独立项目 · 原作者 @ccch1mneyyy'**
   String get shellMacSourceUpstreamRole;
 
+  /// No description provided for @shellQuickTaskTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'快速任务'**
+  String get shellQuickTaskTitle;
+
+  /// No description provided for @shellQuickTaskHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'描述要交给 Agent 的任务，回车发送'**
+  String get shellQuickTaskHint;
+
+  /// No description provided for @shellQuickTaskTargetNew.
+  ///
+  /// In zh, this message translates to:
+  /// **'新建对话'**
+  String get shellQuickTaskTargetNew;
+
+  /// No description provided for @shellQuickTaskTargetCurrent.
+  ///
+  /// In zh, this message translates to:
+  /// **'当前会话'**
+  String get shellQuickTaskTargetCurrent;
+
+  /// No description provided for @shellQuickTaskSend.
+  ///
+  /// In zh, this message translates to:
+  /// **'发送'**
+  String get shellQuickTaskSend;
+
+  /// No description provided for @shellQuickTaskSending.
+  ///
+  /// In zh, this message translates to:
+  /// **'发送中…'**
+  String get shellQuickTaskSending;
+
+  /// No description provided for @shellQuickTaskError.
+  ///
+  /// In zh, this message translates to:
+  /// **'发送失败，请确认主机已连接后重试'**
+  String get shellQuickTaskError;
+
+  /// No description provided for @shellQuickTaskShortcutHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'菜单栏图标或 ⌥Space 可随时唤起；不会读取其他应用或剪贴板内容。'**
+  String get shellQuickTaskShortcutHint;
+
+  /// No description provided for @shellQuickTaskLocalHost.
+  ///
+  /// In zh, this message translates to:
+  /// **'本机 Mac'**
+  String get shellQuickTaskLocalHost;
+
   /// No description provided for @shellUsagePrivacyNotice.
   ///
   /// In zh, this message translates to:

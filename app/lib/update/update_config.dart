@@ -22,6 +22,11 @@ library;
 /// GitHub repository the releases live in.
 const updateRepo = 'BillWGong/dsh-go-mac';
 
+/// 自建下载镜像（香港生产服务器）：`/updates/latest.json` 为正式更新清单，
+/// `/download/<version>/<file>` 为安装包副本；GitHub Releases 与既有加速器保留为回退。
+const macUpdateOrigin = 'https://dshgomac.lz-s.cn';
+const macUpdateFeedUrl = '$macUpdateOrigin/updates/latest.json';
+
 /// `releases/latest` of the REST API: tag, notes, assets with sizes and
 /// SHA-256 digests. Unauthenticated: 60 requests per hour per IP.
 final githubLatestApi = Uri.parse('https://api.github.com/repos/$updateRepo/releases/latest');
@@ -158,14 +163,19 @@ const _betaOriginDefine = String.fromEnvironment('DSH_BETA_CHANNEL_ORIGIN', defa
 bool get isRunUpdateChannel => _channelDefine.trim().toLowerCase() == runUpdateChannel;
 
 /// The configuration the app ships with (see the library comment for overrides).
-UpdateSources defaultUpdateSources() => buildUpdateSources(
-  mirror: _mirrorDefine,
-  feed: _feedDefine == _unset ? null : _feedDefine,
-  accelerators: _mirrorsDefine == _unset ? null : _mirrorsDefine,
-  updateChannel: _channelDefine,
-  channelToken: _betaTokenDefine,
-  channelOrigin: _betaOriginDefine,
-);
+UpdateSources defaultUpdateSources() {
+  // DSH Go Mac 默认优先走自建镜像的正式清单；GitHub Release 的 update.json、
+  // REST API 与公共加速器依次回退。显式 dart-define 或 run/beta 通道仍优先。
+  final useMacMirror = _mirrorDefine.isEmpty && _channelDefine.isEmpty && _feedDefine == _unset;
+  return buildUpdateSources(
+    mirror: useMacMirror ? macUpdateOrigin : _mirrorDefine,
+    feed: useMacMirror ? macUpdateFeedUrl : (_feedDefine == _unset ? null : _feedDefine),
+    accelerators: _mirrorsDefine == _unset ? null : _mirrorsDefine,
+    updateChannel: _channelDefine,
+    channelToken: _betaTokenDefine,
+    channelOrigin: _betaOriginDefine,
+  );
+}
 
 /// [defaultUpdateSources] from the defines' values: [mirror] is the origin of
 /// a copy of the release files ('' = none); [feed] another manifest to ask

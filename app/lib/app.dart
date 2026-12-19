@@ -15,6 +15,7 @@ import 'state/phone_operator_state.dart' show phoneOperatorBridgeProvider;
 import 'pets/pet_overlay_bridge.dart' show petOverlayBridgeProvider;
 import 'pets/pet_sheets.dart';
 import 'l10n/l10n.dart';
+import 'macos/quick_task.dart';
 import 'macos/window_mode.dart';
 import 'performance/performance_state.dart';
 import 'performance/refresh_rate.dart';
@@ -341,7 +342,7 @@ class _DshAppState extends ConsumerState<DshApp> with WidgetsBindingObserver {
           ),
         );
       },
-      home: widget.home ?? const RootGate(),
+      home: MacQuickTaskHost(child: widget.home ?? const RootGate()),
     );
   }
 }
