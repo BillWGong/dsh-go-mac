@@ -88,8 +88,8 @@ jobs:
           with open('build-meta.json', 'w', encoding='utf-8') as f:
               json.dump(meta, f, ensure_ascii=False, indent=2, sort_keys=True)
           print(json.dumps(meta, ensure_ascii=False, indent=2, sort_keys=True))
-          changelog = open('../../docs/changelog.md', encoding='utf-8').read()
-          m = re.search(rf'^## {re.escape(version)}\b.*$(.*?)(?=^## |\Z)', changelog, re.M | re.S)
+          changelog = open('../../../docs/changelog.md', encoding='utf-8').read()
+          m = re.search(rf'^## {re.escape(version)}\b[^\n]*\n(.*?)(?=^## |\Z)', changelog, re.M | re.S)
           notes = m.group(0).strip() if m else ''
           tag = f'v{version}'
           manifest = {

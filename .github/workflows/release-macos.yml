@@ -131,7 +131,7 @@ jobs:
           import re, sys
           version = sys.argv[1]
           text = open('docs/changelog.md', encoding='utf-8').read()
-          m = re.search(rf'^## {re.escape(version)}\b.*$(.*?)(?=^## |\Z)', text, re.M | re.S)
+          m = re.search(rf'^## {re.escape(version)}\b[^\n]*\n(.*?)(?=^## |\Z)', text, re.M | re.S)
           if not m:
               raise SystemExit(f'changelog entry for {version} not found')
           print(m.group(0).strip())
