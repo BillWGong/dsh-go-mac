@@ -1,7 +1,9 @@
 const VERSION = '2.1.1';
+// DMG 内容哈希前缀：作为 query 让镜像 URL 不被 Cloudflare 可能缓存的同名响应（含 404）命中。
+const DOWNLOAD_TAG = 'dfc42d65';
 
 export const LINKS = {
-  download: `https://dshgomac.lz-s.cn/download/${VERSION}/dsh-go-mac-${VERSION}-macos-arm64.dmg`,
+  download: `https://dshgomac.lz-s.cn/download/${VERSION}/dsh-go-mac-${VERSION}-macos-arm64.dmg?v=${DOWNLOAD_TAG}`,
   mirror: 'https://dshgomac.lz-s.cn',
   updates: 'https://dshgomac.lz-s.cn/updates/latest.json',
   githubDownload: 'https://github.com/BillWGong/dsh-go-mac/releases/latest',
