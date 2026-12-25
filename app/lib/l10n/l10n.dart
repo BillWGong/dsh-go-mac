@@ -63,13 +63,11 @@ abstract final class AppLocale {
 
   static L10n get l10n => _l10n;
 
+  // DSH Go Mac ships Simplified Chinese and English only; other system
+  // languages fall back to English rather than to an untranslated catalog.
   static Locale? _match(Locale locale) => switch (locale.languageCode) {
     'zh' => zhCN,
     'en' => en,
-    'ja' => ja,
-    'ru' => ru,
-    'es' => es,
-    'ko' => ko,
     _ => null,
   };
 

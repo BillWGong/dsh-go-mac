@@ -6,6 +6,7 @@
 // revoking stops sending at once and clears the queue.
 
 import 'dart:async';
+import 'dart:io' show Platform;
 import 'dart:convert';
 import 'dart:math';
 
@@ -263,7 +264,10 @@ class InsightsController extends Notifier<InsightsState> {
     _errors ??= InsightsErrorBus.stream.listen(recordErrorCategory);
     _features ??= InsightsFeatureBus.stream.listen(recordFeature);
     _disposeResume ??= ref.read(insightsResumesProvider)(() => unawaited(appForeground()));
-    _periodic ??= Timer.periodic(const Duration(minutes: 10), (_) => unawaited(flush()));
+    // Widget tests never wait for this timer; skip it so their tree can be torn down cleanly.
+    if (Platform.environment['FLUTTER_TEST'] != 'true') {
+      _periodic ??= Timer.periodic(const Duration(minutes: 10), (_) => unawaited(flush()));
+    }
     if (state.enrolled) await appForeground();
   }
 

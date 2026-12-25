@@ -11,21 +11,13 @@ import 'notify_state.dart';
 enum AppLanguage {
   system,
   zh,
-  en,
-  ja,
-  ru,
-  es,
-  ko;
+  en;
 
   /// The fixed locale, or null to follow the system languages.
   Locale? get locale => switch (this) {
     AppLanguage.system => null,
     AppLanguage.zh => AppLocale.zhCN,
     AppLanguage.en => AppLocale.en,
-    AppLanguage.ja => AppLocale.ja,
-    AppLanguage.ru => AppLocale.ru,
-    AppLanguage.es => AppLocale.es,
-    AppLanguage.ko => AppLocale.ko,
   };
 
   static AppLanguage parse(String? v) =>
@@ -61,9 +53,8 @@ class AppLanguageController extends Notifier<AppLanguage> {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(prefsKey, language.name);
     // Android re-registers the notification channels (including `dsh-live`) under the new language.
-    final channel = ref.read(notifyChannelProvider);
-    unawaited(channel.status());
-    unawaited(channel.refreshChannels(locale: language.locale?.languageCode));
+    // Android re-registers the notification channels under the new language.
+    unawaited(ref.read(notifyChannelProvider).status());
   }
 }
 
