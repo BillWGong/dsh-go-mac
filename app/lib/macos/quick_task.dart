@@ -3,6 +3,7 @@
 // 只使用应用自身的会话与连接状态，不读取剪贴板、屏幕或其他应用内容。
 
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -11,9 +12,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../insights/insights_controller.dart';
 import '../insights/insights_models.dart';
 import '../l10n/l10n.dart';
+import '../runtime/local_paths.dart';
 import '../state/chat_state.dart';
 import '../state/hosts_state.dart';
 import '../state/sessions_state.dart';
+import '../state/workspaces_state.dart';
+import 'mac_tasks.dart';
 
 /// 递增的唤起请求：菜单栏 / 全局快捷键让它 +1，[MacQuickTaskHost] 据此弹窗。
 class QuickTaskRequest extends Notifier<int> {
@@ -24,6 +28,16 @@ class QuickTaskRequest extends Notifier<int> {
 }
 
 final quickTaskRequestProvider = NotifierProvider<QuickTaskRequest, int>(QuickTaskRequest.new);
+
+/// Text to pre-fill the next quick task with ("继续任务" from the task center).
+class QuickTaskPrefill extends Notifier<String?> {
+  @override
+  String? build() => null;
+
+  void set(String? value) => state = value;
+}
+
+final quickTaskPrefillProvider = NotifierProvider<QuickTaskPrefill, String?>(QuickTaskPrefill.new);
 
 /// 包在应用根页外层，负责在收到请求时打开 [QuickTaskDialog]。
 class MacQuickTaskHost extends ConsumerStatefulWidget {
@@ -61,6 +75,7 @@ class _MacQuickTaskHostState extends ConsumerState<MacQuickTaskHost> {
   }
 }
 
+
 class QuickTaskDialog extends ConsumerStatefulWidget {
   const QuickTaskDialog({super.key});
 
@@ -70,16 +85,86 @@ class QuickTaskDialog extends ConsumerStatefulWidget {
 
 class _QuickTaskDialogState extends ConsumerState<QuickTaskDialog> {
   final _text = TextEditingController();
+  final _files = TextEditingController();
+  final _command = TextEditingController();
   final _focus = FocusNode();
   bool _sending = false;
+  bool _showConditions = false;
   bool? _useCurrent;
   String? _error;
 
   @override
+  void initState() {
+    super.initState();
+    final prefill = ref.read(quickTaskPrefillProvider);
+    if (prefill != null && prefill.isNotEmpty) {
+      _text.text = prefill;
+      ref.read(quickTaskPrefillProvider.notifier).set(null);
+    }
+  }
+
+  @override
   void dispose() {
     _text.dispose();
+    _files.dispose();
+    _command.dispose();
     _focus.dispose();
     super.dispose();
+  }
+
+  List<DeliveryCondition> _conditions() {
+    if (!_showConditions) return const [];
+    return [
+      for (final line in _files.text.split('\n'))
+        if (line.trim().isNotEmpty) DeliveryCondition.file(line.trim()),
+      if (_command.text.trim().isNotEmpty) DeliveryCondition.command(_command.text.trim()),
+    ];
+  }
+
+  String? _projectDir(String? sessionId, bool local) {
+    if (!local || sessionId == null) return null;
+    String? dir;
+    final rows = ref.read(sessionsProvider).value;
+    if (rows != null) {
+      for (final row in rows) {
+        if (row.sessionId == sessionId) {
+          dir = row.cwd;
+          break;
+        }
+      }
+    }
+    if (dir == null || dir.isEmpty) {
+      for (final workspace in ref.read(workspacesProvider).workspaces) {
+        if (workspace.sessionIds.contains(sessionId) && workspace.path.isNotEmpty) {
+          dir = workspace.path;
+          break;
+        }
+      }
+    }
+    if (dir == null || dir.isEmpty || dir == LocalPaths.home) return null;
+    return Directory(dir).existsSync() ? dir : null;
+  }
+
+  Future<void> _recordTask({
+    required String text,
+    required String target,
+    required bool local,
+    required String hostName,
+    required List<DeliveryCondition> conditions,
+  }) async {
+    final dir = _projectDir(target, local);
+    final host = ref.read(activeHostProvider);
+    await ref.read(macTaskRegistryProvider.notifier).begin(
+      title: text.split('\n').first.trim(),
+      prompt: text,
+      kind: MacTaskKind.quickTask,
+      sessionId: target,
+      projectDir: dir,
+      hostId: switch (host) { HostRef(:final kind, :final id) => '$kind:$id', _ => 'host' },
+      hostLabel: hostName,
+      remote: !local,
+      conditions: conditions,
+    );
   }
 
   Future<void> _send() async {
@@ -223,6 +308,50 @@ class _QuickTaskDialogState extends ConsumerState<QuickTaskDialog> {
                     style: theme.textTheme.labelMedium?.copyWith(color: scheme.onSurfaceVariant),
                   ),
                 ],
+                const SizedBox(height: 8),
+                InkWell(
+                  onTap: _sending ? null : () => setState(() => _showConditions = !_showConditions),
+                  borderRadius: BorderRadius.circular(8),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(_showConditions ? Icons.expand_less_rounded : Icons.expand_more_rounded, size: 18, color: scheme.onSurfaceVariant),
+                        const SizedBox(width: 4),
+                        Text(
+                          _showConditions ? '交付条件（可选）' : '添加交付条件（可选）',
+                          style: theme.textTheme.labelMedium?.copyWith(color: scheme.onSurfaceVariant),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                if (_showConditions) ...[
+                  TextField(
+                    key: const ValueKey('quick-task-files'),
+                    controller: _files,
+                    enabled: !_sending,
+                    minLines: 1,
+                    maxLines: 3,
+                    decoration: const InputDecoration(
+                      labelText: '需要生成或更新的文件（每行一个，相对项目目录）',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    key: const ValueKey('quick-task-command'),
+                    controller: _command,
+                    enabled: !_sending,
+                    decoration: const InputDecoration(
+                      labelText: '验收命令（退出码 0 才算通过，可选）',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                ],
                 if (_error case final error?) ...[
                   const SizedBox(height: 10),
                   Text(error, style: theme.textTheme.bodySmall?.copyWith(color: scheme.error)),
@@ -258,3 +387,4 @@ class _QuickTaskDialogState extends ConsumerState<QuickTaskDialog> {
     );
   }
 }
+

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
+import '../../macos/window_chrome.dart';
 import '../../launch/launch_state.dart';
 import '../../launch/startup_trace.dart';
 import '../../runtime/local_footprint.dart';
@@ -65,6 +66,8 @@ OnboardingStep? initialOnboardingStep({
   // The phone's set-up unpacks a Linux guest and asks for a key; a computer has neither, and
   // its own first run is the desktop app's (docs/design/desktop.md).
   if (isDesktop) return null;
+  // macOS：已经在用「本机官方 DSH」时不需要安装内置运行时，也不用再填 Key。
+  if (status.official) return prefs.welcomeSeen ? null : OnboardingStep.welcome;
   final installedCurrent = status.installedVersion != null && status.installedVersion == status.bundledVersion;
   final needsRuntime = switch (status.phase) {
     RuntimePhase.notInstalled || RuntimePhase.installing => true,
@@ -85,6 +88,10 @@ OnboardingStep? initialOnboardingStep({
     return switch (resume) {
       SetupStep.slim => OnboardingStep.slim,
       SetupStep.appearance => OnboardingStep.appearance,
+      // macOS 没有 Android 的权限走查步骤：桌面版直接进入 API Key / 收尾。
+      SetupStep.access when macDesktopUi => !connected
+          ? OnboardingStep.apiKey
+          : (needsRuntime ? OnboardingStep.finishing : null),
       SetupStep.access => OnboardingStep.access,
       SetupStep.connect when !connected => OnboardingStep.apiKey,
       _ => needsRuntime ? OnboardingStep.finishing : null,
@@ -202,7 +209,8 @@ class _RootGateState extends ConsumerState<RootGate> {
     unawaited(EngineControl.ensureStarted(_container));
     final settings = ref.read(settingsProvider);
     final prefs = ref.read(onboardingPrefsProvider);
-    _goTo(settings.hasModelAccess || prefs.keySkipped ? null : OnboardingStep.apiKey);
+    final official = ref.read(localRuntimeProvider).status.official;
+    _goTo(settings.hasModelAccess || prefs.keySkipped || official ? null : OnboardingStep.apiKey);
   }
 
   void _afterKey() {
@@ -254,6 +262,7 @@ class _RootGateState extends ConsumerState<RootGate> {
   }
 
   void _afterAppearance() {
+    if (macDesktopUi) return _afterAccess();
     unawaited(_prefs.setSetupStep(SetupStep.access));
     _goTo(OnboardingStep.access);
   }

@@ -13,6 +13,8 @@ import '../diagnostics/app_error_log.dart';
 import '../insights/insights_controller.dart';
 import '../insights/insights_models.dart';
 import '../l10n/l10n.dart';
+import '../macos/mac_tasks.dart';
+import '../macos/macos_support.dart';
 import '../usage/usage_stats.dart';
 import 'attachments.dart';
 import 'chat_error_text.dart';
@@ -1753,6 +1755,16 @@ class ChatController extends Notifier<ChatState> {
           _ => UsageOutcome.unknown,
         };
         if (ref.mounted) {
+          if (isMacDesktop) {
+            ref.read(macTaskRegistryProvider.notifier).noteTurnEnded(
+              sessionId,
+              switch (outcome) {
+                UsageOutcome.ready => MacTaskOutcome.completed,
+                UsageOutcome.cancelled => MacTaskOutcome.cancelled,
+                _ => MacTaskOutcome.failed,
+              },
+            );
+          }
           final insights = ref.read(insightsProvider.notifier);
           switch (outcome) {
             case UsageOutcome.ready:

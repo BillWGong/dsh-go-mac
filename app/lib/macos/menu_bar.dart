@@ -11,6 +11,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../insights/insights_controller.dart';
 import '../insights/insights_models.dart';
 import '../runtime/runtime_bridge.dart';
+import 'mac_tasks.dart';
+import 'task_center.dart';
 import '../runtime/runtime_state.dart';
 import '../state/chat_state.dart';
 import '../state/hosts_state.dart';
@@ -80,7 +82,9 @@ class MacMenuBar {
       _ticker?.cancel();
       _ticker = null;
       _startedAt = null;
-      _done = true;
+      // A running flag going false is not success: the menu bar only shows the
+      // done state when the recorded task outcome says it completed.
+      _done = _completedFor(_session);
       _doneTimer?.cancel();
       _doneTimer = Timer(const Duration(seconds: 3), () {
         _done = false;
@@ -89,6 +93,17 @@ class MacMenuBar {
     }
     _running = running;
     _push();
+  }
+
+  bool _completedFor(String? session) {
+    if (session == null) return false;
+    final tasks = _container.read(macTaskRegistryProvider);
+    for (final task in tasks.reversed) {
+      if (task.sessionId == session) {
+        return task.status == MacTaskStatus.completed || task.status == MacTaskStatus.readyForReview;
+      }
+    }
+    return false;
   }
 
   void _push() {
@@ -132,6 +147,8 @@ class MacMenuBar {
       case 'action':
         _container.read(insightsProvider.notifier).recordFeature(InsightsFeature.menuBar);
         switch (call.arguments) {
+          case 'tasks':
+            _container.read(macTaskCenterRequestProvider.notifier).open();
           case 'stop':
             final session = _session;
             if (session != null) {

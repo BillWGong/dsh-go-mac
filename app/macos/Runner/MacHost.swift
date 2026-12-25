@@ -249,6 +249,8 @@ final class MacHost: NSObject {
     appItem.submenu = appMenu
     appMenu.addItem(withTitle: "关于 \(appName)", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
     appMenu.addItem(.separator())
+    let taskCenter = NSMenuItem(title: "任务与交付中心…", action: #selector(openTaskCenter(_:)), keyEquivalent: "")
+    appMenu.addItem(taskCenter)
     let settings = NSMenuItem(title: "设置…", action: #selector(openSettingsMenu(_:)), keyEquivalent: ",")
     settings.target = self
     appMenu.addItem(settings)
@@ -329,6 +331,11 @@ final class MacHost: NSObject {
 
   /// ⌘, — the standard macOS way into Settings. Goes through the same
   /// `dshgo://open/settings` page link the in-app links use.
+  @objc private func openTaskCenter(_ sender: NSMenuItem) {
+    showMainWindow()
+    channel?.invokeMethod("action", arguments: "tasks")
+  }
+
   @objc private func openSettingsMenu(_ sender: NSMenuItem) {
     showMainWindow()
     deliver(uri: "dshgo://open/settings")

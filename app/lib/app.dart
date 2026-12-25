@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'insights/insights_controller.dart';
 import 'macos/quick_task.dart';
+import 'macos/task_center.dart';
 import 'macos/window_mode.dart';
 import 'companion/companion_initiative_owner.dart' show companionInitiativeProvider;
 import 'companion/companion_always_on.dart' show companionAlwaysOnOwnerProvider;
@@ -377,7 +378,9 @@ class _DshAppState extends ConsumerState<DshApp> with WidgetsBindingObserver {
           ),
         );
       },
-      home: widget.home ?? const RootGate(),
+      home: MacQuickTaskHost(
+        child: MacTaskCenterHost(child: widget.home ?? const RootGate()),
+      ),
     );
   }
 }
