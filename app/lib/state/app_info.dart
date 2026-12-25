@@ -10,7 +10,7 @@ abstract final class AppInfo {
   static const version = String.fromEnvironment('DSH_APP_VERSION', defaultValue: '2.4.0+5');
 
   /// Telemetry identity for this Mac port (two fields, so DSH Insights can
-  /// tell releases apart): `2.1.1-mac` while the app version is `2.1.1`.
+  /// tell releases apart): `2.4.0-mac` while the app version is `2.4.0`.
   static const telemetryVersion = '2.4.0-mac';
 
   /// "1.0.0 (1)" for display.

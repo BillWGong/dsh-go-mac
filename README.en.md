@@ -33,7 +33,7 @@ A desktop agent client designed for macOS: bundled local engine, menu-bar + glob
 
 ---
 
-## v2.1.1 — a desktop agent client for macOS
+## v2.4.0 — a desktop agent client for macOS (candidate)
 
 This release fixes macOS credential saving ([#7](https://github.com/BillWGong/dsh-go-mac/issues/7)) and includes the desktop workflow, distribution infrastructure and brand consistency work from 2.1.0 (withdrawn because of that bug; 2.0.1 was an internal build).
 
@@ -44,7 +44,7 @@ This release fixes macOS credential saving ([#7](https://github.com/BillWGong/ds
 | **Self-hosted mirror + update feed** | `dshgomac.lz-s.cn/download/...` mirror and `/updates/latest.json` manifest; the app asks the mirror first and verifies SHA-256, falling back to GitHub Releases / `update.json` / API / accelerators |
 | **Unified desktop safe area** | Terminal, session search, output, media viewers, diff, forum, launch/wallpaper editors, companion log, Bot chat and more all clear the traffic lights; drag, double-click zoom, ⌘, Settings and centered glass sheets |
 | **Brand consistency** | Export posters, screenshot/long-image filenames, share-code filenames/metadata and permission prompts use DSH Go Mac / `dsh-go-mac`; upstream credit, AGPL, `dshgo://` and `.dshgo` compatibility stay intact |
-| **Insights** | On by default (first-run explains scope; turn off/delete anytime; explicit declines/deletions stay off), label `2.1.1-mac` |
+| **Insights** | On by default (first-run explains scope; turn off/delete anytime; explicit declines/deletions stay off), label `2.4.0-mac` |
 | **First-run & credit** | Download-source notice points to this repository's GitHub Releases; Settings/About separate the port project, maintainer and upstream author; stale Star claim and phone wording cleaned up |
 | **Whale Island 3D** | The live WebView scene is not ported to macOS yet; the bundled themed 3D render preview is shown |
 

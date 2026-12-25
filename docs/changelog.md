@@ -2,6 +2,72 @@
 
 每个版本先中文、后英文。发版时把对应版本的正文（不含版本标题）作为 Release 正文，见 `docs/release.md`。
 
+## 2.4.0 · 2026-12-25
+
+### 中文
+
+**DSH Go Mac 2.4.0：同步上游 2.3.3，新增交付中心与 Mission Control，并以默认关闭的 Beta 形态引入 Skydive for Mac 原生平台层。**
+
+#### 上游适配（v2.1.1 基线 → v2.3.3）
+
+- 共享 Dart 层同步到上游 `2.3.3`：模型渠道与供应商管理、插件与 MCP、ACP / Codex / Claude Code / OpenCode 后端选择、多主机与会话、SSH 与 DSH Remote、文件/终端/工作区、审批与历史、设置/主题/国际化，以及共享层修复。
+- 更新系统升级为上游内置的 macOS DMG 更新器，同时保留 DSH Go Mac 自己的更新源与镜像（`dshgomac.lz-s.cn`），并在打开 DMG 前重新校验 SHA-256。
+- macOS 继续使用自有 Swift 平台层与内置运行时（DSH `0.3.0-rc.1`）：上游桌面壳（Agent Host / Hive 等，要求更新的运行时协议）在 macOS 上未启用，见「已知限制」。
+- 保留全部 Mac 专属能力：Swift 平台层、Computer Use、菜单栏 Agent、⌥Space 快速任务、系统通知与审批、性能模式、SSH/手机连接、独立更新源、DSH Insights 与既有的隐私拒绝/删除机制；应用标识、钥匙串兼容与现有用户数据不变。
+
+#### 新功能
+
+- **交付中心（Deliverables）**：快速任务可可选地填写交付条件（期望生成/更新的文件、需通过的构建或测试命令）；任务结束后通过真实文件系统快照差异、修改时间窗口与真实命令退出码核验，不信任模型自称完成。区分运行结束、任务成功、交付物已验证与等待人工验收；远程任务或缺少证据时标记为未验证。支持多个并行任务、重启恢复、清除本地记录、在 Finder 中显示、回到原会话与继续任务。
+- **Mission Control（任务与交付中心）**：集中展示 Running、等待批准、等待输入、断线、失败、已取消、已完成与待验收任务，优先呈现需要用户处理的项目，可从菜单栏与应用菜单直接回到对应主机/会话；不再把运行态 `running` 变为 `false` 直接当作成功。
+- **Skydive for Mac（Beta，默认关闭）**：新增独立原生平台层（ScreenCaptureKit、AVAudioEngine、AppKit）。已实现并测试：屏幕/麦克风权限申请与拒绝处理、显示器与窗口枚举（含 Retina 缩放与多显示器坐标）、单帧画面预览（仅本地临时文件，关闭即删除）、麦克风电平测试、原生 Live Island 悬浮控制条（可拖动、暂停/停止），以及可穿透、自动消失、且不被再次采集的视觉标注层。所有能力均需用户逐项触发。上游 Skydive 实时服务没有向第三方 macOS 客户端提供可用授权，因此「开始实时会话」明确返回 `skydive_service_unavailable`，不模拟连接、不绕过服务限制。
+- **首启与引导**：首次启动流程区分官方 DSH、内置运行时与远程模式，补齐 API Key 检测与跳过路径。
+
+#### 修复（DSH Insights）
+
+- **跨日统计幂等 Bug**：事件唯一键现在包含 UTC 日期（服务端主键迁移为 `(install_id, event_key, day)`，客户端 wire key 附带日期后缀）。同一安装第一天 3 次、第二天 5 次现在正确累计为 8 次；同日重复上报仍为幂等最大值；兼容旧客户端与历史数据。
+- **错误分类与稳定性**：细分应用异常退出、引擎启动失败、引擎运行失败、Flutter 框架异常、平台通道异常与网络异常；同一类别 60 秒内重复异常只计一次；运行时 `error` 不再直接等同于应用崩溃。
+- **稳定性单位与留存结算**：崩溃/异常会话按安装日（install-day）作为分母单位；UTC 当日未结束时不再提前结算 D1/D7/D30 队列。
+- **匿名漏斗**：新增引擎安装/启动成功、模型配置、首次发送/首次回复、任务完成/失败/取消、远程连接尝试/成功/远程任务成功、CUA 授权、快捷任务、菜单栏交互、交付物核验等匿名计数，以及首次任务完成率、任务成功率与回访率；不采集聊天内容、提示词、路径、命令或错误原文，保留关闭、撤回与删除能力。
+
+#### 已知限制
+
+- 内置运行时仍为 DSH `0.3.0-rc.1`；上游 2.3.x 的 Agent Host / Hive 等桌面能力依赖更新运行时，本版本在 macOS 上未启用，也未添加占位入口。
+- Skydive for Mac 仅提供上述本地能力；实时云端会话、语音对话与 AI 实时代理操作因缺少合法可用的服务授权而未开放。
+- 构建仍为 ad-hoc 签名、未经 Apple 公证；增量更新（Sparkle 2）仍待 Developer ID 与公证流水线。
+- 本版本未完成可信的性能实测对比，因此不宣称具体性能提升数字。
+
+### English
+
+**DSH Go Mac 2.4.0 syncs upstream 2.3.3, adds the Deliverables center and Mission Control, and introduces a default-off Beta Skydive for Mac native platform layer.**
+
+#### Upstream integration (v2.1.1 baseline → v2.3.3)
+
+- Shared Dart layers synced to upstream `2.3.3`: model channels and providers, plugins and MCP, ACP / Codex / Claude Code / OpenCode backend selection, multi-host and sessions, SSH and DSH Remote, files/terminal/workspace, approvals and history, settings/theme/i18n, and shared fixes.
+- The updater now uses upstream's built-in macOS DMG installer while keeping DSH Go Mac's own update feed and mirror (`dshgomac.lz-s.cn`); the DMG SHA-256 is re-verified before it is opened.
+- macOS keeps its own Swift platform layer and bundled runtime (DSH `0.3.0-rc.1`); upstream's desktop shell (Agent Host / Hive, which needs a newer runtime protocol) stays disabled on macOS — see Known limitations.
+- Every Mac-exclusive capability is preserved: Swift platform layer, Computer Use, menu-bar agent, ⌥Space Quick Task, notifications and approvals, performance mode, SSH/phone link, independent update feed, DSH Insights and its existing decline/delete controls. Bundle identity, keychain compatibility and existing user data are unchanged.
+
+#### New features
+
+- **Deliverables center**: Quick Task accepts optional delivery conditions (files expected to be created/updated, build or test commands to pass). When the turn ends, delivery is verified through real filesystem snapshot diffs, modification-time windows and real command exit codes — never on the model's claim alone. Run ended, task succeeded, delivery verified and ready for human review are distinct states; remote tasks or missing evidence are marked unverified. Supports parallel tasks, restart recovery, clearing local records, Reveal in Finder, opening the original chat and continuing the task.
+- **Mission Control**: a single view of running, waiting-for-approval, waiting-for-input, disconnected, failed, cancelled, completed and ready-for-review tasks, prioritising items that need the user. Jumps back to the right host/session from the menu bar and app menu. A `running` flag turning false is no longer treated as success.
+- **Skydive for Mac (Beta, off by default)**: new native platform layer (ScreenCaptureKit, AVAudioEngine, AppKit). Implemented and tested: screen/microphone permission prompts and denial handling, display and window enumeration with Retina scale and multi-display coordinates, single-frame local preview (temp file deleted on close), microphone level probe, native draggable Live Island controls with pause/stop, and a click-through auto-dismissing guidance overlay excluded from capture. Every capability runs only on an explicit user action. Upstream's realtime Skydive service has no usable authorization for third-party macOS clients, so "Start live session" honestly returns `skydive_service_unavailable`; no connection is simulated and no service limit is bypassed.
+- **First-run flow**: the welcome flow distinguishes official DSH, bundled runtime and remote mode, with API key detection and a skip path.
+
+#### Fixes (DSH Insights)
+
+- **Cross-day idempotency bug**: event identity now includes the UTC day (server primary key migrated to `(install_id, event_key, day)`, client wire key carries a day suffix). An install sending 3 events on day one and 5 on day two now reports 8 instead of 5; same-day retransmits stay an idempotent max; legacy clients and historical rows remain compatible.
+- **Error classification and stability**: abnormal app exit, engine start failure, engine runtime failure, Flutter framework, platform channel and network errors are now distinct; repeated errors in one category are reported once per 60 seconds; engine `error` is no longer counted as an app crash.
+- **Stability units and retention settlement**: crash/abnormal sessions are counted per install-day; D1/D7/D30 cohorts are not settled before the UTC day closes.
+- **Anonymous funnel**: new anonymous counters for engine install/start success, model configured, first send/reply, task done/failed/cancelled, remote connect try/success/remote task success, CUA authorization, quick task, menu-bar interaction and deliverable verification, plus first-task completion rate, task success rate and revisit rate. No chat content, prompts, paths, commands or raw errors are collected; decline, withdraw and delete remain available.
+
+#### Known limitations
+
+- The bundled runtime remains DSH `0.3.0-rc.1`; upstream 2.3.x Agent Host / Hive need a newer runtime and are not enabled on macOS, with no placeholder entry added.
+- Skydive for Mac ships only the local capabilities above; live cloud sessions, voice conversation and realtime AI agent actions are not offered because no lawful service authorization exists.
+- Builds remain ad-hoc signed and not notarized by Apple; Sparkle 2 incremental updates still need a Developer ID and notarization pipeline.
+- No trustworthy performance measurement comparison was completed for this release, so no specific performance numbers are claimed.
+
 ## 2.1.1 · 2026-12-19
 
 ### 中文
