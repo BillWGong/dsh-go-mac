@@ -530,6 +530,7 @@ class MacRuntimeBridge implements RuntimeBridge {
         _dshVersion = manifest['dshVersion'] as String?;
         _nodeVersion = manifest['nodeVersion'] as String?;
         _phase = RuntimePhase.installed;
+        InsightsFeatureBus.report(InsightsFeature.engineInstallOk);
         _safeState = SafeModeState.off;
         _strikes = 0;
         await _saveState();
@@ -920,6 +921,7 @@ class MacRuntimeBridge implements RuntimeBridge {
         if (!current()) return;
         _healthyAt = DateTime.now();
         _phase = RuntimePhase.running;
+        InsightsFeatureBus.report(InsightsFeature.engineStartOk);
         _strikes = 0;
         if (_safeState == SafeModeState.probation) _safeState = SafeModeState.off;
         _emit();

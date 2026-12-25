@@ -71,6 +71,12 @@ export const STABILITY_NAMES = [
   'error_voice',
   'error_update',
   'error_unknown',
+  'error_flutter',
+  'error_platform',
+  'error_engine_start',
+  'error_engine_run',
+  'clean_exit',
+  'user_cancelled',
 ] as const;
 
 export const ARCH_WHITELIST = ['arm64', 'x64', 'unknown'] as const;

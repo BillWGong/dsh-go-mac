@@ -1680,6 +1680,7 @@ class ChatController extends Notifier<ChatState> {
     if (!ref.mounted) return;
     ref.read(usageStatsProvider.notifier).count(UsageCount.turns);
     ref.read(insightsProvider.notifier).recordFeature(InsightsFeature.chat);
+    ref.read(insightsProvider.notifier).recordFeature(InsightsFeature.firstSend);
     if (!ref.read(companionSessionFilterProvider)(ref.read(activeHostProvider), sessionId)) {
       ref.read(talkDaysProvider.notifier).count();
     }
@@ -1713,13 +1714,30 @@ class ChatController extends Notifier<ChatState> {
           when id == _usageAttempt && text.trim().isNotEmpty:
         _usageFirstText?.call(UsageOutcome.ready);
         _usageFirstText = null;
+        if (ref.mounted) ref.read(insightsProvider.notifier).recordFeature(InsightsFeature.firstReply);
       case TurnEndedEvent(:final turn, :final reason) when turn == _usageTurn:
-        _finishUsageTurn(switch (reason.kind) {
+        final outcome = switch (reason.kind) {
           'completed' => UsageOutcome.ready,
           'aborted' => UsageOutcome.cancelled,
           'error' || 'blocked' || 'max-tokens' => UsageOutcome.failed,
           _ => UsageOutcome.unknown,
-        });
+        };
+        if (ref.mounted) {
+          final insights = ref.read(insightsProvider.notifier);
+          switch (outcome) {
+            case UsageOutcome.ready:
+              insights.recordFeature(InsightsFeature.taskDone);
+              insights.recordFeature(InsightsFeature.firstTaskDone);
+              if (!_sameClock) insights.recordFeature(InsightsFeature.remoteTaskOk);
+            case UsageOutcome.cancelled:
+              insights.recordFeature(InsightsFeature.taskCancelled);
+            case UsageOutcome.failed:
+              insights.recordFeature(InsightsFeature.taskFailed);
+            case UsageOutcome.unknown:
+              break;
+          }
+        }
+        _finishUsageTurn(outcome);
       default:
         break;
     }

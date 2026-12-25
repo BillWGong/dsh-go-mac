@@ -4,6 +4,7 @@ import 'dart:collection';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../insights/insights_models.dart';
 import '../l10n/l10n.dart';
 import '../remote/link_status.dart';
 import '../remote/network_watch.dart';
@@ -261,11 +262,17 @@ final hostLinkProvider = Provider.autoDispose.family<HostLink?, HostRef>((ref, h
 // application handshake closes it; native reconnects start a new episode.
 void _observeRemoteLink(Ref ref, HostLink link, HostKind kind) {
   var reachedReady = false;
+  var reportedTry = false;
+  var reportedOk = false;
   void Function(UsageOutcome, {UsageOperation? actual})? settle;
   final sub = link.statuses.listen((status) {
     switch (status.phase) {
       case HostLinkPhase.connecting:
       case HostLinkPhase.reconnecting:
+        if (!reportedTry) {
+          reportedTry = true;
+          InsightsFeatureBus.report(InsightsFeature.remoteTry);
+        }
         settle ??= ref.read(usageStatsProvider.notifier).beginOperation(switch ((kind, reachedReady)) {
           (HostKind.ssh, false) => UsageOperation.sshInitial,
           (HostKind.ssh, true) => UsageOperation.sshReconnect,
@@ -274,6 +281,10 @@ void _observeRemoteLink(Ref ref, HostLink link, HostKind kind) {
         });
       case HostLinkPhase.connected:
         reachedReady = true;
+        if (!reportedOk) {
+          reportedOk = true;
+          InsightsFeatureBus.report(InsightsFeature.remoteOk);
+        }
         settle?.call(UsageOutcome.ready);
         settle = null;
       case HostLinkPhase.failed:

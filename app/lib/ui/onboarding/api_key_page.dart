@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../insights/insights_controller.dart';
+import '../../insights/insights_models.dart';
 import '../../l10n/l10n.dart';
 import '../../state/app_info.dart';
 import '../../state/onboarding_state.dart';
@@ -98,6 +100,7 @@ class _ApiKeyPageState extends ConsumerState<ApiKeyPage> with FieldPaste<ApiKeyP
     try {
       await ref.read(settingsProvider.notifier).setApiKey(key);
       await ref.read(onboardingPrefsProvider.notifier).setKeySkipped(false);
+      ref.read(insightsProvider.notifier).recordFeature(InsightsFeature.modelConfigured);
     } catch (e) {
       if (!mounted) return;
       setState(() => _saving = false);

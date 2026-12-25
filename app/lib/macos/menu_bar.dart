@@ -8,6 +8,8 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../insights/insights_controller.dart';
+import '../insights/insights_models.dart';
 import '../runtime/runtime_bridge.dart';
 import '../runtime/runtime_state.dart';
 import '../state/chat_state.dart';
@@ -128,6 +130,7 @@ class MacMenuBar {
   Future<Object?> _onCall(MethodCall call) async {
     switch (call.method) {
       case 'action':
+        _container.read(insightsProvider.notifier).recordFeature(InsightsFeature.menuBar);
         switch (call.arguments) {
           case 'stop':
             final session = _session;

@@ -8,6 +8,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../insights/insights_controller.dart';
+import '../insights/insights_models.dart';
 import '../l10n/l10n.dart';
 import '../state/chat_state.dart';
 import '../state/hosts_state.dart';
@@ -106,6 +108,7 @@ class _QuickTaskDialogState extends ConsumerState<QuickTaskDialog> {
       }
       if (!mounted) return;
       if (ok) {
+        ref.read(insightsProvider.notifier).recordFeature(InsightsFeature.quickTask);
         Navigator.of(context).pop();
       } else {
         setState(() {

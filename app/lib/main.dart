@@ -11,6 +11,7 @@ import 'dev/frame_probe.dart';
 import 'diagnostics/app_error_log.dart';
 import 'feel/feel.dart';
 import 'insights/insights_controller.dart';
+import 'insights/insights_models.dart';
 import 'launch/launch_state.dart';
 import 'macos/mac_runtime.dart';
 import 'macos/menu_bar.dart';
@@ -30,6 +31,16 @@ import 'ui/tavern/tavern_home_page.dart';
 import 'ui/theme/theme.dart';
 
 Future<void> main() => runWithFrameProbe(_startApp);
+
+ProviderContainer? _insightsContainer;
+
+Future<void> _recordCleanExit() async {
+  final container = _insightsContainer;
+  if (container == null) return;
+  try {
+    await container.read(insightsProvider.notifier).recordCleanExit();
+  } catch (_) {}
+}
 
 Future<void> _startApp() async {
   if (!frameProbeEnabled) SteadyFrameBinding();
@@ -66,9 +77,11 @@ Future<void> _startApp() async {
     // 监听器由 WidgetsBinding 持有，不需要另外保存。
     AppLifecycleListener(
       onExitRequested: () async {
+        await _recordCleanExit();
         await macRuntime.stop();
         return AppExitResponse.exit;
       },
+      onDetach: () => unawaited(_recordCleanExit()),
     );
   }
   final container = ProviderContainer(
@@ -99,10 +112,14 @@ Future<void> _startApp() async {
     ],
   );
   if (isMacDesktop) MacMenuBar(container).start();
-  // DSH Insights: an engine failure while running counts as an abnormal exit.
+  _insightsContainer = container;
+  // DSH Insights: an engine failure while running is an engine error, not an
+  // app crash; only the engine's own failure signal is reported.
   container.listen<RuntimePhase>(localRuntimeProvider.select((s) => s.status.phase), (previous, next) {
     if (previous == RuntimePhase.running && next == RuntimePhase.error) {
-      container.read(insightsProvider.notifier).recordRuntimeAbnormalExit();
+      container.read(insightsProvider.notifier).recordErrorCategory(InsightsErrorCategory.engineRun);
+    } else if (previous == RuntimePhase.starting && next == RuntimePhase.error) {
+      container.read(insightsProvider.notifier).recordErrorCategory(InsightsErrorCategory.engineStart);
     }
   });
   runApp(UncontrolledProviderScope(container: container, child: const DshApp()));

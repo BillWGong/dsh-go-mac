@@ -98,6 +98,7 @@ class InsightsController extends Notifier<InsightsState> {
   static const queueKey = 'insights.queue.v1';
   static const lastRunVersionKey = 'insights.last_run_version';
   static const deletePendingKey = 'insights.delete_pending';
+  static const sessionOpenKey = 'insights.session_open';
 
   static const flushDebounce = Duration(seconds: 6);
   static const minRetry = Duration(minutes: 30);
@@ -107,6 +108,7 @@ class InsightsController extends Notifier<InsightsState> {
   Future<void> _loaded = Future.value();
   bool _started = false;
   bool _sessionRecorded = false;
+  bool _cleanExitRecorded = false;
   bool _deleteInFlight = false;
   int _epoch = 0;
   String? _installId;
@@ -118,6 +120,7 @@ class InsightsController extends Notifier<InsightsState> {
   Timer? _retryTimer;
   Future<void>? _flushing;
   StreamSubscription<InsightsErrorCategory>? _errors;
+  StreamSubscription<InsightsFeature>? _features;
   void Function()? _disposeResume;
   Future<void> _writes = Future.value();
   DateTime Function() _clock = DateTime.now;
@@ -138,6 +141,7 @@ class InsightsController extends Notifier<InsightsState> {
       _flushTimer?.cancel();
       _retryTimer?.cancel();
       unawaited(_errors?.cancel());
+      unawaited(_features?.cancel());
       _disposeResume?.call();
       _disposeResume = null;
     });
@@ -257,6 +261,7 @@ class InsightsController extends Notifier<InsightsState> {
     if (!ref.mounted || _started) return;
     _started = true;
     _errors ??= InsightsErrorBus.stream.listen(recordErrorCategory);
+    _features ??= InsightsFeatureBus.stream.listen(recordFeature);
     _disposeResume ??= ref.read(insightsResumesProvider)(() => unawaited(appForeground()));
     _periodic ??= Timer.periodic(const Duration(minutes: 10), (_) => unawaited(flush()));
     if (state.enrolled) await appForeground();
@@ -283,15 +288,21 @@ class InsightsController extends Notifier<InsightsState> {
 
   Future<void> _noteLaunch(InsightsPlatformFacts platform) async {
     // New app version started successfully: the only real "upgraded" signal.
+    var abnormalExit = false;
     try {
       final prefs = await SharedPreferences.getInstance();
       final previous = prefs.getString(lastRunVersionKey);
       if (previous != null && previous != platform.appVersion && _versionNewer(platform.appVersion, previous)) {
         _queue.recordUpdate(_day, platform.appVersion, InsightsUpdateStage.upgraded, platform.appVersion);
       }
+      // A still-open session marker from the previous process means it ended
+      // without going through the normal exit path.
+      abnormalExit = prefs.getBool(sessionOpenKey) == true;
       await prefs.setString(lastRunVersionKey, platform.appVersion);
+      await prefs.setBool(sessionOpenKey, true);
     } catch (_) {}
     _queue.recordStabilityName(_day, platform.appVersion, 'session_start');
+    if (abnormalExit) _queue.recordStabilityName(_day, platform.appVersion, 'abnormal_exit');
   }
 
   static bool _versionNewer(String current, String previous) {
@@ -444,9 +455,18 @@ class InsightsController extends Notifier<InsightsState> {
     _record((queue, day, version) => queue.recordStability(day, version, category));
   }
 
-  void recordRuntimeAbnormalExit() {
-    if (!state.enrolled) return;
-    _record((queue, day, version) => queue.recordStabilityName(day, version, 'abnormal_exit'));
+  /// Normal app exit: clear the session marker so the next launch is not
+  /// counted as an abnormal exit, and record the clean exit once.
+  Future<void> recordCleanExit() async {
+    if (!ref.mounted) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(sessionOpenKey, false);
+    } catch (_) {}
+    if (!state.enrolled || _cleanExitRecorded) return;
+    _cleanExitRecorded = true;
+    _record((queue, day, version) => queue.recordStabilityName(day, version, 'clean_exit'));
+    await flush(force: true);
   }
 
   void _scheduleFlush() {
