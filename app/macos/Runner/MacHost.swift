@@ -251,8 +251,10 @@ final class MacHost: NSObject {
     appMenu.addItem(withTitle: "关于 \(appName)", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
     appMenu.addItem(.separator())
     let taskCenter = NSMenuItem(title: "任务与交付中心…", action: #selector(openTaskCenter(_:)), keyEquivalent: "")
+    taskCenter.target = self
     appMenu.addItem(taskCenter)
     let skydive = NSMenuItem(title: "Skydive for Mac（测试版）…", action: #selector(openSkydive(_:)), keyEquivalent: "")
+    skydive.target = self
     appMenu.addItem(skydive)
     let settings = NSMenuItem(title: "设置…", action: #selector(openSettingsMenu(_:)), keyEquivalent: ",")
     settings.target = self
@@ -336,12 +338,12 @@ final class MacHost: NSObject {
   /// `dshgo://open/settings` page link the in-app links use.
   @objc private func openSkydive(_ sender: NSMenuItem) {
     showMainWindow()
-    channel?.invokeMethod("action", arguments: "skydive")
+    MacMenuBar.shared.triggerAction("skydive")
   }
 
   @objc private func openTaskCenter(_ sender: NSMenuItem) {
     showMainWindow()
-    channel?.invokeMethod("action", arguments: "tasks")
+    MacMenuBar.shared.triggerAction("tasks")
   }
 
   @objc private func openSettingsMenu(_ sender: NSMenuItem) {
@@ -540,6 +542,11 @@ final class MacMenuBar: NSObject {
     }
     self.channel = channel
     registerQuickTaskHotKey()
+  }
+
+  /// Native menu items route through the same action channel the menu-bar panel uses.
+  func triggerAction(_ name: String) {
+    channel?.invokeMethod("action", arguments: name)
   }
 
   // MARK: - 全局快捷键 ⌥Space：唤起快速任务输入框
