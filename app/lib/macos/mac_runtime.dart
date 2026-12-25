@@ -1856,6 +1856,9 @@ whenToUse: 用户在 DSH Go Mac 上遇到连接、引擎、手机连接或更新
 
   @override
   Future<bool?> networkMetered() async => false;
+
+  @override
+  Future<void> setLocalWorkRunning(bool running) async {}
 }
 
 /// 存进 state 文件的安全模式状态名。

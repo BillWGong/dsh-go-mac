@@ -4,12 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../../insights/insights_controller.dart';
-import '../../insights/insights_models.dart';
 import '../../l10n/l10n.dart';
 import '../../state/market_stats.dart';
 import '../../state/plugins_state.dart';
 import '../common/capsule_chip.dart';
+import '../common/edge_fade.dart';
 import '../common/list_page_row.dart';
 import '../common/search_capsule.dart';
 import '../common/segmented_pill.dart';
@@ -34,12 +33,6 @@ class MarketSliver extends ConsumerStatefulWidget {
 class _MarketSliverState extends ConsumerState<MarketSliver> {
   late final TextEditingController _search = TextEditingController(text: ref.read(marketBrowseProvider).query);
   Timer? _debounce;
-
-  @override
-  void initState() {
-    super.initState();
-    ref.read(insightsProvider.notifier).recordFeature(InsightsFeature.market);
-  }
 
   @override
   void dispose() {
@@ -138,7 +131,10 @@ class _MarketSliverState extends ConsumerState<MarketSliver> {
           ];
         }
 
-        final scopedEntries = filterOfficialMarket(catalog, MarketFilter(scope: filter.scope));
+        final scopedEntries = filterOfficialMarket(
+          catalog,
+          MarketFilter(scope: filter.scope),
+        );
         final categories = marketCategoriesFor(catalog, scopedEntries, selected: filter.category);
         final categoryEntries = filter.category == null
             ? scopedEntries
@@ -318,7 +314,8 @@ class _MarketSliverState extends ConsumerState<MarketSliver> {
                     minimumSize: const Size(0, 44),
                     padding: const EdgeInsets.symmetric(horizontal: 16),
                   ),
-                  onPressed: () => unawaited(ref.read(communityMarketSourceProvider.notifier).select(source.alternate)),
+                  onPressed: () =>
+                      unawaited(ref.read(communityMarketSourceProvider.notifier).select(source.alternate)),
                   child: Text(l10n.marketSwitchSource),
                 ),
               ],
@@ -516,7 +513,10 @@ class _SubmitPlugin extends StatelessWidget {
 }
 
 class _ChipBar extends StatelessWidget {
-  const _ChipBar({required this.children, this.padding = const EdgeInsets.fromLTRB(16, 4, 16, 4)});
+  const _ChipBar({
+    required this.children,
+    this.padding = const EdgeInsets.fromLTRB(16, 4, 16, 4),
+  });
 
   final List<Widget> children;
   final EdgeInsetsGeometry padding;
@@ -527,7 +527,13 @@ class _ChipBar extends StatelessWidget {
     final height = (scale * 1.4 + 26).clamp(42.0, 60.0);
     return SizedBox(
       height: height,
-      child: ListView(scrollDirection: Axis.horizontal, padding: padding, children: children),
+      child: HorizontalEdgeFade(
+        child: ListView(
+          scrollDirection: Axis.horizontal,
+          padding: padding,
+          children: children,
+        ),
+      ),
     );
   }
 }
@@ -669,7 +675,11 @@ class MarketCard extends ConsumerWidget {
                         children: [
                           if (badges.isNotEmpty) Wrap(spacing: 4, runSpacing: 4, children: badges),
                           if (itemStats.hasCounts)
-                            EngagementInlineRow(downloads: itemStats.downloads, likes: itemStats.likes, liked: liked),
+                            EngagementInlineRow(
+                              downloads: itemStats.downloads,
+                              likes: itemStats.likes,
+                              liked: liked,
+                            ),
                         ],
                       ),
                     ],

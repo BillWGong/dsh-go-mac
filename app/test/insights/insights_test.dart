@@ -140,7 +140,7 @@ void main() {
     expect(h.transport.calls.every((c) => c.url.toString() == 'https://insights.test/api/insights/v1/batch'), isTrue);
     final body = call.json;
     expect(body['schema'], 1);
-    expect(body['client'], 'dsh-go-mac/2.1.1-mac');
+    expect(body['client'], 'dsh-go-mac/2.4.0-mac');
     expect(body['appVersion'], '2.0.0');
     expect(body['privacyVersion'], insightsPrivacyVersion);
     expect(body['installId'], matches(RegExp(r'^[A-Za-z0-9_-]{16,64}$')));
@@ -299,7 +299,7 @@ void main() {
   test('four-way isolation: upstream usage pause and Insights consent do not affect each other', () async {
     // On the Mac port the upstream module is suspended regardless of release mode.
     expect(UsageBuild.active, isFalse);
-    expect(usageTelemetryVersion, '2.1.1-mac');
+    expect(usageTelemetryVersion, '2.4.0-mac');
     expect(usageTelemetryVersion, isNot('2.0.0'));
 
     // Upstream preference explicit on + Insights denied -> still zero Insights traffic.
