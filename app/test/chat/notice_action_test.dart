@@ -1,12 +1,12 @@
 import 'dart:async';
 
+import 'package:dsh_app/state/attachments.dart';
 import 'package:dsh_app/state/chat_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/models_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/state/update_state.dart';
 import 'package:dsh_app/ui/chat/chat_screen.dart';
-import 'package:dsh_app/ui/chat/model_sheet.dart';
 import 'package:dsh_app/ui/chat/widgets/notice_row.dart';
 import 'package:dsh_app/ui/chat/widgets/stream_row.dart';
 import 'package:dsh_app/ui/onboarding/api_key_page.dart';
@@ -29,9 +29,12 @@ NoticeChatItem notice({String kind = 'error', String code = 'TIMEOUT', String me
       failure: LlmFailure(code: code, message: message),
     );
 
-Future<ChatHarness> mount(WidgetTester tester, ChatState state) async {
+TurnTrace turn() =>
+    TurnTrace(turn: 1, startSeq: 0, start: DateTime(2026), endSeq: 10, end: DateTime(2026), spans: const []);
+
+Future<ChatHarness> mount(WidgetTester tester, ChatState state, {ModelCatalog? catalog}) async {
   usePhoneView(tester);
-  final harness = ChatHarness(session: 's1', states: {'s1': state});
+  final harness = ChatHarness(session: 's1', states: {'s1': state}, catalog: catalog);
   await tester.pumpWidget(testApp(const ChatScreen(), overrides: harness.overrides));
   await pumpFrames(tester, 3);
   return harness;
@@ -40,7 +43,7 @@ Future<ChatHarness> mount(WidgetTester tester, ChatState state) async {
 void main() {
   setUpAll(loadTestFonts);
   testWidgets('a text-only failed turn retries the original prompt', (tester) async {
-    final harness = await mount(tester, ChatState(loading: false, items: [user(1, '原文'), notice()]));
+    final harness = await mount(tester, ChatState(loading: false, items: [user(1, '原文'), notice()], turns: [turn()]));
     expect(find.text('重试'), findsOneWidget);
     expect(find.textContaining('raw English'), findsNothing);
     final button = find.widgetWithText(TextButton, '重试');
@@ -54,6 +57,106 @@ void main() {
     await tester.pump();
     expect(harness.controllers['s1']!.sent, ['原文']);
   });
+  testWidgets('missing turn history never infers retry from an arbitrary earlier user', (tester) async {
+    final harness = await mount(tester, ChatState(loading: false, items: [user(1, 'old input'), notice()]));
+    expect(find.widgetWithText(TextButton, '重试'), findsNothing);
+    expect(find.widgetWithText(TextButton, '继续'), findsNothing);
+    expect(harness.controllers['s1']!.sent, isEmpty);
+  });
+  for (final olderPrompt in [false, true]) {
+    testWidgets('an unechoed failed turn never retries an older prompt: $olderPrompt', (tester) async {
+      final harness = await mount(
+        tester,
+        ChatState(
+          loading: false,
+          items: [if (olderPrompt) user(1, 'previous turn'), notice()],
+          turns: [
+            TurnTrace(turn: 2, startSeq: 8, start: DateTime(2026), endSeq: 10, end: DateTime(2026), spans: const []),
+          ],
+        ),
+      );
+      expect(find.widgetWithText(TextButton, '重试'), findsNothing);
+      expect(find.widgetWithText(TextButton, '继续'), findsNothing);
+      expect(harness.controllers['s1']!.sent, isEmpty);
+    });
+  }
+  testWidgets('a failed submission stays editable with attachments without overwriting a newer draft', (tester) async {
+    final image = DraftAttachment.sniff('saved.png', tinyPng);
+    final failed = PendingPrompt(
+      requestId: 'failed-request',
+      text: 'retained original',
+      time: DateTime(2026),
+      attachments: [image],
+      failureSeq: 10,
+    );
+    final harness = await mount(tester, ChatState(loading: false, items: [notice()], pending: [failed]));
+    await tester.enterText(find.byType(TextField), 'newer draft');
+    await tester.pump();
+    expect(find.text('未送达 · 已保留'), findsOneWidget);
+    expect(find.text('发送中'), findsNothing);
+    await tester.tap(find.text('编辑后重发'));
+    await pumpFrames(tester, 4);
+    expect(find.byType(AlertDialog), findsOneWidget);
+    await tester.enterText(find.byType(TextFormField), 'edited original');
+    await tester.tap(find.widgetWithText(TextButton, '取消'));
+    await pumpFrames(tester, 4);
+    expect(find.text('retained original'), findsOneWidget);
+    expect(harness.controllers['s1']!.sent, isEmpty);
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, 'newer draft');
+    await tester.tap(find.text('编辑后重发'));
+    await pumpFrames(tester, 4);
+    await tester.enterText(find.byType(TextFormField), 'edited original');
+    await tester.tap(find.widgetWithText(TextButton, '发送'));
+    await pumpFrames(tester, 4);
+    expect(harness.controllers['s1']!.sent, ['edited original']);
+    expect(harness.controllers['s1']!.sentAttachments.single, [image]);
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, 'newer draft');
+  });
+  for (final pending in [false, true]) {
+    testWidgets('context overflow opens the model picker without replaying input: pending=$pending', (tester) async {
+      final harness = await mount(
+        tester,
+        ChatState(
+          loading: false,
+          items: [
+            user(1, 'retained original'),
+            notice(code: 'CONTEXT_WINDOW_EXCEEDED'),
+          ],
+          turns: [turn()],
+          pending: pending
+              ? [PendingPrompt(requestId: 'failed', text: 'retained', time: DateTime(2026), failureSeq: 10)]
+              : const [],
+        ),
+      );
+      expect(find.widgetWithText(TextButton, '重试'), findsNothing);
+      expect(find.widgetWithText(TextButton, '继续'), findsNothing);
+      final container = ProviderScope.containerOf(tester.element(find.byType(ChatScreen)));
+      await tester.tap(find.widgetWithText(TextButton, '换模型'));
+      await pumpFrames(tester, 4);
+      expect(find.text('选择模型'), findsOneWidget);
+      expect(harness.controllers['s1']!.models, isEmpty, reason: 'Opening the picker does not choose a model.');
+      expect(harness.controllers['s1']!.sent, isEmpty, reason: 'The oversized request must not be replayed.');
+      expect(container.read(chatProvider('s1')).pending, hasLength(pending ? 1 : 0));
+    });
+  }
+  testWidgets('unsupported effort offers a user-controlled model/effort picker even with failed input', (tester) async {
+    final harness = await mount(
+      tester,
+      ChatState(
+        loading: false,
+        items: [notice(code: 'UNSUPPORTED_REASONING_EFFORT')],
+        pending: [PendingPrompt(requestId: 'failed', text: 'retained', time: DateTime(2026), failureSeq: 10)],
+      ),
+    );
+    expect(find.text('当前模型不支持此推理档位，请调整档位或换模型'), findsOneWidget);
+    expect(find.widgetWithText(TextButton, '重试'), findsNothing);
+    expect(harness.controllers['s1']!.models, isEmpty);
+    await tester.tap(find.widgetWithText(TextButton, '换模型'));
+    await pumpFrames(tester, 4);
+    expect(find.text('选择模型'), findsOneWidget);
+    expect(harness.controllers['s1']!.models, isEmpty, reason: 'Opening the picker must not change the selection.');
+    expect(harness.controllers['s1']!.sent, isEmpty);
+  });
   for (final kind in ['interrupted', 'max-tokens']) {
     testWidgets('$kind can continue', (tester) async {
       final harness = await mount(
@@ -64,6 +167,7 @@ void main() {
             user(1, '原文'),
             notice(kind: kind),
           ],
+          turns: [turn()],
         ),
       );
       await tester.tap(find.text('继续'));
@@ -79,7 +183,7 @@ void main() {
       images: const [ImageAttachment(attachmentId: 'img', mediaType: 'image/png')],
       files: const [],
     );
-    final harness = await mount(tester, ChatState(loading: false, items: [prompt, notice()]));
+    final harness = await mount(tester, ChatState(loading: false, items: [prompt, notice()], turns: [turn()]));
     await tester.tap(find.text('继续'));
     await tester.pump();
     expect(harness.controllers['s1']!.sent, ['继续']);
@@ -105,6 +209,7 @@ void main() {
             notice(code: variant),
             if (variant == 'older') user(20, '下一轮'),
           ],
+          turns: [turn()],
           pending: variant != 'pending' ? const [] : [PendingPrompt(requestId: 'p', text: '等待', time: DateTime(2026))],
         ),
       );
@@ -113,11 +218,17 @@ void main() {
     });
   }
   group('the engine refuses the model (DSH 0.2.1-rc.4 listed catalog)', () {
-    const unsupported = 'DeepSeek model "deepseek-x" is not supported by DeepSeek Harness; current version is 0.2.1-rc.4';
+    const unsupported =
+        'DeepSeek model "deepseek-x" is not supported by DeepSeek Harness; current version is 0.2.1-rc.4';
     const upgrade =
         'DeepSeek model "deepseek-v5" requires DeepSeek Harness 0.3.0 or later; current version is 0.2.1-rc.4';
 
-    Future<ChatHarness> refused(WidgetTester tester, String code, String message, {List<Override> extra = const []}) async {
+    Future<ChatHarness> refused(
+      WidgetTester tester,
+      String code,
+      String message, {
+      List<Override> extra = const [],
+    }) async {
       usePhoneView(tester);
       final harness = ChatHarness(
         session: 's1',
@@ -179,7 +290,10 @@ void main() {
     testWidgets('the header\'s model sheet, the conversation switched under it: the pick goes nowhere', (tester) async {
       final harness = await refused(tester, 'MODEL_UNSUPPORTED', unsupported);
       final c = ProviderScope.containerOf(tester.element(find.byType(ChatScreen)));
-      await tester.tap(find.byType(ModelChip));
+      await tester.tap(find.byType(TextField));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.byKey(const ValueKey('composer-model')));
       await pumpFrames(tester, 4);
       expect(find.text('选择模型'), findsOneWidget);
 
@@ -193,12 +307,7 @@ void main() {
 
     testWidgets('a model that needs a newer engine on this phone offers 检查更新', (tester) async {
       final update = _UpToDate();
-      await refused(
-        tester,
-        'CLIENT_UPGRADE_REQUIRED',
-        upgrade,
-        extra: [appUpdateProvider.overrideWith(() => update)],
-      );
+      await refused(tester, 'CLIENT_UPGRADE_REQUIRED', upgrade, extra: [appUpdateProvider.overrideWith(() => update)]);
       expect(find.text('这个模型需要新版引擎'), findsOneWidget);
       expect(find.widgetWithText(TextButton, '换模型'), findsNothing);
       await tester.tap(find.widgetWithText(TextButton, '检查更新'));
@@ -267,6 +376,180 @@ void main() {
       expect(find.byType(pi ? ProvidersPage : ApiKeyPage), findsOneWidget);
     });
   }
+  group('DeepSeek account route recovery on MISSING_CREDENTIAL', () {
+    const officialLow = ModelSelection(provider: 'deepseek-official', model: 'deepseek-v4-pro', reasoningEffort: 'low');
+    const officialMax = ModelSelection(provider: 'deepseek-official', model: 'deepseek-v4-pro', reasoningEffort: 'max');
+    const officialFlash = ModelSelection(
+      provider: 'deepseek-official',
+      model: 'deepseek-flash',
+      reasoningEffort: 'high',
+    );
+    const onAccount = ModelSelection(provider: deepSeekAccountRoute, model: 'deepseek-v4-pro', reasoningEffort: 'low');
+
+    ChatState missingKeyChat({ModelSelection? model, String message = 'missing'}) => ChatState(
+      loading: false,
+      model: model,
+      items: [
+        user(1, '原文'),
+        notice(code: 'MISSING_CREDENTIAL', message: message),
+      ],
+      turns: [turn()],
+    );
+
+    test('deepSeekKeyMissing distinguishes DeepSeek key, pi-ai routes, lapsed subscriptions, and null failure', () {
+      expect(deepSeekKeyMissing(notice(code: 'MISSING_CREDENTIAL', message: 'missing')), isTrue);
+      expect(deepSeekKeyMissing(notice(code: 'MISSING_CREDENTIAL', message: 'llm-pi-ai missing')), isFalse);
+      expect(
+        deepSeekKeyMissing(
+          notice(code: 'MISSING_CREDENTIAL', message: 'no credential for provider route "openai-codex"'),
+        ),
+        isFalse,
+      );
+      expect(deepSeekKeyMissing(const NoticeChatItem(seq: 10, kind: 'error', text: 'missing')), isFalse);
+      expect(deepSeekKeyMissing(notice(code: 'TIMEOUT', message: 'timeout')), isFalse);
+    });
+
+    test('accountRouteFor keeps supported effort, falls back to startingEffort, and returns null when absent', () {
+      expect(accountRouteFor(null, officialLow), isNull);
+      expect(accountRouteFor(testCatalog, officialLow), isNull);
+      expect(accountRouteFor(testAccountCatalog, officialFlash), isNull);
+
+      final kept = accountRouteFor(testAccountCatalog, officialLow);
+      expect(kept?.provider, deepSeekAccountRoute);
+      expect(kept?.model, 'deepseek-v4-pro');
+      expect(kept?.reasoningEffort, 'low');
+
+      final fallback = accountRouteFor(testAccountCatalog, officialMax);
+      expect(fallback?.provider, deepSeekAccountRoute);
+      expect(fallback?.model, 'deepseek-v4-pro');
+      expect(fallback?.reasoningEffort, 'high');
+    });
+
+    testWidgets('moves a chat still on the API key channel to the account and sends the turn again', (tester) async {
+      final harness = await mount(tester, missingKeyChat(model: officialLow), catalog: testAccountCatalog);
+      expect(find.text('这段对话还在走 API Key 渠道'), findsOneWidget);
+      expect(find.widgetWithText(TextButton, '改用 DeepSeek 账号'), findsOneWidget);
+      expect(find.widgetWithText(TextButton, '去设置'), findsNothing);
+
+      await tester.tap(find.widgetWithText(TextButton, '改用 DeepSeek 账号'));
+      await pumpFrames(tester, 4);
+
+      final chat = harness.controllers['s1']!;
+      expect(chat.models, hasLength(1));
+      expect(chat.models.single.provider, deepSeekAccountRoute);
+      expect(chat.models.single.model, 'deepseek-v4-pro');
+      expect(chat.models.single.reasoningEffort, 'low');
+      expect(chat.sent, ['原文']);
+      expect(find.text('没有 API Key，已改走 DeepSeek 账号'), findsOneWidget);
+      expect(find.widgetWithText(TextButton, '重试'), findsOneWidget);
+      expect(find.widgetWithText(TextButton, '改用 DeepSeek 账号'), findsNothing);
+    });
+
+    testWidgets('falls back to the account model default effort when the previous effort is unsupported', (
+      tester,
+    ) async {
+      final harness = await mount(tester, missingKeyChat(model: officialMax), catalog: testAccountCatalog);
+
+      await tester.tap(find.widgetWithText(TextButton, '改用 DeepSeek 账号'));
+      await pumpFrames(tester, 4);
+
+      final chat = harness.controllers['s1']!;
+      expect(chat.models.single.provider, deepSeekAccountRoute);
+      expect(chat.models.single.model, 'deepseek-v4-pro');
+      expect(chat.models.single.reasoningEffort, 'high');
+      expect(chat.sent, ['原文']);
+    });
+
+    testWidgets('once on the account the row offers the retry, not the key settings', (tester) async {
+      final harness = await mount(tester, missingKeyChat(model: onAccount), catalog: testAccountCatalog);
+      expect(find.text('没有 API Key，已改走 DeepSeek 账号'), findsOneWidget);
+      expect(find.widgetWithText(TextButton, '重试'), findsOneWidget);
+      expect(find.widgetWithText(TextButton, '去设置'), findsNothing);
+      expect(find.widgetWithText(TextButton, '改用 DeepSeek 账号'), findsNothing);
+
+      await tester.tap(find.widgetWithText(TextButton, '重试'));
+      await tester.pump();
+      expect(harness.controllers['s1']!.sent, ['原文']);
+    });
+
+    testWidgets('without the account or without a matching account model the row still asks for the key', (
+      tester,
+    ) async {
+      await mount(tester, missingKeyChat(model: officialLow), catalog: testCatalog);
+      expect(find.text('还没有 DeepSeek API Key'), findsOneWidget);
+      expect(find.widgetWithText(TextButton, '去设置'), findsOneWidget);
+      expect(find.widgetWithText(TextButton, '改用 DeepSeek 账号'), findsNothing);
+
+      await mount(tester, missingKeyChat(model: officialFlash), catalog: testAccountCatalog);
+      expect(find.text('还没有 DeepSeek API Key'), findsOneWidget);
+      expect(find.widgetWithText(TextButton, '去设置'), findsOneWidget);
+      expect(find.widgetWithText(TextButton, '改用 DeepSeek 账号'), findsNothing);
+    });
+
+    testWidgets('third-party pi-ai missing credential never offers DeepSeek account switch', (tester) async {
+      await mount(
+        tester,
+        missingKeyChat(model: officialLow, message: 'llm-pi-ai: missing key for custom-provider'),
+        catalog: testAccountCatalog,
+      );
+      expect(find.text('该渠道还没填 API Key'), findsOneWidget);
+      expect(find.widgetWithText(TextButton, '去设置'), findsOneWidget);
+      expect(find.widgetWithText(TextButton, '改用 DeepSeek 账号'), findsNothing);
+      expect(find.text('这段对话还在走 API Key 渠道'), findsNothing);
+    });
+
+    testWidgets('double-tapping Use DeepSeek account while switching sends the turn only once', (tester) async {
+      final harness = await mount(tester, missingKeyChat(model: officialLow), catalog: testAccountCatalog);
+      final chat = harness.controllers['s1']!;
+      final hold = Completer<void>();
+      chat.setModelHold = hold;
+
+      final button = find.widgetWithText(TextButton, '改用 DeepSeek 账号');
+      await tester.tap(button);
+      await tester.tap(button);
+      expect(chat.models, hasLength(1));
+      expect(chat.sent, isEmpty);
+
+      hold.complete();
+      await pumpFrames(tester, 4);
+      expect(chat.models, hasLength(1));
+      expect(chat.sent, ['原文']);
+    });
+
+    testWidgets('tapping retry manually while setModel is in flight does not resend a second time', (tester) async {
+      final harness = await mount(tester, missingKeyChat(model: officialLow), catalog: testAccountCatalog);
+      final chat = harness.controllers['s1']!;
+      final hold = Completer<void>();
+      chat.setModelHold = hold;
+
+      await tester.tap(find.widgetWithText(TextButton, '改用 DeepSeek 账号'));
+      await pumpFrames(tester, 4);
+      expect(find.text('没有 API Key，已改走 DeepSeek 账号'), findsOneWidget);
+      expect(find.widgetWithText(TextButton, '重试'), findsOneWidget);
+      expect(chat.sent, isEmpty);
+
+      await tester.tap(find.widgetWithText(TextButton, '重试'));
+      await tester.pump();
+      expect(chat.sent, ['原文']);
+
+      hold.complete();
+      await pumpFrames(tester, 4);
+      expect(chat.sent, ['原文']);
+    });
+
+    testWidgets('a failed setModel does not resend the turn', (tester) async {
+      final harness = await mount(tester, missingKeyChat(model: officialLow), catalog: testAccountCatalog);
+      final chat = harness.controllers['s1']!;
+      chat.setModelSucceeds = false;
+
+      await tester.tap(find.widgetWithText(TextButton, '改用 DeepSeek 账号'));
+      await pumpFrames(tester, 4);
+
+      expect(chat.models, hasLength(1));
+      expect(chat.sent, isEmpty);
+      expect(find.text('这段对话还在走 API Key 渠道'), findsOneWidget);
+    });
+  });
   testWidgets('raw failure details are disclosed only on request', (tester) async {
     await tester.pumpWidget(testApp(Scaffold(body: NoticeRow(item: notice()))));
     expect(find.textContaining('raw English error'), findsNothing);
@@ -282,6 +565,9 @@ class _UpToDate extends AppUpdateController {
 
   @override
   AppUpdateState build() => const AppUpdateState(loaded: true, current: AppVersion(0, 9, 7));
+
+  @override
+  Future<void> get ready async {}
 
   @override
   Future<UpdateCheckPhase> check() async {

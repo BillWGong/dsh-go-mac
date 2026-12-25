@@ -23,15 +23,27 @@ bool get wordsForIos => !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
 abstract final class AppLocale {
   static const zhCN = Locale('zh', 'CN');
   static const en = Locale('en');
+  static const ja = Locale('ja');
+  static const ru = Locale('ru');
+  static const es = Locale('es');
+  static const ko = Locale('ko');
 
-  /// Locales MaterialApp offers. zh_CN (not bare zh) keeps CJK glyphs
-  /// Chinese on non-Chinese systems (typography.dart「汉字字形」).
-  static const supported = [zhCN, en];
+  /// Canonical list of all locales the app knows.
+  // The Mac port ships zh/en only; the other catalogs are not generated.
+  static const all = [zhCN, en];
+
+  /// Locales MaterialApp offers: generated [L10n] catalogs mapped cleanly so
+  /// `zh` keeps `zh_CN` (keeping CJK glyphs Chinese on non-Chinese systems,
+  /// typography.dart「汉字字形」) and newly generated catalogs join automatically.
+  static final List<Locale> supported = List<Locale>.unmodifiable([
+    for (final l in all)
+      if (L10n.delegate.isSupported(l)) l,
+  ]);
 
   static Locale _locale = zhCN;
   static L10n _l10n = l10nFor(zhCN);
 
-  /// 生成的那套文案，macOS 上换成 Mac 措辞（见 lib/macos/mac_localizations.dart）。
+  /// The generated catalog, or the Mac wording on macOS (see lib/macos/mac_localizations.dart).
   static L10n l10nFor(Locale locale) {
     if (macTextActive) {
       return locale.languageCode == 'en' ? MacL10nEn() : MacL10nZh();
@@ -42,31 +54,69 @@ abstract final class AppLocale {
   /// The locale in use (zh_CN until the app resolves one; tests keep it).
   static Locale get current => _locale;
 
+  static bool get isChinese => _locale.languageCode == 'zh';
+
   static bool get isEnglish => _locale.languageCode == 'en';
+
+  /// True when bilingual-only (zh/en) content should fall back to English.
+  static bool get usesEnglishFallback => !isChinese;
 
   static L10n get l10n => _l10n;
 
-  /// Switches [appL10n] to [locale] (zh_CN or en).
+  // DSH Go Mac ships Simplified Chinese and English only; other system
+  // languages fall back to English rather than to an untranslated catalog.
+  static Locale? _match(Locale locale) => switch (locale.languageCode) {
+    'zh' => zhCN,
+    'en' => en,
+    _ => null,
+  };
+
+  /// Maps [locale] to one of [all] (falling back to [en] for unsupported languages).
+  static Locale canonicalize(Locale locale) => _match(locale) ?? en;
+
+  /// Locale handed to [MaterialApp] / [lookupL10n]: [locale] when [L10n] ships
+  /// a catalog for it, else English (never Chinese for non-Chinese locales).
+  static Locale delegateLocale(Locale locale) {
+    final next = canonicalize(locale);
+    if (L10n.delegate.isSupported(next)) return next;
+    return next.languageCode == 'zh' ? zhCN : en;
+  }
+
+  /// Looks up [L10n] for [locale], falling back to English if its catalog is
+  /// not generated yet.
+  static L10n lookup(Locale locale) => lookupL10n(delegateLocale(locale));
+
+  /// Explicit CJK glyph locale for [ThemeData]: pins Japanese and Korean glyphs
+  /// to their own shapes, keeps Chinese content legible in English UI, and lets
+  /// Chinese / Russian / Spanish follow the active MaterialApp locale.
+  static Locale? glyphLocaleFor(Locale locale) => switch (locale.languageCode) {
+    'ja' => const Locale('ja', 'JP'),
+    'ko' => const Locale('ko', 'KR'),
+    'en' => zhCN,
+    _ => null,
+  };
+
+  /// Switches [appL10n] to [locale].
   static void use(Locale locale) {
-    final next = locale.languageCode == 'en' ? en : zhCN;
+    final next = canonicalize(locale);
     if (next == _locale) return;
     _locale = next;
     _l10n = l10nFor(next);
   }
 
-  /// Chinese for any Chinese system language, English for everything else.
+  /// Picks the first matching locale from [chosen] or [system].
+  /// Empty [system] keeps [zhCN]; unsupported system languages fall back to [en].
   static Locale resolve(Locale? chosen, List<Locale>? system) {
-    if (chosen != null) return chosen.languageCode == 'en' ? en : zhCN;
+    if (chosen != null) return canonicalize(chosen);
     for (final l in system ?? const <Locale>[]) {
-      if (l.languageCode == 'zh') return zhCN;
-      if (l.languageCode == 'en') return en;
+      if (_match(l) case final matched?) return matched;
     }
     return (system == null || system.isEmpty) ? zhCN : en;
   }
 }
 
-/// `Localizations` 用的 delegate：和生成的 [L10n.delegate] 一样，只是 macOS 上返回
-/// Mac 措辞。[L10n.delegate] 仍是默认，测试和 Android 构建不受影响。
+/// `Localizations` delegate like the generated [L10n.delegate], except that it
+/// returns the Mac wording on macOS. Tests and other platforms are unaffected.
 class AppL10nDelegate extends LocalizationsDelegate<L10n> {
   const AppL10nDelegate();
 

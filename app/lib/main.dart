@@ -7,20 +7,28 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app.dart';
+import 'desktop/local_computer.dart' show LocalComputerController, localHostProvider, thisComputerOverrides;
+import 'desktop/platform.dart';
+import 'desktop/this_computer.dart' show thisComputerProvider;
+import 'desktop/ui/window_controls.dart' show windowControlsProvider;
+import 'desktop/window.dart';
 import 'dev/frame_probe.dart';
 import 'diagnostics/app_error_log.dart';
 import 'feel/feel.dart';
 import 'insights/insights_controller.dart';
+import 'insights/insights_models.dart';
 import 'launch/launch_state.dart';
+import 'links/page_links.dart' show registerPageLink, tavernPageLink;
 import 'macos/mac_runtime.dart';
-import 'macos/menu_bar.dart';
 import 'macos/macos_support.dart';
+import 'macos/menu_bar.dart';
 import 'macos/official_dsh.dart';
 import 'performance/performance_state.dart';
+import 'runtime/local_paths.dart';
 import 'runtime/runtime_bridge.dart' show RuntimePhase;
 import 'runtime/runtime_state.dart';
-import 'links/page_links.dart' show registerPageLink, tavernPageLink;
-import 'runtime/local_paths.dart';
+import 'state/agent_backend_state.dart' show AgentBackendChoiceController;
+import 'state/hosts_state.dart' show HostRef;
 import 'state/locale_state.dart';
 import 'ui/common/third_party_licenses.dart';
 import 'ui/fx/metal/metal_shader.dart';
@@ -29,15 +37,32 @@ import 'ui/settings/font_licenses.dart';
 import 'ui/tavern/tavern_home_page.dart';
 import 'ui/theme/theme.dart';
 
-Future<void> main() => runWithFrameProbe(_startApp);
+Future<void> main([List<String> args = const []]) => runWithFrameProbe(() => _startApp(args));
 
-Future<void> _startApp() async {
+ProviderContainer? _insightsContainer;
+
+Future<void> _recordCleanExit() async {
+  final container = _insightsContainer;
+  if (container == null) return;
+  try {
+    await container.read(insightsProvider.notifier).recordCleanExit();
+  } catch (_) {}
+}
+
+Future<void> _startApp([List<String> args = const []]) async {
   if (!frameProbeEnabled) SteadyFrameBinding();
   WidgetsFlutterBinding.ensureInitialized();
   appErrorCapture.install();
   // The first frame is already in the chosen language (设置 → 语言), and is the launch
   // window's own picture (启动画面, lib/launch/launch_state.dart).
-  await Future.wait([AppLanguageController.load(), LaunchController.begin(), LocalPaths.load()]);
+  // Preload language, launch frame, local paths, and startup agent so frame 1
+  // enters the configured engine directly without flashing DSH.
+  await Future.wait([
+    AppLanguageController.load(),
+    LaunchController.begin(),
+    LocalPaths.load(),
+    AgentBackendChoiceController.preload(defaultHost: isDesktop ? HostRef.thisComputer : HostRef.local),
+  ]);
   // MIT / OFL notices must ship with the APK, not just the sources.
   // 声音与触感: the stored choices and the launch sound first; the remaining 16 WAVs
   // and shader warmups defer until after the first frame / launch settles.
@@ -48,61 +73,80 @@ Future<void> _startApp() async {
   registerPageLink(tavernPageLink, () => const TavernHomePage());
   // Edge-to-edge with transparent system bars; pages refine the icon brightness
   // through AnnotatedRegion(dshSystemOverlay(...)).
+  if (isDesktop) {
+    // No system bars to colour; the window is set up (frameless, remembered place, tray) first.
+    await DesktopWindow.instance.init(startMinimized: args.contains('--minimized'));
+    final container = ProviderContainer(
+      overrides: [...thisComputerOverrides(), windowControlsProvider.overrideWithValue(DesktopWindow.instance)],
+    );
+    DesktopWindow.instance.onBeforeQuit = () => container.exists(thisComputerProvider)
+        ? (container.read(thisComputerProvider.notifier) as LocalComputerController).stopForQuit()
+        : container.read(localHostProvider).stop();
+    runApp(UncontrolledProviderScope(container: container, child: const DshApp()));
+    _scheduleDeferredWarmup();
+    return;
+  }
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   SystemChrome.setSystemUIOverlayStyle(dshSystemOverlay(PlatformDispatcher.instance.platformBrightness));
+  if (!isMacDesktop) {
+    runApp(const ProviderScope(child: DshApp()));
+    _scheduleDeferredWarmup();
+    return;
+  }
   // macOS: 窗口版式。原生缺席时立刻返回。
   await startMacSupport();
   // macOS 的本机引擎换成原生 Node 实现；其他平台保持 Kotlin/Android 原样。
   // 「使用官方 DSH」的开关在启动时读一次（切换时由设置页调用 setOfficial）。
   var officialDsh = false;
-  if (isMacDesktop) {
-    try {
-      officialDsh = (await SharedPreferences.getInstance()).getBool(macOfficialDshPref) ?? false;
-    } catch (_) {}
-  }
-  final macRuntime = isMacDesktop ? MacRuntimeBridge(official: officialDsh) : null;
-  if (macRuntime != null) {
-    // 关窗/退出时先停引擎，别留下孤儿 Node 进程占着端口。
-    // 监听器由 WidgetsBinding 持有，不需要另外保存。
-    AppLifecycleListener(
-      onExitRequested: () async {
-        await macRuntime.stop();
-        return AppExitResponse.exit;
-      },
-    );
-  }
+  try {
+    officialDsh = (await SharedPreferences.getInstance()).getBool(macOfficialDshPref) ?? false;
+  } catch (_) {}
+  final macRuntime = MacRuntimeBridge(official: officialDsh);
+  // 关窗/退出时先停引擎，别留下孤儿 Node 进程占着端口。
+  // 监听器由 WidgetsBinding 持有，不需要另外保存。
+  AppLifecycleListener(
+    onExitRequested: () async {
+      await _recordCleanExit();
+      await macRuntime.stop();
+      return AppExitResponse.exit;
+    },
+    onDetach: () => unawaited(_recordCleanExit()),
+  );
   final container = ProviderContainer(
     overrides: [
-      if (macRuntime != null) runtimeBridgeProvider.overrideWithValue(macRuntime),
-      if (macRuntime != null) macRuntimeBridgeProvider.overrideWithValue(macRuntime),
+      runtimeBridgeProvider.overrideWithValue(macRuntime),
+      macRuntimeBridgeProvider.overrideWithValue(macRuntime),
       // Mac 是桌面性能档：自动模式按原生快照（物理内存分档、热状态、内存压力）
       // 决定效果档位；桌宠和本地自启默认保留，手动偏好始终优先。
-      if (isMacDesktop)
-        performanceDefaultsProvider.overrideWith((ref) {
-          final prefs = ref.watch(performancePrefsProvider);
-          final snapshot = ref.watch(performanceProvider);
-          final base = PerformanceDefaults.resolve(snapshot, prefs);
-          return PerformanceDefaults(
-            lightweight: base.lightweight,
-            blur: base.blur,
-            reduceMotion: base.reduceMotion,
-            fluidMotion: base.fluidMotion,
-            progressiveBlur: base.progressiveBlur,
-            textShimmer: base.textShimmer,
-            textScramble: base.textScramble,
-            dynamicToolbar: base.dynamicToolbar,
-            petEnabled: true,
-            autoStartLocal: true,
-            recommendRemote: false,
-          );
-        }),
+      performanceDefaultsProvider.overrideWith((ref) {
+        final prefs = ref.watch(performancePrefsProvider);
+        final snapshot = ref.watch(performanceProvider);
+        final base = PerformanceDefaults.resolve(snapshot, prefs);
+        return PerformanceDefaults(
+          lightweight: base.lightweight,
+          blur: base.blur,
+          reduceMotion: base.reduceMotion,
+          fluidMotion: base.fluidMotion,
+          progressiveBlur: base.progressiveBlur,
+          textShimmer: base.textShimmer,
+          textScramble: base.textScramble,
+          dynamicToolbar: base.dynamicToolbar,
+          petEnabled: true,
+          autoStartLocal: true,
+          recommendRemote: false,
+        );
+      }),
     ],
   );
-  if (isMacDesktop) MacMenuBar(container).start();
-  // DSH Insights: an engine failure while running counts as an abnormal exit.
+  MacMenuBar(container).start();
+  _insightsContainer = container;
+  // DSH Insights: an engine failure while running is an engine error, not an
+  // app crash; only the engine's own failure signal is reported.
   container.listen<RuntimePhase>(localRuntimeProvider.select((s) => s.status.phase), (previous, next) {
     if (previous == RuntimePhase.running && next == RuntimePhase.error) {
-      container.read(insightsProvider.notifier).recordRuntimeAbnormalExit();
+      container.read(insightsProvider.notifier).recordErrorCategory(InsightsErrorCategory.engineRun);
+    } else if (previous == RuntimePhase.starting && next == RuntimePhase.error) {
+      container.read(insightsProvider.notifier).recordErrorCategory(InsightsErrorCategory.engineStart);
     }
   });
   runApp(UncontrolledProviderScope(container: container, child: const DshApp()));

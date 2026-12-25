@@ -2,26 +2,26 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../desktop/platform.dart';
 import '../../l10n/l10n.dart';
-import '../../macos/macos_support.dart';
-import '../../macos/official_dsh.dart';
-import '../../macos/phone_link_page.dart';
 import '../../runtime/local_footprint.dart';
-import '../../runtime/runtime_bridge.dart';
 import '../../runtime/runtime_state.dart';
+import '../../state/computers_state.dart';
 import '../../state/connection_state.dart';
 import '../../state/hosts_state.dart';
 import '../../state/slim_mode_state.dart';
+import '../../state/unified_hosts.dart';
 import '../common/app_sheet.dart';
 import '../common/sheet_title_bar.dart';
 import '../common/status_chip.dart';
 import '../companion/companion_page.dart';
+import '../hive/hive_entry.dart';
 import '../onboarding/local_install.dart';
 import '../settings/settings_widgets.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
+import 'agent_backend_section.dart';
 import 'host_key_dialog.dart';
 import 'host_status.dart';
 
@@ -38,8 +38,6 @@ class HostChip extends ConsumerWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final host = ref.watch(activeHostProvider);
-    // hostNameProvider already marks the local host as 官方 when the Mac runs
-    // against a live DeepSeek Harness, so no second suffix here.
     final name = ref.watch(hostNameProvider(host)) ?? (host.isLocal ? l10n.commonThisPhone : l10n.commonRemoteHost);
     final view = watchHostStatus(ref, host);
     return Semantics(
@@ -93,8 +91,11 @@ class HostSheet extends ConsumerWidget {
     final l10n = context.l10n;
     final active = ref.watch(activeHostProvider);
     final ssh = ref.watch(hostsProvider.select((s) => s.ssh));
+    final computers = ref.watch(computersProvider.select((s) => s.computers));
+    final onThisComputer = ref.watch(thisHostPlaceProvider) != null;
     final account = ref.watch(relayAccountProvider).value;
     final relayHosts = account?.signedIn == true ? account!.hosts : const <RelayHost>[];
+    final unmergedRelays = unmergedRelayHosts(relayHosts, computers);
     final companion = ref.watch(slimModeProvider.select((s) => s.shows(SlimFeature.companion)));
 
     Future<void> pick(HostRef host) async {
@@ -111,45 +112,7 @@ class HostSheet extends ConsumerWidget {
     // installed (leaving the install page keeps the current host). A build
     // without the runtime has no 本机 row at all.
     final localMissing = ref.watch(localRuntimeProvider.select((s) => s.status.runtimeMissing));
-    final officialMode = isMacDesktop && ref.watch(localRuntimeProvider.select((s) => s.status.official));
-    final officialRunning = officialMode && ref.watch(localRuntimeProvider.select((s) => s.status.isRunning));
     final localAvailable = ref.watch(localRuntimeProvider.select((s) => s.available));
-    final en = AppLocale.isEnglish;
-
-    // 切换「本机」用哪套引擎：DSH Go 自带的运行时，或正在运行的官方 DSH。
-    Future<void> pickLocal({required bool official}) async {
-      final bridge = ref.read(macRuntimeBridgeProvider);
-      // 切到官方时总是调用一次：官方 App 的端口每次启动都变，点「官方」
-      // 就是在请求重新探测，不能因为开关值没变就跳过。
-      if (bridge.official != official || official) {
-        try {
-          final prefs = await SharedPreferences.getInstance();
-          await prefs.setBool(macOfficialDshPref, official);
-        } catch (_) {}
-        await bridge.setOfficial(official);
-      }
-      // 切回自带运行时：装好但没在跑时启动它，并等它真的起来再切过去——
-      // 不然 activateHost 会连到一个还没开始监听的端口。
-      if (!official) {
-        final state = ref.read(localRuntimeProvider);
-        if (state.status.phase == RuntimePhase.installed) {
-          try {
-            await ref.read(localRuntimeProvider.notifier).start();
-          } catch (_) {
-            // 启动失败：界面会显示引擎的错误状态，这里不再切换。
-            if (context.mounted) Navigator.of(context).pop();
-            return;
-          }
-        }
-      }
-      if (!context.mounted) return;
-      if (active != HostRef.local) {
-        final ok = await activateHost(context, ref, HostRef.local);
-        if (!ok) return;
-      }
-      if (context.mounted) Navigator.of(context).pop();
-    }
-
     void installLocal() {
       final navigator = Navigator.of(context);
       navigator.pop();
@@ -168,74 +131,62 @@ class HostSheet extends ConsumerWidget {
               SheetTitleBar(l10n.remoteSwitchHost),
               SheetGroup(
                 margin: const EdgeInsets.fromLTRB(SheetTitleBar.inset, 0, SheetTitleBar.inset, 12),
-                title: en ? 'Local' : '本地',
                 children: [
-                  if (!isMacDesktop)
-                    if (localAvailable)
-                      _HostRow(
-                        host: HostRef.local,
-                        title: l10n.commonThisPhone,
-                        subtitle: l10n.remoteThisPhoneDsh,
-                        active: active.isLocal,
-                        onTap: localMissing ? installLocal : () => pick(HostRef.local),
-                      ),
-                  if (isMacDesktop) ...[
+                  if (localAvailable)
                     _HostRow(
                       host: HostRef.local,
-                      title: en ? 'Local DSH · bundled' : '本地 DSH · 自带',
-                      subtitle: en ? 'The runtime shipped with DSH Go Mac' : 'DSH Go Mac 自带的运行环境',
-                      active: active.isLocal && !officialMode,
-                      onTap: localMissing && !officialMode ? installLocal : () => pickLocal(official: false),
+                      title: l10n.commonThisPhone,
+                      subtitle: l10n.remoteThisPhoneDsh,
+                      active: active.isLocal,
+                      onTap: localMissing ? installLocal : () => pick(HostRef.local),
                     ),
+                  if (onThisComputer)
                     _HostRow(
-                      host: HostRef.local,
-                      title: en ? 'Local DSH · official' : '本地官方 DSH',
-                      subtitle: officialRunning
-                          ? (en ? 'Connected to DeepSeek Harness on this Mac' : '你电脑里正在运行的 DeepSeek Harness')
-                          : (en ? 'DeepSeek Harness on this Mac (open it first)' : '你电脑里的 DeepSeek Harness（需先打开）'),
-                      active: active.isLocal && officialMode,
-                      onTap: () => pickLocal(official: true),
+                      host: HostRef.thisComputer,
+                      title: l10n.computerThisComputer,
+                      subtitle: '',
+                      active: active.isThisComputer,
+                      onTap: () => pick(HostRef.thisComputer),
                     ),
-                  ],
+                  for (final c in computers)
+                    () {
+                      final matchedRelay = matchingRelayHost(c, relayHosts);
+                      return _HostRow(
+                        host: HostRef.computer(c.id),
+                        title: c.name,
+                        subtitle: unifiedComputerSubtitle(c, matchingRelay: matchedRelay, l10n: l10n),
+                        active: active == HostRef.computer(c.id),
+                        relay: matchedRelay != null && matchedRelay.online ? matchedRelay : null,
+                        onTap: () => pick(HostRef.computer(c.id)),
+                      );
+                    }(),
+                  for (final h in ssh)
+                    _HostRow(
+                      host: HostRef.ssh(h.id),
+                      title: h.name,
+                      subtitle: 'SSH · ${h.address}',
+                      active: active == HostRef.ssh(h.id),
+                      onTap: () => pick(HostRef.ssh(h.id)),
+                    ),
+                  for (final h in unmergedRelays)
+                    _HostRow(
+                      host: HostRef.relay(h.id, name: h.name),
+                      title: h.name,
+                      subtitle: h.platform == null
+                          ? l10n.remoteRemoteLabel
+                          : l10n.remoteRemotePlatform(RelayHost.platformLabel(h.platform!)),
+                      active: active == HostRef.relay(h.id),
+                      relay: h,
+                      onTap: () => pick(HostRef.relay(h.id, name: h.name)),
+                    ),
                 ],
               ),
-              if (ssh.isNotEmpty || relayHosts.isNotEmpty)
-                SheetGroup(
-                  margin: const EdgeInsets.fromLTRB(SheetTitleBar.inset, 0, SheetTitleBar.inset, 12),
-                  title: en ? 'Remote' : '远程',
-                  children: [
-                    for (final h in ssh)
-                      _HostRow(
-                        host: HostRef.ssh(h.id),
-                        title: h.name,
-                        subtitle: 'SSH · ${h.address}',
-                        active: active == HostRef.ssh(h.id),
-                        onTap: () => pick(HostRef.ssh(h.id)),
-                      ),
-                    for (final h in relayHosts)
-                      _HostRow(
-                        host: HostRef.relay(h.id, name: h.name),
-                        title: h.name,
-                        subtitle: h.platform == null
-                            ? l10n.remoteRemoteLabel
-                            : l10n.remoteRemotePlatform(RelayHost.platformLabel(h.platform!)),
-                        active: active == HostRef.relay(h.id),
-                        relay: h,
-                        onTap: () => pick(HostRef.relay(h.id, name: h.name)),
-                      ),
-                  ],
-                ),
-              if (relayHosts.length > 1)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(SheetTitleBar.inset + 8, 0, SheetTitleBar.inset + 8, 12),
-                  child: Text(
-                    l10n.remoteRelaySwitchWarning,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(color: DshColors.of(context).textTertiary),
-                  ),
-                ),
+              const AgentBackendSection(),
               SheetGroup(
                 margin: const EdgeInsets.fromLTRB(SheetTitleBar.inset, 0, SheetTitleBar.inset, 12),
                 children: [
+                  // The hive is a tap from the drawer: all the agents of all Hosts, and their rooms.
+                  if (!isDesktop) const HiveEntryTile(),
                   if (companion)
                     SettingsTile(
                       icon: AppIcons.pet,
@@ -251,29 +202,19 @@ class HostSheet extends ConsumerWidget {
                       },
                     ),
                   SettingsTile(
-                    icon: ssh.isEmpty && relayHosts.isEmpty ? AppIcons.add : AppIcons.configure,
+                    icon: ssh.isEmpty && unmergedRelays.isEmpty && computers.isEmpty ? AppIcons.add : AppIcons.configure,
                     tinted: false,
-                    title: ssh.isEmpty && relayHosts.isEmpty ? l10n.remoteConnectComputer : l10n.remoteManageHosts,
-                    subtitle: ssh.isEmpty && relayHosts.isEmpty ? l10n.remoteConnectionMethods : null,
+                    title: ssh.isEmpty && unmergedRelays.isEmpty && computers.isEmpty
+                        ? l10n.remoteConnectComputer
+                        : l10n.remoteManageHosts,
+                    subtitle: ssh.isEmpty && unmergedRelays.isEmpty && computers.isEmpty
+                        ? l10n.remoteConnectionMethods
+                        : null,
                     onTap: () {
                       Navigator.of(context).pop();
                       onManage();
                     },
                   ),
-                  if (isMacDesktop)
-                    SettingsTile(
-                      icon: AppIcons.phoneStorage,
-                      tinted: false,
-                      title: en ? 'Phone link' : '手机连接',
-                      subtitle: en
-                          ? 'Let DSH Go on your phone use this Mac over SSH'
-                          : '用手机 SSH 连这台 Mac 的内置 DSH',
-                      onTap: () {
-                        final navigator = Navigator.of(context);
-                        navigator.pop();
-                        navigator.push(MaterialPageRoute<void>(builder: (_) => const PhoneLinkPage()));
-                      },
-                    ),
                 ],
               ),
               const SizedBox(height: 4),

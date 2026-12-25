@@ -3,25 +3,16 @@ package io.github.ccch1mneyyy.dsh_app.pet
 import io.github.ccch1mneyyy.dsh_app.i18n.AppStrings
 import io.github.ccch1mneyyy.dsh_app.R
 import io.github.ccch1mneyyy.dsh_app.phone.PromptInputPolicy
-import io.github.ccch1mneyyy.dsh_app.phone.a11y.InjectGuard
+import io.github.ccch1mneyyy.dsh_app.phone.a11y.injectGuard
 import android.annotation.SuppressLint
 import android.content.Context
-import android.content.res.Configuration
 import android.graphics.Canvas
-import android.graphics.ColorFilter
 import android.graphics.Paint
-import android.graphics.Path
-import android.graphics.PixelFormat
-import android.graphics.RectF
 import android.graphics.Typeface
-import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.InsetDrawable
-import android.graphics.drawable.StateListDrawable
 import android.os.Bundle
 import android.os.SystemClock
 import android.text.TextUtils
-import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -30,118 +21,25 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.LinearLayout
 import android.widget.TextView
 
-/** The app's 雾蓝 surfaces and ink (app/lib/ui/theme/palette.dart), as phone/a11y/ControlOverlay.kt uses them. */
-internal class OverlayPalette(
-    val fill: Int, val stroke: Int, val ink: Int, val muted: Int, val pressed: Int,
-    val accent: Int, val onAccent: Int, val tonal: Int, val onTonal: Int, val danger: Int,
-) {
-    companion object {
-        private val light = OverlayPalette(
-            fill = 0xFFFBFCFF.toInt(), stroke = 0xFFDCE0E8.toInt(), ink = 0xFF1E232E.toInt(),
-            muted = 0xFF646974.toInt(), pressed = 0xFFE7EBF4.toInt(),
-            accent = 0xFF4B67B4.toInt(), onAccent = 0xFFFFFFFF.toInt(), tonal = 0xFFDEE8FF.toInt(), onTonal = 0xFF213262.toInt(),
-            danger = 0xFFB3261E.toInt(),
-        )
-        private val dark = OverlayPalette(
-            fill = 0xFF232730.toInt(), stroke = 0xFF343841.toInt(), ink = 0xFFE6E9F0.toInt(),
-            muted = 0xFF9A9EA9.toInt(), pressed = 0xFF2D323C.toInt(),
-            accent = 0xFF97B1F0.toInt(), onAccent = 0xFF121C34.toInt(), tonal = 0xFF2E3C5F.toInt(), onTonal = 0xFFD8E1F6.toInt(),
-            danger = 0xFFFFB4AB.toInt(),
-        )
-
-        fun of(context: Context): OverlayPalette =
-            if (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES) dark else light
-    }
-}
-
-internal fun Context.dp(v: Float): Int =
-    TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics).toInt()
-
-/**
- * Rounded card with a small tail pointing at the pet: down when the bubble is above it, up when
- * below, sideways when beside it ([Tail]); [tailAt] is where along that edge.
- */
-internal class BubbleBackground(
-    private val palette: OverlayPalette,
-    private val radius: Float,
-    private val tailW: Float,
-    val tailH: Float,
-    private val strokeW: Float,
-) : Drawable() {
-    var tailAt = 0f
-    var tail = Tail.DOWN
-    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = palette.fill; style = Paint.Style.FILL }
-    private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = palette.stroke; style = Paint.Style.STROKE; strokeWidth = strokeW }
-    private val path = Path()
-    private val box = RectF()
-
-    override fun draw(canvas: Canvas) {
-        val b = bounds
-        val inset = strokeW / 2
-        box.set(
-            b.left + inset + (if (tail == Tail.LEFT) tailH else 0f),
-            b.top + inset + (if (tail == Tail.UP) tailH else 0f),
-            b.right - inset - (if (tail == Tail.RIGHT) tailH else 0f),
-            b.bottom - inset - (if (tail == Tail.DOWN) tailH else 0f),
-        )
-        path.reset()
-        path.addRoundRect(box, radius, radius, Path.Direction.CW)
-        val tail = Path()
-        when (this.tail) {
-            Tail.DOWN, Tail.UP -> {
-                val tx = tailAt.coerceIn(box.left + radius, maxOf(box.left + radius, box.right - radius))
-                val edge = if (this.tail == Tail.DOWN) box.bottom - inset else box.top + inset
-                val tip = if (this.tail == Tail.DOWN) box.bottom + tailH else box.top - tailH
-                tail.moveTo(tx - tailW / 2, edge)
-                tail.lineTo(tx, tip)
-                tail.lineTo(tx + tailW / 2, edge)
-            }
-            Tail.LEFT, Tail.RIGHT -> {
-                // A short card: the tail may start on the corners' curve, the union covers it.
-                val ty = tailAt.coerceIn(box.top + tailW / 2, maxOf(box.top + tailW / 2, box.bottom - tailW / 2))
-                val edge = if (this.tail == Tail.RIGHT) box.right - inset else box.left + inset
-                val tip = if (this.tail == Tail.RIGHT) box.right + tailH else box.left - tailH
-                tail.moveTo(edge, ty - tailW / 2)
-                tail.lineTo(tip, ty)
-                tail.lineTo(edge, ty + tailW / 2)
-            }
-        }
-        tail.close()
-        path.op(tail, Path.Op.UNION)
-        canvas.drawPath(path, fill)
-        canvas.drawPath(path, stroke)
-    }
-
-    override fun setAlpha(alpha: Int) {
-        fill.alpha = alpha
-        stroke.alpha = alpha
-    }
-
-    override fun setColorFilter(colorFilter: ColorFilter?) {
-        fill.colorFilter = colorFilter
-        stroke.colorFilter = colorFilter
-    }
-
-    @Deprecated("Deprecated in Java")
-    override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
-}
-
 /**
  * The bubble: one line, 「标题 · 做完了」; under it 问一句's reply (its first two lines), or a request
  * with its answers (docs/design/pets.md §2.7). Nothing else from a conversation ever shows here.
+ * The resident companion's bubble is what she says, read whole: up to [COMPANION_LINES] lines,
+ * the rest in her chat a tap away.
  */
 @SuppressLint("ViewConstructor")
 internal class BubbleView(context: Context, onTap: () -> Unit) : LinearLayout(context) {
     private val palette = OverlayPalette.of(context)
     private val bg = BubbleBackground(
         palette,
-        radius = context.dp(14f).toFloat(),
-        tailW = context.dp(12f).toFloat(),
-        tailH = context.dp(6f).toFloat(),
+        radius = context.dp(16f).toFloat(),
+        tailW = context.dp(14f).toFloat(),
+        tailH = context.dp(7f).toFloat(),
         strokeW = context.dp(1f).coerceAtLeast(1).toFloat(),
+        shade = context.dp(SHADE_DP).toFloat(),
     )
     private val padH = context.dp(14f)
-    private val padV = context.dp(8f)
+    private var padV = context.dp(8f)
     private val text = TextView(context).apply {
         textSize = 14f
         setTextColor(palette.ink)
@@ -149,6 +47,7 @@ internal class BubbleView(context: Context, onTap: () -> Unit) : LinearLayout(co
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
     }
+    private var companion = false
 
     /** The reply's first lines, or what a request asks: under the line. */
     private val detail = TextView(context).apply {
@@ -160,6 +59,7 @@ internal class BubbleView(context: Context, onTap: () -> Unit) : LinearLayout(co
     }
     private val actions = LinearLayout(context).apply { orientation = VERTICAL; visibility = GONE }
     private var wide = false
+    val showsCompanionLine: Boolean get() = companion && !wide
 
     init {
         orientation = VERTICAL
@@ -174,13 +74,27 @@ internal class BubbleView(context: Context, onTap: () -> Unit) : LinearLayout(co
         setTail(0, Tail.DOWN)
     }
 
-    /** One line fits in 240 dp; a request with its buttons gets a little more. */
-    val maxBubbleWidth: Int get() = context.dp(if (wide) 272f else 240f)
+    /** One line fits in 240 dp; a request with its buttons, or her words, get a little more. */
+    val maxBubbleWidth: Int get() = context.dp(if (wide) 272f else if (companion) 264f else 240f)
 
     /** How far the tail reaches out of the card. */
     val tailPx: Int get() = bg.tailH.toInt()
 
+    /** The room round the card for its shadow, on every side: the window is this much larger. */
+    val shadePx: Int get() = bg.shade.toInt()
+
     fun bind(b: PetBubble) {
+        val hers = b.kind == "companion"
+        if (hers != companion) {
+            companion = hers
+            // Her words read as speech, not as a status line.
+            text.typeface = if (hers) Typeface.DEFAULT else Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            text.textSize = if (hers) 14.5f else 14f
+            text.setLineSpacing(0f, if (hers) 1.22f else 1f)
+            text.maxLines = if (hers) COMPANION_LINES else 1
+            padV = context.dp(if (hers) 10f else 8f)
+            setTail(bg.tailAt.toInt(), bg.tail ?: Tail.DOWN)
+        }
         text.text = b.line
         val more = b.ask?.text ?: b.detail
         detail.text = more
@@ -272,43 +186,56 @@ internal class BubbleView(context: Context, onTap: () -> Unit) : LinearLayout(co
         contentDescription = listOfNotNull(text.text, message).joinToString("\n")
     }
 
-    /** Points the tail [tail]wards, [at] px along that edge; the window grows by [tailPx] on that side. */
+    /**
+     * Points the tail [tail]wards, [at] px along that edge of the card; the card grows by [tailPx]
+     * on that side, the window by [shadePx] more on every side.
+     */
     fun setTail(at: Int, tail: Tail) {
         bg.tailAt = at.toFloat()
         bg.tail = tail
         val t = tailPx
+        val s = shadePx
         setPadding(
-            padH + (if (tail == Tail.LEFT) t else 0), padV + (if (tail == Tail.UP) t else 0),
-            padH + (if (tail == Tail.RIGHT) t else 0), padV + (if (tail == Tail.DOWN) t else 0),
+            s + padH + (if (tail == Tail.LEFT) t else 0), s + padV + (if (tail == Tail.UP) t else 0),
+            s + padH + (if (tail == Tail.RIGHT) t else 0), s + padV + (if (tail == Tail.DOWN) t else 0),
         )
         invalidate()
     }
 
-    /** The card's size, the tail left out, within [maxBubbleWidth]. */
+    /** The card's size, the tail and the shadow left out, within [maxBubbleWidth] whichever side the tail is on. */
     fun measureCard(): Pair<Int, Int> {
+        val tail = bg.tail ?: Tail.DOWN
+        val side = tail == Tail.LEFT || tail == Tail.RIGHT
+        val s = 2 * shadePx
         measure(
-            MeasureSpec.makeMeasureSpec(maxBubbleWidth, MeasureSpec.AT_MOST),
+            MeasureSpec.makeMeasureSpec(maxBubbleWidth + s + if (side) tailPx else 0, MeasureSpec.AT_MOST),
             MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
         )
-        return when (bg.tail) {
-            Tail.DOWN, Tail.UP -> measuredWidth to measuredHeight - tailPx
-            Tail.LEFT, Tail.RIGHT -> measuredWidth - tailPx to measuredHeight
+        return when (tail) {
+            Tail.DOWN, Tail.UP -> measuredWidth - s to measuredHeight - s - tailPx
+            Tail.LEFT, Tail.RIGHT -> measuredWidth - s - tailPx to measuredHeight - s
         }
     }
 
-    private companion object {
+    companion object {
+        /** The bubble's shadow falls this far round it. */
+        const val SHADE_DP = 8f
+
+        /** Her words: this many lines in the bubble, all of them in her chat. */
+        const val COMPANION_LINES = 8
+
         /** 问一句's reply: its first two lines. */
-        const val DETAIL_LINES = 2
+        private const val DETAIL_LINES = 2
 
         /** A request: up to four lines, and answered only when it fits them whole. */
-        const val ASK_LINES = 4
+        private const val ASK_LINES = 4
     }
 }
 
 /**
  * A bubble's answer key, as careful as phone control's prompt ([PromptInputPolicy]): no touch before
- * [armedAt] (the bubble may pop up under a finger), none through another app's window, none
- * injected by an accessibility service unless TalkBack is the one reading.
+ * [armedAt] (the bubble may pop up under a finger), none through another app's window, none while
+ * this app is sending input itself ([PromptInputPolicy] says why that is the line).
  */
 @SuppressLint("ViewConstructor")
 internal class GuardedButton(context: Context, private val armedAt: Long) : TextView(context) {
@@ -322,10 +249,8 @@ internal class GuardedButton(context: Context, private val armedAt: Long) : Text
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             rejected = !PromptInputPolicy.allows(
-                SystemClock.uptimeMillis(), armedAt, isEnabled, InjectGuard.active(),
+                SystemClock.uptimeMillis(), armedAt, isEnabled, injectGuard.active(),
                 event.flags and (MotionEvent.FLAG_WINDOW_IS_OBSCURED or 0x2) != 0,
-                event.deviceId <= 0, event.flags and FLAG_IS_ACCESSIBILITY_EVENT != 0 || event.getToolType(0) == MotionEvent.TOOL_TYPE_UNKNOWN,
-                a11y.isTouchExplorationEnabled,
             )
         }
         if (rejected) {
@@ -336,22 +261,17 @@ internal class GuardedButton(context: Context, private val armedAt: Long) : Text
     }
 
     override fun performClick(): Boolean {
-        if (!isEnabled || SystemClock.uptimeMillis() < armedAt || InjectGuard.active()) return false
+        if (!isEnabled || SystemClock.uptimeMillis() < armedAt || injectGuard.active()) return false
         return super.performClick()
     }
 
     override fun performAccessibilityAction(action: Int, arguments: Bundle?): Boolean {
         if ((action == AccessibilityNodeInfo.ACTION_CLICK || action == AccessibilityNodeInfo.ACTION_LONG_CLICK) &&
-            (SystemClock.uptimeMillis() < armedAt || InjectGuard.active() || !a11y.isTouchExplorationEnabled)
+            (SystemClock.uptimeMillis() < armedAt || injectGuard.active() || !a11y.isTouchExplorationEnabled)
         ) {
             return false
         }
         return super.performAccessibilityAction(action, arguments)
-    }
-
-    private companion object {
-        /** MotionEvent.FLAG_IS_ACCESSIBILITY_EVENT (hidden): dispatched by an accessibility service. */
-        const val FLAG_IS_ACCESSIBILITY_EVENT = 0x800
     }
 }
 
@@ -382,79 +302,5 @@ internal class DismissTargetView(context: Context) : View(context) {
         val a = r * 0.36f
         canvas.drawLine(c - a, c - a, c + a, c + a, cross)
         canvas.drawLine(c - a, c + a, c + a, c - a, cross)
-    }
-}
-
-/**
- * Long-press menu ([PetMenuItem]): 「问一句」 first, the shortcuts that apply, 「今天不再显示」,
- * 「宠物设置」; 切换主机 swaps the rows for the hosts ([setRows]). A touch outside closes it.
- */
-@SuppressLint("ViewConstructor")
-internal class PetMenuView(
-    context: Context,
-    rows: List<Row>,
-    private val onOutside: () -> Unit,
-) : LinearLayout(context) {
-    /** One row; [muted]: the host already in use. */
-    class Row(val label: String, val muted: Boolean = false, val action: () -> Unit)
-
-    private val palette = OverlayPalette.of(context)
-
-    init {
-        orientation = VERTICAL
-        val pad = context.dp(4f)
-        setPadding(0, pad, 0, pad)
-        background = GradientDrawable().apply {
-            cornerRadius = context.dp(16f).toFloat()
-            setColor(palette.fill)
-            setStroke(context.dp(1f).coerceAtLeast(1), palette.stroke)
-        }
-        setRows(rows)
-    }
-
-    fun setRows(rows: List<Row>) {
-        removeAllViews()
-        for (r in rows) addView(row(r.label, r.muted, r.action))
-    }
-
-    private fun row(label: String, muted: Boolean, action: () -> Unit) = TextView(context).apply {
-        text = label
-        textSize = 15f
-        setTextColor(if (muted) palette.muted else palette.ink)
-        maxLines = 1
-        ellipsize = TextUtils.TruncateAt.END
-        maxWidth = context.dp(240f)
-        gravity = Gravity.CENTER_VERTICAL
-        minHeight = context.dp(44f)
-        minWidth = context.dp(168f)
-        // A rounded highlight inset from the card's edge: software windows can't clip to the card.
-        // Set before the padding: a background with insets would replace it.
-        val inset = context.dp(4f)
-        background = StateListDrawable().apply {
-            addState(
-                intArrayOf(android.R.attr.state_pressed),
-                InsetDrawable(GradientDrawable().apply { cornerRadius = context.dp(12f).toFloat(); setColor(palette.pressed) }, inset, 0, inset, 0),
-            )
-        }
-        setPadding(context.dp(16f), 0, context.dp(16f), 0)
-        isClickable = true
-        isFocusable = true
-        setOnClickListener { action() }
-    }
-
-    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_OUTSIDE) {
-            onOutside()
-            return true
-        }
-        return super.dispatchTouchEvent(event)
-    }
-
-    fun measureFor(): Pair<Int, Int> {
-        measure(
-            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
-            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
-        )
-        return measuredWidth to measuredHeight
     }
 }

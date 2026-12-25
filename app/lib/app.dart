@@ -7,27 +7,33 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'insights/insights_controller.dart';
+import 'macos/quick_task.dart';
+import 'macos/skydive_mac_page.dart';
+import 'macos/task_center.dart';
+import 'macos/window_mode.dart';
 import 'companion/companion_initiative_owner.dart' show companionInitiativeProvider;
 import 'companion/companion_always_on.dart' show companionAlwaysOnOwnerProvider;
 import 'companion/companion_residency.dart' show companionResidencyProvider;
 import 'companion/companion_state.dart' show companionPhoneSessionsBridgeProvider;
+import 'desktop/ui/mac_window_insets.dart';
 import 'state/phone_operator_state.dart' show phoneOperatorBridgeProvider;
 import 'pets/pet_overlay_bridge.dart' show petOverlayBridgeProvider;
 import 'pets/pet_sheets.dart';
 import 'l10n/l10n.dart';
-import 'macos/quick_task.dart';
-import 'macos/window_mode.dart';
 import 'performance/performance_state.dart';
-import 'performance/refresh_rate.dart';
+import 'plugins/native/native_state.dart' show emitNativeLifecycleEvent;
 import 'remote/remote_background.dart';
 import 'state/app_info.dart';
 import 'state/exec_host_bridge_state.dart' show execHostBridgeStatusProvider;
 import 'state/appearance_state.dart';
+import 'state/live_activity_state.dart' show liveActivityProvider;
 import 'state/locale_state.dart';
 import 'state/notify_state.dart' show notifyChannelProvider;
+import 'state/root_state.dart' show localRootSyncProvider;
 import 'state/talk_days_state.dart' show talkDaysProvider;
 import 'state/tile_style_state.dart';
 import 'state/visit_days_state.dart' show visitDaysProvider;
+import 'themes/plugin_theme_mapper.dart' show isPluginThemeId;
 import 'ui/chat/dsh_ui/dsh_ui_model.dart' show DshUiAppAccent;
 import 'ui/chat/run_info.dart' show runActivityProvider;
 import 'ui/common/keyboard_motion.dart';
@@ -38,6 +44,21 @@ import 'ui/shell/root_gate.dart';
 import 'ui/theme/theme.dart';
 import 'ui_config/ui_config_state.dart';
 import 'usage/usage_stats.dart';
+
+/// Unified theme-pack resolution across preview, `ui.json`, and user/plugin selection:
+/// 1. In-memory preview ([themePreviewOverrideProvider]) always wins.
+/// 2. Explicit `ui.json` `theme.accent` / `theme.accentPreset` pauses any active theme pack.
+/// 3. Otherwise the active built-in, local, or plugin theme pack applies ([activeThemePackProvider]).
+final effectiveThemePackProvider = Provider<ThemePack?>((ref) {
+  final preview = ref.watch(themePreviewOverrideProvider);
+  if (preview != null) return preview.pack;
+  if (ref.watch(uiAccentProvider.select((v) => v.fromUiJson))) return null;
+  return ref.watch(activeThemePackProvider);
+});
+
+final _appForegroundHooksProvider = Provider<void Function()>((ref) {
+  return () => emitNativeLifecycleEvent(ref, 'app.foreground');
+});
 
 class DshApp extends ConsumerStatefulWidget {
   const DshApp({super.key, this.home});
@@ -53,7 +74,7 @@ class _DshAppState extends ConsumerState<DshApp> with WidgetsBindingObserver {
   /// Themes of the palette last built: rebuilt only when the palette or the
   /// language changes.
   AppAccent? _accent;
-  bool? _english;
+  Locale? _locale;
   bool? _glassBlur;
   bool? _instantPages;
   bool? _fluid;
@@ -103,22 +124,15 @@ class _DshAppState extends ConsumerState<DshApp> with WidgetsBindingObserver {
     super.dispose();
   }
 
-  /// Returning to the front counts as an active day for DSH Insights (only
-  /// when enrolled; otherwise a no-op).
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
-      unawaited(ref.read(insightsProvider.notifier).appForeground());
-    }
-  }
-
   /// 跟随系统: the system language changed while the app was open.
   @override
   void didChangeLocales(List<Locale>? locales) {
     if (ref.read(appLanguageProvider) != AppLanguage.system) return;
     setState(() {});
-    // Android re-registers the notification channels under the new language.
-    unawaited(ref.read(notifyChannelProvider).status());
+    // Android re-registers the notification channels (including `dsh-live`) under the new language.
+    final channel = ref.read(notifyChannelProvider);
+    unawaited(channel.status());
+    unawaited(channel.refreshChannels());
   }
 
   /// Decoded pet sheets nobody pins and cached avatar stills go, as Flutter's
@@ -139,9 +153,19 @@ class _DshAppState extends ConsumerState<DshApp> with WidgetsBindingObserver {
   @override
   void didChangePlatformBrightness() => setState(() {});
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      ref.read(_appForegroundHooksProvider)();
+      // Returning to the front counts as an active day for DSH Insights (only
+      // when enrolled; otherwise a no-op).
+      unawaited(ref.read(insightsProvider.notifier).appForeground());
+    }
+  }
+
   void _themesFor(
     AppAccent accent,
-    bool english,
+    Locale locale,
     bool glassBlur,
     bool instantPages,
     bool fluid,
@@ -151,7 +175,7 @@ class _DshAppState extends ConsumerState<DshApp> with WidgetsBindingObserver {
   }) {
     final changed =
         accent != _accent ||
-        english != _english ||
+        locale != _locale ||
         glassBlur != _glassBlur ||
         instantPages != _instantPages ||
         fluid != _fluid ||
@@ -159,7 +183,7 @@ class _DshAppState extends ConsumerState<DshApp> with WidgetsBindingObserver {
         !mapEquals(loadedFonts, _loadedFonts);
     if (changed) {
       _accent = accent;
-      _english = english;
+      _locale = locale;
       _glassBlur = glassBlur;
       _instantPages = instantPages;
       _fluid = fluid;
@@ -170,12 +194,12 @@ class _DshAppState extends ConsumerState<DshApp> with WidgetsBindingObserver {
       // Plugin views that ask for `accent: "app"` follow the palette.
       DshUiAppAccent.set(accent.seed.toARGB32());
     }
-    // English UI still shows Chinese content: keep its glyphs Chinese.
-    final glyphs = english ? AppLocale.zhCN : null;
+    final glyphs = AppLocale.glyphLocaleFor(locale);
     if (needDark) {
       _dark ??= buildDarkTheme(
         accent: accent,
         glyphLocale: glyphs,
+        locale: locale,
         glassBlur: glassBlur,
         instantPages: instantPages,
         fluid: fluid,
@@ -186,6 +210,7 @@ class _DshAppState extends ConsumerState<DshApp> with WidgetsBindingObserver {
       _light ??= buildLightTheme(
         accent: accent,
         glyphLocale: glyphs,
+        locale: locale,
         glassBlur: glassBlur,
         instantPages: instantPages,
         fluid: fluid,
@@ -208,8 +233,10 @@ class _DshAppState extends ConsumerState<DshApp> with WidgetsBindingObserver {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted) return;
           // Providers refresh before this build switches appL10n: redo the
-          // activity titles in the new language.
+          // activity titles and live activity strings in the new language.
           ref.invalidate(runActivityProvider);
+          ref.invalidate(liveActivityProvider);
+          unawaited(ref.read(notifyChannelProvider).refreshChannels(locale: locale.languageCode));
           _rebuildAll();
         });
       }
@@ -233,6 +260,7 @@ class _DshAppState extends ConsumerState<DshApp> with WidgetsBindingObserver {
     if (Platform.isAndroid) {
       ref.watch(companionPhoneSessionsBridgeProvider);
       ref.watch(phoneOperatorBridgeProvider);
+      ref.watch(localRootSyncProvider);
     }
     if (Platform.isAndroid || Platform.operatingSystem == 'ohos') {
       ref.listen(execHostBridgeStatusProvider, (_, _) {});
@@ -247,10 +275,11 @@ class _DshAppState extends ConsumerState<DshApp> with WidgetsBindingObserver {
     if (ref.watch(companionResidencyProvider.select((s) => s.enabled))) {
       ref.watch(petOverlayBridgeProvider);
     }
-    // 刷新率设置改动时告诉原生;setMode 对同一个值不做任何事。
-    unawaited(RefreshRateService.instance.setMode(ref.watch(performancePrefsProvider.select((p) => p.refreshRate))));
     final themeMode = ref.watch(uiThemeModeProvider.select((s) => s.value));
     final appearance = ref.watch(appearanceProvider);
+    if (isPluginThemeId(appearance.themePackId)) {
+      ref.watch(pluginThemeCacheSyncProvider);
+    }
     final waiting =
         !appearance.loaded ||
         (appearance.source == AccentSource.wallpaper && ref.watch(wallpaperAccentProvider).isLoading);
@@ -276,14 +305,20 @@ class _DshAppState extends ConsumerState<DshApp> with WidgetsBindingObserver {
         MediaQuery.maybePlatformBrightnessOf(context) ?? WidgetsBinding.instance.platformDispatcher.platformBrightness;
     final needDark =
         themeMode == ThemeMode.dark || (themeMode == ThemeMode.system && platformBrightness == Brightness.dark);
+    final preview = ref.watch(themePreviewOverrideProvider);
+    final effectivePack = ref.watch(effectiveThemePackProvider);
+    final effectiveAccent = preview != null
+        ? AppAccent.fromThemePack(preview.pack)
+        : ref.watch(uiAccentProvider.select((v) => v.value));
+    final effectiveFonts = effectivePack == null ? const <String, String>{} : ref.watch(activeThemeFontsProvider);
     _themesFor(
-      ref.watch(accentProvider),
-      locale.languageCode == 'en',
+      effectiveAccent,
+      locale,
       performance.blur,
       reduced,
       fluid,
-      ref.watch(activeThemePackProvider),
-      ref.watch(activeThemeFontsProvider),
+      effectivePack,
+      effectiveFonts,
       needDark: needDark,
     );
     if (!waiting && !_settled) {
@@ -305,9 +340,9 @@ class _DshAppState extends ConsumerState<DshApp> with WidgetsBindingObserver {
           ? AnimationStyle(duration: AppMotion.standard, curve: AppMotion.std)
           : AnimationStyle(duration: Duration.zero),
       // zh_CN, not bare zh: otherwise CJK falls back to Japanese glyph shapes
-      // on non-Chinese system locales. English keeps Chinese glyphs through
-      // the theme's text locale (_themesFor).
-      locale: locale,
+      // on non-Chinese system locales. Non-Chinese CJK / Latin glyph locales
+      // are pinned in the theme's text styles (_themesFor).
+      locale: AppLocale.delegateLocale(locale),
       supportedLocales: AppLocale.supported,
       localizationsDelegates: const [AppL10nDelegate(), ...GlobalMaterialLocalizations.delegates],
       // A phone on its side: the cutout's inset on both sides (side_insets). Over everything,
@@ -330,9 +365,11 @@ class _DshAppState extends ConsumerState<DshApp> with WidgetsBindingObserver {
                   fit: StackFit.expand,
                   children: [
                     LaunchUnder(
-                      child: Platform.operatingSystem == 'ohos'
-                          ? EasedKeyboardInset(child: MirroredSideInsets(child: child!))
-                          : MirroredSideInsets(child: child!),
+                      child: MacWindowInsets(
+                        child: Platform.operatingSystem == 'ohos'
+                            ? EasedKeyboardInset(child: MirroredSideInsets(child: child!))
+                            : MirroredSideInsets(child: child!),
+                      ),
                     ),
                     const LaunchLayer(),
                   ],
@@ -342,7 +379,11 @@ class _DshAppState extends ConsumerState<DshApp> with WidgetsBindingObserver {
           ),
         );
       },
-      home: MacQuickTaskHost(child: widget.home ?? const RootGate()),
+      home: MacQuickTaskHost(
+        child: MacTaskCenterHost(
+          child: MacSkydiveHost(child: widget.home ?? const RootGate()),
+        ),
+      ),
     );
   }
 }

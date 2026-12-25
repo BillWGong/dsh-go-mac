@@ -10,8 +10,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../insights/insights_controller.dart';
-import '../../insights/insights_models.dart';
+import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../state/market_stats.dart';
 import '../../state/workshop_catalog_state.dart';
@@ -45,12 +44,6 @@ class WorkshopScreen extends ConsumerStatefulWidget {
 class _WorkshopScreenState extends ConsumerState<WorkshopScreen> {
   late WorkshopTab _tab = widget.initialTab;
   bool _refreshing = false;
-
-  @override
-  void initState() {
-    super.initState();
-    ref.read(insightsProvider.notifier).recordFeature(InsightsFeature.workshop);
-  }
 
   Future<void> _refresh() async {
     if (_refreshing) return;
@@ -102,7 +95,7 @@ class _WorkshopScreenState extends ConsumerState<WorkshopScreen> {
     return ScrollConfiguration(
       behavior: scroll.copyWith(physics: AlwaysScrollableScrollPhysics(parent: scroll.getScrollPhysics(context))),
       child: RefreshIndicator(
-        onRefresh: _refresh,
+        onRefresh: feelRefresh(_refresh),
         edgeOffset: MediaQuery.paddingOf(context).top + 56,
         child: AppPage(
           title: l10n.workshopTitle,

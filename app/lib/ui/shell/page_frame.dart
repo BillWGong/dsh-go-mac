@@ -3,14 +3,12 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../desktop/platform.dart';
 import '../../l10n/l10n.dart';
 import '../../macos/macos_support.dart';
-import '../../macos/window_mode.dart';
 import '../../macos/window_chrome.dart';
-import '../../state/ui_mode_state.dart';
-import '../common/discard_guard.dart';
+import '../../macos/window_mode.dart';
 import '../common/ui_trace.dart';
 import '../common/side_insets.dart';
 import '../settings/index/spot_anchor.dart' show seekSpot;
@@ -20,12 +18,7 @@ import '../theme/theme.dart';
 /// Supplies a custom backdrop to descendant [AppPage] widgets in place of the
 /// default [AppBackdrop] (e.g. 伙伴小屋's scene or custom image behind subpages).
 class AppPageBackdrop extends InheritedWidget {
-  const AppPageBackdrop({
-    super.key,
-    required this.token,
-    required this.builder,
-    required super.child,
-  });
+  const AppPageBackdrop({super.key, required this.token, required this.builder, required super.child});
 
   /// Equality key used to rebuild descendant pages when backdrop inputs change.
   final Object? token;
@@ -269,9 +262,8 @@ class _AppPageState extends State<AppPage> {
                         child: DecoratedBox(
                           decoration: BoxDecoration(
                             gradient: featherFade(
-                              color: DshSurfaces.of(context).backdropTop.withValues(
-                                alpha: theme.brightness == Brightness.dark ? 0.86 : 0.88,
-                              ),
+                              color: DshSurfaces.of(context).backdropTop
+                                  .withValues(alpha: theme.brightness == Brightness.dark ? 0.86 : 0.88),
                               height: top + 12,
                               solidUntil: top - 4,
                             ),
@@ -292,63 +284,50 @@ class _AppPageState extends State<AppPage> {
               onPanStart: isMacDesktop ? (_) => MacWindowChrome.drag() : null,
               onDoubleTap: isMacDesktop ? () => MacWindowChrome.zoom() : null,
               child: BackdropGroup(
-                child: Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 12 + inset),
-                  child: NavigationToolbar(
-                    centerMiddle: true,
-                    middleSpacing: 8,
-                    leading: Center(
-                      widthFactor: 1,
-                      child:
-                          widget.leading ??
-                          GlassIconButton(
-                            icon: AppIcons.back,
-                            tooltip: l10n.commonBack,
-                            // pop(), not maybePop(): a PopScope above the route can
-                            // veto maybePop and leave the page with no way out.
-                            onPressed: () async {
-                              // Let an open edit page ask before dropping its changes.
-                              if (!await DiscardGuard.confirmLeave(context)) return;
-                              if (!context.mounted) return;
-                              final navigator = Navigator.of(context);
-                              if (navigator.canPop()) {
-                                navigator.pop();
-                                return;
-                              }
-                              // Nothing to pop: the page is the root (网页模式),
-                              // so the way out is the native home.
-                              unawaited(
-                                ProviderScope.containerOf(context).read(uiModeProvider.notifier).set(UiMode.native),
-                              );
-                            },
-                          ),
-                    ),
-                    middle: ValueListenableBuilder<double>(
-                      valueListenable: _offset,
-                      builder: (context, offset, child) {
-                        final t = _barTitle(offset);
-                        return Opacity(
-                          opacity: t,
-                          child: Transform.translate(offset: Offset(0, 6 * (1 - t)), child: child),
-                        );
-                      },
-                      child: Semantics(
-                        header: !_hasHeader,
-                        child: Text(
-                          widget.title,
-                          textAlign: TextAlign.center,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.titleMedium,
-                        ),
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: 12 + inset),
+                child: NavigationToolbar(
+                  centerMiddle: true,
+                  middleSpacing: 8,
+                  leading: Center(
+                    widthFactor: 1,
+                    child:
+                        widget.leading ??
+                        // The first page of a part of the desktop window has nowhere to go back to.
+                        (isDesktop && ModalRoute.of(context)?.canPop == false
+                            ? const SizedBox(width: 44)
+                            : GlassIconButton(
+                                icon: AppIcons.back,
+                                tooltip: l10n.commonBack,
+                                onPressed: () => Navigator.of(context).maybePop(),
+                              )),
+                  ),
+                  middle: ValueListenableBuilder<double>(
+                    valueListenable: _offset,
+                    builder: (context, offset, child) {
+                      final t = _barTitle(offset);
+                      return Opacity(
+                        opacity: t,
+                        child: Transform.translate(offset: Offset(0, 6 * (1 - t)), child: child),
+                      );
+                    },
+                    child: Semantics(
+                      header: !_hasHeader,
+                      child: Text(
+                        widget.title,
+                        textAlign: TextAlign.center,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.titleMedium,
                       ),
                     ),
-                    trailing: widget.actions.isEmpty
-                        ? const SizedBox(width: 44)
-                        : Row(mainAxisSize: MainAxisSize.min, spacing: 8, children: widget.actions),
                   ),
+                  trailing: widget.actions.isEmpty
+                      ? const SizedBox(width: 44)
+                      : Row(mainAxisSize: MainAxisSize.min, spacing: 8, children: widget.actions),
                 ),
               ),
+            ),
             ),
           ),
         ],

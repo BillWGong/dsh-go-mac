@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
@@ -17,8 +16,12 @@ bool credentialsUnreadable(Object? error) =>
 /// OH uses the app's HUKS channel. Other platforms and explicit test injections
 /// keep the original flutter_secure_storage implementation and options, except
 /// that on iOS an item stays on this device instead of following a backup to the
-/// next one.
+/// next one, and a Mac uses the login keychain ([macKeychain]).
 class AppSecureStorage {
+  /// The login keychain. The plugin's default, the data protection keychain, only takes items from an
+  /// app signed with a provisioning profile and refuses every write (-34018) from one that is not.
+  static const macKeychain = MacOsOptions(usesDataProtectionKeychain: false);
+
   const AppSecureStorage([this._injected]) : _platform = null;
 
   const AppSecureStorage.forPlatform(String operatingSystem, [this._injected]) : _platform = operatingSystem;
@@ -32,11 +35,7 @@ class AppSecureStorage {
       _injected ??
       const FlutterSecureStorage(
         iOptions: IOSOptions(accessibility: KeychainAccessibility.unlocked_this_device),
-        // ad-hoc 签名的 macOS 构建没有 application-identifier / keychain-access-groups
-        // entitlement，Data Protection Keychain 的 SecItemAdd 会报 -34018
-        // (errSecMissingEntitlement)。macOS 必须落回登录钥匙串（useDataProtectionKeychain=false），
-        // 否则 DeepSeek API Key、自定义 Provider Key 等全部保存失败（issue #7）。
-        mOptions: MacOsOptions(usesDataProtectionKeychain: false),
+        mOptions: macKeychain,
       );
 
   Future<String?> read({required String key}) async {
@@ -47,15 +46,7 @@ class AppSecureStorage {
   }
 
   Future<void> write({required String key, required String? value}) async {
-    if (!_ohos) {
-      try {
-        return await _fallback.write(key: key, value: value);
-      } catch (error) {
-        // 只记录错误类型/错误码定位问题，不打印 key 或 value（可能含密钥）。
-        debugPrint('AppSecureStorage.write($key) failed: $error');
-        rethrow;
-      }
-    }
+    if (!_ohos) return _fallback.write(key: key, value: value);
     if (value == null) return delete(key: key);
     await _channel.invokeMethod<void>('write', {'key': key, 'value': value});
   }

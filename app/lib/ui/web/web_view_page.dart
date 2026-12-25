@@ -10,16 +10,17 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../../l10n/l10n.dart';
-import '../../macos/macos_support.dart';
 import '../common/empty_view.dart';
 import '../common/expand_reveal.dart';
 import '../shell/page_frame.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'web_back.dart';
+import 'web_file_chooser.dart';
 import 'web_handle.dart';
 import 'web_navigation.dart';
 import 'web_target.dart';
+import 'web_view_background.dart';
 import 'web_view_guard.dart';
 
 /// Full-bleed WebView with floating glass controls (back · title · reload · open).
@@ -239,14 +240,10 @@ class WebPageInsets {
     required double keyboard,
     required bool dshWeb,
     required bool adapt,
-    bool mac = false,
   }) {
     final typing = keyboard > 0;
-    // A Mac window has no status bar, no gesture bar and no notch: reserving
-    // room for them pushes DSH Web's own header down and leaves a band above
-    // and below the page.
-    final gesture = mac ? 0.0 : math.max(padding.bottom, WebChromeMetrics.gestureFloor);
-    final topChrome = mac ? 0.0 : padding.top + WebChromeMetrics.barHeight;
+    final gesture = math.max(padding.bottom, WebChromeMetrics.gestureFloor);
+    final topChrome = padding.top + WebChromeMetrics.barHeight;
     if (!dshWeb) {
       // The page's content starts where the feather runs out, fully clear at
       // rest. Its sides are the WebView's own bounds (see [WebViewPage]).
@@ -630,6 +627,7 @@ class _WebViewPageState extends State<WebViewPage> {
   late WebViewController _controller;
   late final AppLifecycleListener _lifecycle;
   late final WebViewGuard _guard = WebViewGuard(onGone: _onRendererGone);
+  final _files = WebFileChooser();
   int _progress = 0;
   bool _loading = true;
   String? _error;
@@ -656,9 +654,6 @@ class _WebViewPageState extends State<WebViewPage> {
   bool _routeVisible = true;
   bool _appHidden = false;
 
-  /// The page has painted at least once, so the boot cover is gone.
-  bool _revealed = false;
-
   @override
   void initState() {
     super.initState();
@@ -675,9 +670,9 @@ class _WebViewPageState extends State<WebViewPage> {
 
   /// A new WebView for [WebViewPage.url].
   void _open() {
+    _files.invalidate();
     final controller = _controller = WebViewController();
     _loading = true;
-    _revealed = false;
     _progress = 0;
     _error = null;
     _appliedInsets = null;
@@ -689,24 +684,14 @@ class _WebViewPageState extends State<WebViewPage> {
     await Future.wait(
       [
         controller.setJavaScriptMode(JavaScriptMode.unrestricted),
+        _files.attach(controller),
         controller.setNavigationDelegate(
           NavigationDelegate(
             // DSH Web keeps to its own origin; other pages open in the browser.
             onNavigationRequest: widget.dshWeb ? _onDshWebNavigation : null,
             onPageStarted: (_) {
-              // The document exists now: give it the app's colours before it
-              // paints, since macOS refuses setBackgroundColor (see _syncLook).
-              unawaited(
-                controller
-                    .runJavaScript(
-                      'try {'
-                      'document.documentElement.style.background = "${_cssColor(_background(Theme.of(context).brightness))}";'
-                      'document.documentElement.style.colorScheme = "${_dark ? 'dark' : 'light'}";'
-                      '} catch (_) {}',
-                    )
-                    .catchError((_) {}),
-              );
               if (!mounted || _gone || controller != _controller) return;
+              _files.invalidate();
               _set(() {
                 _loading = true;
                 _error = null;
@@ -766,18 +751,9 @@ class _WebViewPageState extends State<WebViewPage> {
     await controller.loadRequest(widget.url).catchError((_) {});
   }
 
-  static String _cssColor(Color c) {
-    final v = c.toARGB32();
-    final r = (v >> 16) & 0xFF;
-    final g = (v >> 8) & 0xFF;
-    final b = v & 0xFF;
-    return '#${r.toRadixString(16).padLeft(2, '0')}'
-        '${g.toRadixString(16).padLeft(2, '0')}'
-        '${b.toRadixString(16).padLeft(2, '0')}';
-  }
-
   void _onRendererGone(bool crashed) {
     if (_gone || !mounted) return;
+    _files.invalidate();
     setState(() {
       _gone = true;
       _loading = false;
@@ -959,13 +935,7 @@ class _WebViewPageState extends State<WebViewPage> {
     if (_bgFor != brightness) {
       _bgFor = brightness;
       if (!_gone) {
-        // macOS throws UnimplementedError from setBackgroundColor synchronously,
-        // so catchError() below never runs — the throw escapes the build.
-        try {
-          unawaited(_controller.setBackgroundColor(_background(brightness)).catchError((_) {}));
-        } catch (_) {
-          // Keep the WebView's own background.
-        }
+        unawaited(_controller.setBackdrop(_background(brightness)).catchError((_) {}));
       }
     }
     if (dark != _dark) {
@@ -1067,6 +1037,7 @@ class _WebViewPageState extends State<WebViewPage> {
   void dispose() {
     widget.link?._detach(this);
     _keyboardRest?.cancel();
+    _files.dispose();
     _guard.dispose();
     if (!_gone) WebViewGuard.release(_controller);
     _lifecycle.dispose();
@@ -1123,7 +1094,6 @@ class _WebViewPageState extends State<WebViewPage> {
       keyboard: keyboard,
       dshWeb: widget.dshWeb,
       adapt: widget._adapt,
-      mac: isMacDesktop,
     );
     // DSH Web lifts its root above the keyboard; other pages shrink above it.
     final shrink = widget.dshWeb ? 0.0 : keyboard;
@@ -1159,22 +1129,6 @@ class _WebViewPageState extends State<WebViewPage> {
                     ? const SizedBox.expand()
                     : WebViewWidget(key: ValueKey(_generation), controller: _controller),
               ),
-              // macOS cannot paint a WKWebView's background before its content
-              // arrives, so cover it with the page colour until the first
-              // frame and fade out — otherwise every open flashes white.
-              if (!_gone && !_revealed)
-                Positioned.fill(
-                  child: IgnorePointer(
-                    child: AnimatedOpacity(
-                      opacity: _loading ? 1 : 0,
-                      duration: AppMotion.of(context, AppMotion.quick),
-                      onEnd: () {
-                        if (mounted && !_loading) setState(() => _revealed = true);
-                      },
-                      child: ColoredBox(color: bg),
-                    ),
-                  ),
-                ),
               // No divider: the page colour fades in behind the controls.
               if (!widget.dshWeb)
                 Positioned(

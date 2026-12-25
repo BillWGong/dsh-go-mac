@@ -79,6 +79,30 @@ const MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_sessions_expires ON admin_sessions(expires_at);
     `,
   },
+  {
+    // Events are identified by (install, key, UTC day): the same key on a
+    // different day is a different row that accumulates instead of colliding.
+    version: 2,
+    sql: `
+      CREATE TABLE IF NOT EXISTS events_v2 (
+        install_id TEXT NOT NULL,
+        event_key TEXT NOT NULL,
+        day TEXT NOT NULL,
+        type TEXT NOT NULL,
+        name TEXT NOT NULL,
+        version TEXT NOT NULL DEFAULT '',
+        count INTEGER NOT NULL DEFAULT 1,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (install_id, event_key, day)
+      );
+      INSERT INTO events_v2(install_id, event_key, day, type, name, version, count, updated_at)
+        SELECT install_id, event_key, day, type, name, version, count, updated_at FROM events;
+      DROP TABLE events;
+      ALTER TABLE events_v2 RENAME TO events;
+      CREATE INDEX IF NOT EXISTS idx_events_day_type ON events(day, type);
+      CREATE INDEX IF NOT EXISTS idx_events_type_name_day ON events(type, name, day);
+    `,
+  },
 ];
 
 export interface IngestResult {
@@ -283,15 +307,15 @@ export class InsightsStore {
 
       for (const event of batch.events ?? []) {
         const prior = this.db
-          .prepare('SELECT 1 AS x FROM events WHERE install_id = ? AND event_key = ?')
-          .get(batch.installId, event.key);
+          .prepare('SELECT 1 AS x FROM events WHERE install_id = ? AND event_key = ? AND day = ?')
+          .get(batch.installId, event.key, event.day);
         this.db
           .prepare(
             `INSERT INTO events(install_id, event_key, day, type, name, version, count, updated_at)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-             ON CONFLICT(install_id, event_key) DO UPDATE SET
+             ON CONFLICT(install_id, event_key, day) DO UPDATE SET
                count = MAX(events.count, excluded.count),
-               version = excluded.version,
+               version = CASE WHEN excluded.version != '' THEN excluded.version ELSE events.version END,
                updated_at = excluded.updated_at`,
           )
           .run(batch.installId, event.key, event.day, event.type, event.name, event.version ?? '', event.count ?? 1, nowMs);
@@ -521,6 +545,66 @@ export class InsightsStore {
       share: activeInstalls ? Math.round((num(row.installs) / activeInstalls) * 1000) / 1000 : 0,
     }));
 
+    // Activation funnel and task outcomes (last 30 days, installs and uses).
+    const featureStat = (name: string): { installs: number; uses: number } => {
+      const row = this.db
+        .prepare(
+          `SELECT COUNT(DISTINCT install_id) AS installs, SUM(count) AS uses FROM events
+           WHERE type = 'feature_use' AND name = ? AND day >= ? AND day <= ?`,
+        )
+        .get(name, activeStart, today) as Row | undefined;
+      return { installs: num(row?.installs), uses: num(row?.uses) };
+    };
+    const activationStages = [
+      'first_send',
+      'engine_install_ok',
+      'engine_start_ok',
+      'model_configured',
+      'first_reply',
+      'first_task_done',
+      'remote_try',
+      'remote_ok',
+      'remote_task_ok',
+      'cua_auth',
+      'cua_exec',
+      'cua_ok',
+      'quick_task',
+      'menu_bar',
+      'deliverable_verified',
+    ].map((name) => {
+      const stat = featureStat(name);
+      return {
+        stage: name,
+        installs: stat.installs,
+        uses: stat.uses,
+        share: installsTotal ? Math.round((stat.installs / installsTotal) * 1000) / 1000 : 0,
+      };
+    });
+    const sentInstalls = featureStat('first_send').installs;
+    const done = featureStat('task_done');
+    const failed = featureStat('task_failed');
+    const cancelled = featureStat('task_cancelled');
+    const taskTotal = done.uses + failed.uses + cancelled.uses;
+    const returnedAfterFirstSend = num(
+      (
+        this.db
+          .prepare(
+            `SELECT COUNT(DISTINCT e.install_id) AS n FROM events e
+             JOIN daily_active da ON da.install_id = e.install_id AND da.day > e.day
+             WHERE e.type = 'feature_use' AND e.name = 'first_send' AND e.day >= ? AND e.day <= ?`,
+          )
+          .get(activeStart, today) as Row | undefined
+      )?.n,
+    );
+    const activation = {
+      stages: activationStages,
+      firstSendInstalls: sentInstalls,
+      firstTaskCompletionRate: sentInstalls ? Math.round((featureStat('first_task_done').installs / sentInstalls) * 1000) / 1000 : null,
+      taskSuccessRate: taskTotal ? Math.round((done.uses / taskTotal) * 1000) / 1000 : null,
+      revisitAfterFirstSendRate: sentInstalls ? Math.round((returnedAfterFirstSend / sentInstalls) * 1000) / 1000 : null,
+      tasks: { done: done.uses, failed: failed.uses, cancelled: cancelled.uses },
+    };
+
     // Update funnel per target version (last 90 days).
     const funnelStart = addDays(today, -89);
     const funnelMap = new Map<string, Record<string, number>>();
@@ -573,7 +657,9 @@ export class InsightsStore {
     const d30 = retainedFor(30);
     const retentionWindow = (cohort: string, n: number, retainedMap: Map<string, number>) => {
       const size = cohortMap.get(cohort) ?? 0;
-      const eligible = addDays(cohort, n) <= today;
+      // A retention day only counts once that UTC day has fully elapsed: a
+      // cohort from yesterday has not settled its D1 while today is still open.
+      const eligible = addDays(cohort, n) < today;
       if (!eligible) return { retained: null, eligible: size, rate: null, pending: true };
       const retained = retainedMap.get(cohort) ?? 0;
       return {
@@ -611,13 +697,15 @@ export class InsightsStore {
          WHERE type = 'stability' AND name = 'session_start' AND day >= ? AND day <= ? GROUP BY version`,
       )
       .all(activeStart, today) as Row[];
+    // Sessions and abnormal exits are both counted as install-days so the
+    // numerator and denominator describe the same unit.
     const abnormalRows = this.db
       .prepare(
-        `SELECT version, COUNT(DISTINCT install_id) AS installs FROM events
+        `SELECT version, COUNT(DISTINCT install_id || '|' || day) AS sessions FROM events
          WHERE type = 'stability' AND name = 'abnormal_exit' AND day >= ? AND day <= ? GROUP BY version`,
       )
       .all(activeStart, today) as Row[];
-    const abnormalMap = new Map(abnormalRows.map((row) => [str(row.version), num(row.installs)]));
+    const abnormalMap = new Map(abnormalRows.map((row) => [str(row.version), num(row.sessions)]));
     const stabilityByVersion = sessionRows
       .map((row) => {
         const version = str(row.version);
@@ -626,8 +714,8 @@ export class InsightsStore {
         return {
           version,
           sessions,
-          abnormalInstalls: abnormal,
-          sessionCrashFreeRate: sessions ? Math.round((1 - abnormal / sessions) * 1000) / 1000 : null,
+          abnormalSessions: abnormal,
+          sessionCrashFreeRate: sessions ? Math.round((1 - Math.min(abnormal, sessions) / sessions) * 1000) / 1000 : null,
         };
       })
       .sort((a, b) => compareVersions(b.version, a.version));
@@ -692,6 +780,7 @@ export class InsightsStore {
       },
       models,
       features,
+      activation,
       updateFunnel,
       retention,
       stability: {

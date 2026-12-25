@@ -76,7 +76,7 @@ MemoryWorkspace _files() => MemoryWorkspace(files: {'$phoneOutputDir/周会纪�
 
 const _notes = '''# 周会纪要
 
-**时间**:10 月 24 日 14:00  
+**时间**:10 月 24 日 14:00
 **参会**:产品、研发、运营
 
 ## 结论
@@ -156,6 +156,7 @@ void main() {
             sessionArtifactsProvider('s1').overrideWithValue([_delivered, _generated]),
             activeConnectionProvider.overrideWithValue(AsyncData<HostConnection?>(fakeConnection)),
             artifactThumbnailProvider.overrideWith((ref, key) async => key.$2.endsWith('.png') ? thumbnail : null),
+            turnArtifactThumbnailProvider.overrideWith((ref, key) async => key.$2.endsWith('.png') ? thumbnail : null),
           ],
         ),
       );
@@ -216,6 +217,7 @@ void main() {
             sessionArtifactsProvider('s1').overrideWithValue([_delivered, _generated]),
             activeConnectionProvider.overrideWithValue(AsyncData<HostConnection?>(fakeConnection)),
             artifactThumbnailProvider.overrideWith((ref, key) async => null),
+            turnArtifactThumbnailProvider.overrideWith((ref, key) async => null),
           ],
         ),
       );

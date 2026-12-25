@@ -72,6 +72,7 @@ final class MacHost: NSObject {
     MacPerformance.shared.attach(messenger: messenger)
     MacVoice.shared.attach(messenger: messenger)
     MacPetOverlay.shared.attach(messenger: messenger)
+    MacSkydive.shared.attach(messenger: messenger)
     // 状态栏胶囊 + 全局快捷键 ⌥Space：必须挂上，否则 Dart 侧 `dsh/menubar` 静默失效。
     MacMenuBar.shared.attach(messenger: messenger)
     MacStubs.attach(messenger: messenger)
@@ -249,6 +250,12 @@ final class MacHost: NSObject {
     appItem.submenu = appMenu
     appMenu.addItem(withTitle: "关于 \(appName)", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
     appMenu.addItem(.separator())
+    let taskCenter = NSMenuItem(title: "任务与交付中心…", action: #selector(openTaskCenter(_:)), keyEquivalent: "")
+    taskCenter.target = self
+    appMenu.addItem(taskCenter)
+    let skydive = NSMenuItem(title: "Skydive for Mac（测试版）…", action: #selector(openSkydive(_:)), keyEquivalent: "")
+    skydive.target = self
+    appMenu.addItem(skydive)
     let settings = NSMenuItem(title: "设置…", action: #selector(openSettingsMenu(_:)), keyEquivalent: ",")
     settings.target = self
     appMenu.addItem(settings)
@@ -329,6 +336,16 @@ final class MacHost: NSObject {
 
   /// ⌘, — the standard macOS way into Settings. Goes through the same
   /// `dshgo://open/settings` page link the in-app links use.
+  @objc private func openSkydive(_ sender: NSMenuItem) {
+    showMainWindow()
+    MacMenuBar.shared.triggerAction("skydive")
+  }
+
+  @objc private func openTaskCenter(_ sender: NSMenuItem) {
+    showMainWindow()
+    MacMenuBar.shared.triggerAction("tasks")
+  }
+
   @objc private func openSettingsMenu(_ sender: NSMenuItem) {
     showMainWindow()
     deliver(uri: "dshgo://open/settings")
@@ -525,6 +542,11 @@ final class MacMenuBar: NSObject {
     }
     self.channel = channel
     registerQuickTaskHotKey()
+  }
+
+  /// Native menu items route through the same action channel the menu-bar panel uses.
+  func triggerAction(_ name: String) {
+    channel?.invokeMethod("action", arguments: name)
   }
 
   // MARK: - 全局快捷键 ⌥Space：唤起快速任务输入框

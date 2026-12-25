@@ -113,7 +113,7 @@ class UpdateMirror {
   static const github = UpdateMirror(id: 'github', label: 'GitHub');
 
   /// The app's own mirror at [origin] (default [updateMirrorOrigin]).
-  static UpdateMirror selfHosted([String origin = updateMirrorOrigin]) {
+  static UpdateMirror selfHosted([String origin = updateDownloadOrigin]) {
     final base = origin.endsWith('/') ? origin.substring(0, origin.length - 1) : origin;
     return UpdateMirror(id: 'dshgo', label: Uri.tryParse(base)?.host ?? base, releases: '$base/download/');
   }
@@ -184,7 +184,7 @@ UpdateSources defaultUpdateSources() {
 /// strictly to `<mirror>/run/update.json` (no GitHub, no mirrors, no beta
 /// token); [channelToken] turns on the beta channel at [channelOrigin] ('' = off).
 UpdateSources buildUpdateSources({
-  String mirror = '',
+  String mirror = updateDownloadOrigin,
   String? feed,
   String? accelerators,
   String updateChannel = '',
@@ -271,10 +271,8 @@ class UpdateSources {
   final List<UpdateMirror> mirrors;
 
   List<UpdateEndpoint> metadataEndpoints({String? preferred}) {
-    final rest = [
+    final manifests = [
       if (feed case final feed?) UpdateEndpoint(id: 'feed', kind: EndpointKind.manifest, url: feed, mirrorId: null),
-      if (useGithubApi)
-        UpdateEndpoint(id: 'api', kind: EndpointKind.githubApi, url: githubLatestApi, mirrorId: UpdateMirror.github.id),
       for (final mirror in mirrors)
         if (mirror.rewrite(githubLatestAsset(updateManifestName)) case final url?)
           UpdateEndpoint(id: 'manifest:${mirror.id}', kind: EndpointKind.manifest, url: url, mirrorId: mirror.id),
@@ -288,7 +286,10 @@ class UpdateSources {
           mirrorId: null,
           headers: channel.headers,
         ),
-      ..._preferFirst(rest, (e) => e.id == preferred),
+      ...manifests.where((e) => !e.isAccelerator),
+      if (useGithubApi)
+        UpdateEndpoint(id: 'api', kind: EndpointKind.githubApi, url: githubLatestApi, mirrorId: UpdateMirror.github.id),
+      ..._preferFirst(manifests.where((e) => e.isAccelerator).toList(), (e) => e.id == preferred),
     ];
   }
 

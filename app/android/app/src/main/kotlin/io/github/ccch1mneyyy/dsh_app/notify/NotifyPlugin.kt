@@ -4,6 +4,8 @@ import io.github.ccch1mneyyy.dsh_app.i18n.AppStrings
 import io.github.ccch1mneyyy.dsh_app.R
 import android.content.Context
 import android.content.Intent
+import android.os.Handler
+import android.os.Looper
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.embedding.engine.plugins.activity.ActivityAware
 import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
@@ -14,8 +16,10 @@ import io.flutter.plugin.common.PluginRegistry
 
 /**
  * Flutter bridge for chat notifications: MethodChannel `dsh/notify` (status / show / cancel /
- * openSettings / actionResult), EventChannel `dsh/notify/taps` (a notification was tapped) and
- * `dsh/notify/actions` (an approval button was tapped).
+ * openSettings / actionResult, the live activity's live / liveStatus / openLiveSettings, and a
+ * live card countdown's scheduleTimer / cancelTimer in [TimerAlarm]),
+ * EventChannel `dsh/notify/taps` (a notification was tapped) and `dsh/notify/actions` (an
+ * approval button was tapped).
  *
  * Taps reach us as MainActivity's launch intent (cold start) or through onNewIntent (the activity
  * is singleTop). A tap that arrives before Dart listens is held and delivered on listen.
@@ -28,7 +32,8 @@ class NotifyPlugin :
     PluginRegistry.NewIntentListener {
 
     private lateinit var appContext: Context
-    private lateinit var notifier: ChatNotifier
+    private val notifier by lazy { ChatNotifier(appContext) }
+    private val main = Handler(Looper.getMainLooper())
     private lateinit var methods: MethodChannel
     private lateinit var events: EventChannel
     private lateinit var actions: EventChannel
@@ -40,7 +45,6 @@ class NotifyPlugin :
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         instance = this
         appContext = binding.applicationContext
-        notifier = ChatNotifier(appContext)
         methods = MethodChannel(binding.binaryMessenger, "dsh/notify").also { it.setMethodCallHandler(this) }
         events = EventChannel(binding.binaryMessenger, "dsh/notify/taps").also { it.setStreamHandler(this) }
         actions = EventChannel(binding.binaryMessenger, "dsh/notify/actions").also {
@@ -49,6 +53,8 @@ class NotifyPlugin :
                 override fun onCancel(arguments: Any?) { actionSink = null }
             })
         }
+        // Defer stale live-activity cleanup past synchronous DshFlutterEngine.getOrCreate().
+        main.post { if (instance === this) LiveActivity.refresh(appContext) }
     }
 
     override fun onDetachedFromEngine(binding: FlutterPlugin.FlutterPluginBinding) {
@@ -65,7 +71,9 @@ class NotifyPlugin :
     override fun onAttachedToActivity(binding: ActivityPluginBinding) {
         activity = binding
         binding.addOnNewIntentListener(this)
-        notifier.takeTap(binding.activity.intent)?.let(::deliver)
+        if (binding.activity.intent?.action == ChatNotifier.ACTION_OPEN) {
+            notifier.takeTap(binding.activity.intent)?.let(::deliver)
+        }
     }
 
     override fun onDetachedFromActivityForConfigChanges() = onDetachedFromActivity()
@@ -78,6 +86,7 @@ class NotifyPlugin :
     }
 
     override fun onNewIntent(intent: Intent): Boolean {
+        if (intent.action != ChatNotifier.ACTION_OPEN) return false
         val tap = notifier.takeTap(intent) ?: return false
         deliver(tap)
         return true
@@ -114,6 +123,7 @@ class NotifyPlugin :
                         eventId = call.argument<String>("eventId"),
                         canApprove = call.argument<Boolean>("canApprove") == true,
                         fullText = call.argument<String>("fullText"),
+                        reAlert = call.argument<Boolean>("reAlert") != false,
                     ),
                 )
                 result.success(null)
@@ -139,14 +149,65 @@ class NotifyPlugin :
                 result.success(null)
             }
             "openSettings" -> result.success(openSettings(call.argument<String>("channel")))
+            "live" -> {
+                val args = call.arguments as? Map<*, *>
+                val forceRefresh = call.argument<Boolean>("forceRefresh") == true
+                val locale = AppStrings.supportedLanguage(call.argument<String>("locale"))
+                if (locale != null) {
+                    LiveActivity.refreshChannelIfExists(appContext, localeOverride = locale)
+                }
+                LiveActivity.update(
+                    appContext,
+                    enabled = call.argument<Boolean>("enabled") != false,
+                    packId = call.argument<String>("packId"),
+                    agent = LiveContent.fromMap(call.argument<Map<*, *>>("activity"), args),
+                    forceRefresh = forceRefresh,
+                )
+                result.success(null)
+            }
+            "liveStatus" -> {
+                val fresh = (call.arguments as? Map<*, *>)?.get("fresh") == true
+                // HyperOS answers its focus check over a binder call into SystemUI: not on the main thread.
+                Thread {
+                    val status = runCatching { LiveActivity.status(appContext, fresh = fresh) }.getOrNull()
+                    main.post { result.success(status) }
+                }.start()
+            }
+            "openLiveSettings" -> result.success(openLiveSettings())
+            "updateChannels", "refreshLiveChannel" -> {
+                val locale = AppStrings.supportedLanguage((call.arguments as? Map<*, *>)?.get("locale") as? String)
+                notifier.ensureChannels(localeOverride = locale)
+                result.success(null)
+            }
+            "scheduleTimer" -> {
+                runCatching { TimerAlarm.schedule(appContext, call) }
+                    .onSuccess { result.success(null) }
+                    .onFailure { result.error("timer_alarm", it.message, null) }
+            }
+            "cancelTimer" -> {
+                call.argument<String>("id")?.takeIf { it.isNotEmpty() }?.let { TimerAlarm.cancel(appContext, it) }
+                result.success(null)
+            }
             else -> result.notImplemented()
         }
     }
 
     /** Opens the system notification settings (or the app info page on ROMs without one). */
-    private fun openSettings(channel: String?): Boolean {
+    private fun openSettings(channel: String?): Boolean = start(listOf(notifier.settingsIntent(channel), notifier.detailsIntent()))
+
+    /** This app's `dsh-live` channel when silenced, else its 「实时活动」 switch, else notification settings. */
+    private fun openLiveSettings(): Boolean = start(
+        buildList {
+            LiveActivity.blockedChannelSettingsIntent(appContext)?.let(::add)
+            add(LiveActivity.settingsIntent(appContext))
+            add(notifier.settingsIntent(null))
+            add(notifier.detailsIntent())
+        },
+    )
+
+    private fun start(intents: List<Intent>): Boolean {
         val host = activity?.activity
-        for (intent in listOf(notifier.settingsIntent(channel), notifier.detailsIntent())) {
+        for (intent in intents) {
             val started = runCatching {
                 if (host != null) host.startActivity(intent)
                 else appContext.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -175,8 +236,28 @@ class NotifyPlugin :
 
         /** Sends a tapped approval button to Flutter; false when nothing listens (no engine yet). */
         fun dispatchAction(action: Map<String, Any?>): Boolean {
-            val target = instance?.actionSink ?: return false
-            return runCatching { target.success(action) }.isSuccess
+            val plugin = instance ?: return false
+            val target = plugin.actionSink ?: return false
+            return if (Looper.myLooper() == Looper.getMainLooper()) {
+                runCatching { target.success(action) }.isSuccess
+            } else {
+                plugin.main.post {
+                    if (instance === plugin) runCatching { plugin.actionSink?.success(action) }
+                }
+                true
+            }
+        }
+
+        /** Sends a tapped Stop button on the running live activity to Dart's `liveStop` handler on main thread. */
+        fun emitLiveStop(host: String, sessionId: String): Boolean {
+            val plugin = instance ?: return false
+            val args = mapOf("host" to host, "sessionId" to sessionId)
+            plugin.main.post {
+                if (instance === plugin) {
+                    runCatching { plugin.methods.invokeMethod("liveStop", args) }
+                }
+            }
+            return true
         }
     }
 }

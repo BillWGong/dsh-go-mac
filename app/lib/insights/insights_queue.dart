@@ -150,7 +150,7 @@ class InsightsQueue {
   }
 
   void recordFeature(String day, String appVersion, InsightsFeature feature, {int count = 1}) {
-    _addEvent(day, appVersion, 'feature_use', feature.name, '', count: count);
+    _addEvent(day, appVersion, 'feature_use', feature.wire, '', count: count);
   }
 
   void recordUpdate(String day, String appVersion, InsightsUpdateStage stage, String targetVersion) {
@@ -185,10 +185,13 @@ class InsightsQueue {
     required String privacyVersion,
   }) {
     final entry = days[day]!;
+    final compactDay = day.replaceAll('-', '');
     final events = <Map<String, Object?>>[
       for (final event in entry.events.values)
         {
-          'key': event.key,
+          // The UTC day is part of the idempotency key so the same metric on
+          // another day is a distinct server row instead of a collision.
+          'key': '${event.key}$compactDay',
           'day': day,
           'type': event.type,
           'name': event.name,
