@@ -29,6 +29,7 @@
 		33CC11132044BFA00003C045 /* MainFlutterWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33CC11122044BFA00003C045 /* MainFlutterWindow.swift */; };
 		78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */ = {isa = PBXBuildFile; productRef = 78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */; };
 		D5A000000000000000000011 /* MacHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5A000000000000000000001 /* MacHost.swift */; };
+		D5A0000000000000000000A2 /* MacSkydive.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5A0000000000000000000A1 /* MacSkydive.swift */; };
 		D5A000000000000000000012 /* MacNotify.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5A000000000000000000002 /* MacNotify.swift */; };
 		D5A000000000000000000013 /* MacFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5A000000000000000000003 /* MacFiles.swift */; };
 		D5A000000000000000000014 /* MacVoice.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5A000000000000000000004 /* MacVoice.swift */; };
@@ -86,6 +87,7 @@
 		7AFA3C8E1D35360C0083082E /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Release.xcconfig; sourceTree = "<group>"; };
 		9740EEB21CF90195004384FC /* Debug.xcconfig */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.xcconfig; path = Debug.xcconfig; sourceTree = "<group>"; };
 		D5A000000000000000000001 /* MacHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacHost.swift; sourceTree = "<group>"; };
+		D5A0000000000000000000A1 /* MacSkydive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacSkydive.swift; sourceTree = "<group>"; };
 		D5A000000000000000000002 /* MacNotify.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacNotify.swift; sourceTree = "<group>"; };
 		D5A000000000000000000003 /* MacFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacFiles.swift; sourceTree = "<group>"; };
 		D5A000000000000000000004 /* MacVoice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacVoice.swift; sourceTree = "<group>"; };
@@ -179,6 +181,7 @@
 				33CC10F02044A3C60003C045 /* AppDelegate.swift */,
 				33CC11122044BFA00003C045 /* MainFlutterWindow.swift */,
 				D5A000000000000000000001 /* MacHost.swift */,
+				D5A0000000000000000000A1 /* MacSkydive.swift */,
 				D5A000000000000000000002 /* MacNotify.swift */,
 				D5A000000000000000000003 /* MacFiles.swift */,
 				D5A000000000000000000004 /* MacVoice.swift */,
@@ -373,6 +376,7 @@
 				33CC10F12044A3C60003C045 /* AppDelegate.swift in Sources */,
 				335BBD1B22A9A15E00E9071D /* GeneratedPluginRegistrant.swift in Sources */,
 				D5A000000000000000000011 /* MacHost.swift in Sources */,
+				D5A0000000000000000000A2 /* MacSkydive.swift in Sources */,
 				D5A000000000000000000012 /* MacNotify.swift in Sources */,
 				D5A000000000000000000013 /* MacFiles.swift in Sources */,
 				D5A000000000000000000014 /* MacVoice.swift in Sources */,

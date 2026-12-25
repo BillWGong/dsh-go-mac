@@ -12,6 +12,7 @@ import '../insights/insights_controller.dart';
 import '../insights/insights_models.dart';
 import '../runtime/runtime_bridge.dart';
 import 'mac_tasks.dart';
+import 'skydive_mac_page.dart';
 import 'task_center.dart';
 import '../runtime/runtime_state.dart';
 import '../state/chat_state.dart';
@@ -149,6 +150,8 @@ class MacMenuBar {
         switch (call.arguments) {
           case 'tasks':
             _container.read(macTaskCenterRequestProvider.notifier).open();
+          case 'skydive':
+            _container.read(macSkydiveRequestProvider.notifier).open();
           case 'stop':
             final session = _session;
             if (session != null) {
