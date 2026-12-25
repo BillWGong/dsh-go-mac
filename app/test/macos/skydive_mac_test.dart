@@ -23,7 +23,6 @@ void main() {
     screenGranted = false;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
       calls.add(call);
-      final args = (call.arguments as Map?)?.cast<Object?, Object?>() ?? const <Object?, Object?>{};
       switch (call.method) {
         case 'status':
           return {

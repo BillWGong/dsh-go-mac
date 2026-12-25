@@ -8,7 +8,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -46,7 +45,6 @@ enum DeliveryConditionKind { file, command }
 class DeliveryCondition {
   const DeliveryCondition.file(String this.value) : kind = DeliveryConditionKind.file;
   const DeliveryCondition.command(String this.value) : kind = DeliveryConditionKind.command;
-  const DeliveryCondition._(this.kind, this.value);
 
   final DeliveryConditionKind kind;
   final String value;

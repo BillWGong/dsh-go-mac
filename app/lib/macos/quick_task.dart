@@ -160,7 +160,7 @@ class _QuickTaskDialogState extends ConsumerState<QuickTaskDialog> {
       kind: MacTaskKind.quickTask,
       sessionId: target,
       projectDir: dir,
-      hostId: switch (host) { HostRef(:final kind, :final id) => '$kind:$id', _ => 'host' },
+      hostId: switch (host) { HostRef(:final kind, :final id) => '$kind:$id' },
       hostLabel: hostName,
       remote: !local,
       conditions: conditions,
@@ -173,17 +173,29 @@ class _QuickTaskDialogState extends ConsumerState<QuickTaskDialog> {
     if (text.isEmpty) return;
     final session = ref.read(currentSessionProvider);
     final useCurrent = _useCurrent ?? session != null;
+    final host = ref.read(activeHostProvider);
+    final hostName = host.isLocal
+        ? context.l10n.shellQuickTaskLocalHost
+        : (host.name?.isNotEmpty == true ? host.name! : context.l10n.commonRemoteHost);
+    final conditions = _conditions();
     setState(() {
       _sending = true;
       _error = null;
     });
+    String? taskSession;
     try {
       var ok = false;
       if (useCurrent && session != null) {
+        taskSession = session;
+        // Baseline snapshot and delivery conditions are recorded before the
+        // request leaves, so verification only accepts files changed by this task.
+        await _recordTask(text: text, target: session, local: host.isLocal, hostName: hostName, conditions: conditions);
         ok = await ref.read(chatProvider(session).notifier).send(text);
       } else {
         final id = await ref.read(sessionsProvider.notifier).create();
+        taskSession = id;
         ref.read(currentSessionProvider.notifier).select(id);
+        await _recordTask(text: text, target: id, local: host.isLocal, hostName: hostName, conditions: conditions);
         // 新会话由 ChatScreen 挂起后才会连上 ChatController；短暂等待它可发送。
         for (var i = 0; i < 50 && !ok; i++) {
           if (!mounted) return;
@@ -196,12 +208,14 @@ class _QuickTaskDialogState extends ConsumerState<QuickTaskDialog> {
         ref.read(insightsProvider.notifier).recordFeature(InsightsFeature.quickTask);
         Navigator.of(context).pop();
       } else {
+        ref.read(macTaskRegistryProvider.notifier).noteTurnEnded(taskSession, MacTaskOutcome.failed, error: 'send failed');
         setState(() {
           _sending = false;
           _error = context.l10n.shellQuickTaskError;
         });
       }
     } catch (_) {
+      ref.read(macTaskRegistryProvider.notifier).noteTurnEnded(taskSession, MacTaskOutcome.failed, error: 'send failed');
       if (!mounted) return;
       setState(() {
         _sending = false;
