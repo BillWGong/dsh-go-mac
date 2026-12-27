@@ -13,13 +13,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../desktop/platform.dart';
 import '../../desktop/ui/desktop_paste.dart';
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
-import '../../state/settings_state.dart';
 import '../common/expand_reveal.dart';
 import '../common/fluid_bits.dart';
 import '../common/smooth_size.dart';
@@ -80,7 +78,6 @@ class Composer extends StatefulWidget {
     this.hasDesktopClipboardAttachment,
     this.maxLines = 6,
     this.hardwareEnterSends = false,
-    this.sendOnEnter,
     this.sendWhenEmpty = false,
     this.emptySendLabel,
     this.sendSound = true,
@@ -174,7 +171,6 @@ class Composer extends StatefulWidget {
   final bool hardwareEnterSends;
 
   /// Override the 「Return 发送」 setting (null reads the provider).
-  final bool? sendOnEnter;
   /// An empty box sends too (the tavern: the character speaks next). The key
   /// is drawn quietly then, and labelled [emptySendLabel]; the mic, when
   /// there is one, still comes first.
@@ -393,15 +389,6 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
   /// Shift+Enter remains a new line. IME composition never sends.
   /// Two consecutive Esc presses within 500 ms stop the turn. The pair is
   /// local to the focused, eligible editor; a single Esc never leaves it.
-  bool _plainEnterSends() {
-    if (widget.sendOnEnter case final value?) return value;
-    try {
-      return ProviderScope.containerOf(context, listen: false).read(settingsProvider).sendOnEnter;
-    } catch (_) {
-      return widget.hardwareEnterSends;
-    }
-  }
-
   KeyEventResult _hardwareKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent && event is! KeyRepeatEvent) return KeyEventResult.ignored;
     final composing = widget.controller.value.composing;
@@ -438,7 +425,7 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
     final sendEnter =
         keys.isControlPressed ||
         keys.isMetaPressed ||
-        (_plainEnterSends() && !keys.isShiftPressed && !keys.isAltPressed);
+        (widget.hardwareEnterSends && !keys.isShiftPressed && !keys.isAltPressed);
     if (sendEnter && (key == LogicalKeyboardKey.enter || key == LogicalKeyboardKey.numpadEnter)) {
       if (event is KeyRepeatEvent) return KeyEventResult.handled;
       final draft = widget.controller.text.trim().isNotEmpty || widget.hasAttachments || widget.sendWhenEmpty;

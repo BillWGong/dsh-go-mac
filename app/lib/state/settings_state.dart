@@ -276,7 +276,7 @@ class SettingsController extends Notifier<AppSettings> {
       webPhoneLayout: prefs?.getBool(_webPhoneLayoutKey) ?? !macDesktopUi,
       chatSuggestions: prefs?.getBool(_chatSuggestionsKey) ?? true,
       // A computer's keyboard: Enter sends, Shift+Enter breaks the line.
-      hardwareEnterSends: prefs?.getBool(_hardwareEnterKey) ?? isDesktop,
+      hardwareEnterSends: prefs?.getBool(_hardwareEnterKey) ?? prefs?.getBool(_sendOnEnterKey) ?? isDesktop,
       chatTextScale: scale is double && ChatTextSize.isValidScale(scale) ? scale : 1.0,
       foldCompletedTurns: prefs?.getBool(_foldTurnsKey) ?? true,
       sendOnEnter: prefs?.getBool(_sendOnEnterKey) ?? false,
