@@ -14,7 +14,8 @@
 - 更新系统升级为上游内置的 macOS DMG 更新器，同时保留 DSH Go Mac 自己的更新源与镜像（`dshgomac.lz-s.cn`），并在打开 DMG 前重新校验 SHA-256。
 - macOS 继续使用自有 Swift 平台层与内置运行时，本轮升级到 `macos-r9`（DSH `0.3.0-rc.2` + Node.js 24.22.3 + bridge 0.5.0）：同步上游 bridge 的 `lib/agents/*`（Agent Hub、ACP、外部 Agent 后端）、`lib/hive/*`（蜂巢房间）与 `lib/terminals/*`，并补齐锁定依赖（pdfjs-dist）；旧版运行时（macos-r8 及更早）在启动时自动升级并保留 `home` 里的对话、插件与设置。
 - 桌面壳补齐：`dsh/desktop` 原生通道（剪贴板图片/文件粘贴、窗口拖放文件与文件夹、登录项 `SMAppService`（macOS 13+）、自更新替换 App）；设置 › 本机引擎新增「登录时自动启动」；从登录项启动时不弹出窗口、留在菜单栏。
-- 包体继续优化：运行时归档 xz 压缩（126.8 MiB，解压 713 MiB），裁剪 source map / 类型声明 / 构建期 TS 源码 / 非 darwin-arm64 预编译（190.5 MiB）；Release App 仍为 arm64-only + 显式 Release.entitlements 重签（无 `get-task-allow`）。Full DMG 191.1 MB（182.2 MiB）；另提供 `--slim` 构建（不内置运行时归档，首次安装按需下载并校验 SHA-256，保留本地测试，本机构建 58.1 MB）。
+- 包体继续优化：运行时归档 xz 压缩（126.8 MiB，解压 713 MiB），裁剪 source map / 类型声明 / 构建期 TS 源码 / 非 darwin-arm64 预编译（190.5 MiB）；Release App 仍为 arm64-only + 显式 Release.entitlements 重签（无 `get-task-allow`）。Full DMG 191.1 MB（182.2 MiB）；另提供 `--slim` 构建（不内置运行时归档，首次安装按需下载并校验 SHA-256，保留本地测试，本机构建 57.9 MB）。
+- 性能与真实模型验收（Round 3）：桌面宠物浮窗由逐帧 CoreGraphics 重绘改为 CALayer `contents` 换帧，空闲 App CPU 4.35% → 0.54%（中位数，3 次）；使用真实 DeepSeek API（deepseek-flash）完成多轮对话、Markdown/代码块、推理内容、停止生成、模型切换、401 错误、会话重命名/删除/重启恢复，以及真实 Agent 编程任务（read / apply_patch / bash，7 个单元测试通过，修复 3 处 Bug）验收。
 - 保留全部 Mac 专属能力：Swift 平台层、Computer Use、菜单栏 Agent、⌥Space 快速任务、系统通知与审批、性能模式、SSH/手机连接、独立更新源、DSH Insights 与既有的隐私拒绝/删除机制；应用标识、钥匙串兼容与现有用户数据不变。
 
 #### 新功能
@@ -38,7 +39,7 @@
 - 历史 Golden 测试基准来自上游 Linux 渲染环境；在 macOS 宿主上文字抗锯齿与部分 Mac 专属界面（Insights 区、登录项等）存在差异，未批量覆盖基准。
 - Skydive for Mac 仅提供上述本地能力；实时云端会话、语音对话与 AI 实时代理操作因缺少合法可用的服务授权而未开放。
 - 构建仍为 ad-hoc 签名、未经 Apple 公证；增量更新（Sparkle 2）仍待 Developer ID 与公证流水线。
-- M1 8 GB Release 隔离环境实测（3 次中位数）：热启动到窗口出现 1.28 s，引擎就绪（bridge 可用）4.59 s，空闲总内存占用（physical footprint，App + 引擎）721 MB，空闲 CPU App ≈4.4% / 引擎 0%，退出 1.75 s 且无残留进程；全新安装内置运行时中位数 27.9 s。未与上游 2.3.0 做同设备同条件对比（上游不内置 DSH 运行时，口径不同）。
+- M1 8 GB Release 隔离环境实测（3 次中位数）：热启动到窗口出现 1.28 s，引擎就绪（bridge 可用）4.59 s，空闲总内存占用（physical footprint，App + 引擎）721 MB，退出 1.75 s 且无残留进程；全新安装内置运行时中位数 27.9 s。桌宠浮窗改为 CALayer 逐帧换图后，空闲 App CPU 从 4.35% 降到 0.54%（3 次中位数）。未与上游 2.3.0 做同设备同条件对比（上游不内置 DSH 运行时，口径不同）。
 
 ### English
 
@@ -50,7 +51,8 @@
 - The updater now uses upstream's built-in macOS DMG installer while keeping DSH Go Mac's own update feed and mirror (`dshgomac.lz-s.cn`); the DMG SHA-256 is re-verified before it is opened.
 - macOS keeps its own Swift platform layer; the bundled runtime moves to `macos-r9` (DSH `0.3.0-rc.2` + Node.js 24.22.3 + bridge 0.5.0): upstream bridge `lib/agents/*` (Agent Hub, ACP, external agent backends), `lib/hive/*` (hive rooms) and `lib/terminals/*` are synced with locked dependencies (pdfjs-dist); an older installed runtime (macos-r8 or earlier) auto-upgrades on start while keeping conversations, plugins and settings in `home`.
 - Desktop channel completed: `dsh/desktop` native channel (clipboard image/file paste, window drag-and-drop of files and folders, `SMAppService` login item (macOS 13+), self-update app replacement); 设置 › 本机引擎 gains a sign-in auto-start switch; login-item launches stay in the menu bar without opening a window.
-- Package size: xz runtime archive (126.8 MiB, 713 MiB unpacked) with source maps, type declarations, build-only TS sources and non-darwin-arm64 prebuilds pruned (190.5 MiB); Release app stays arm64-only and re-signed with explicit Release.entitlements (no `get-task-allow`). Full DMG is 191.1 MB (182.2 MiB); a `--slim` build (no bundled archive, on-demand download with SHA-256 check) is kept for local testing (58.1 MB locally built).
+- Package size: xz runtime archive (126.8 MiB, 713 MiB unpacked) with source maps, type declarations, build-only TS sources and non-darwin-arm64 prebuilds pruned (190.5 MiB); Release app stays arm64-only and re-signed with explicit Release.entitlements (no `get-task-allow`). Full DMG is 191.1 MB (182.2 MiB); a `--slim` build (no bundled archive, on-demand download with SHA-256 check) is kept for local testing (57.9 MB locally built).
+- Performance and real-model QA (Round 3): desktop-pet overlay frames now switch a CALayer's `contents` instead of redrawing through CoreGraphics every frame; idle app CPU dropped from 4.35% to 0.54% (median of 3). Verified with the real DeepSeek API (deepseek-flash): multi-turn chat, Markdown/code blocks, reasoning content, stop generation, model switch, 401 error, session rename/delete/restart recovery, and a real agent coding task (read / apply_patch / bash, 7 unit tests passing, 3 bugs fixed).
 - Every Mac-exclusive capability is preserved: Swift platform layer, Computer Use, menu-bar agent, ⌥Space Quick Task, notifications and approvals, performance mode, SSH/phone link, independent update feed, DSH Insights and its existing decline/delete controls. Bundle identity, keychain compatibility and existing user data are unchanged.
 
 #### New features
@@ -74,7 +76,7 @@
 - Historical golden baselines were rendered on upstream's Linux CI; on a macOS host text anti-aliasing and Mac-specific UI (Insights section, login item, etc.) differ, and baselines were not bulk-overwritten.
 - Skydive for Mac ships only the local capabilities above; live cloud sessions, voice conversation and realtime AI agent actions are not offered because no lawful service authorization exists.
 - Builds remain ad-hoc signed and not notarized by Apple; Sparkle 2 incremental updates still need a Developer ID and notarization pipeline.
-- Measured on an M1 8 GB Mac, Release build, isolated environment (median of 3 runs): warm launch to window 1.28 s, engine ready (bridge answering) 4.59 s, idle total memory (physical footprint, app + engine) 721 MB, idle CPU app ≈4.4% / engine 0%, quit 1.75 s with no leftover processes; fresh install of the bundled runtime 27.9 s. No same-device comparison against upstream 2.3.0 was made (upstream does not bundle the DSH runtime, so the numbers are not comparable).
+- Measured on an M1 8 GB Mac, Release build, isolated environment (median of 3 runs): warm launch to window 1.28 s, engine ready (bridge answering) 4.59 s, idle total memory (physical footprint, app + engine) 721 MB, quit 1.75 s with no leftover processes; fresh install of the bundled runtime 27.9 s. After rendering desktop-pet frames through a CALayer instead of a per-frame CoreGraphics redraw, idle app CPU dropped from 4.35% to 0.54% (median of 3). No same-device comparison against upstream 2.3.0 was made (upstream does not bundle the DSH runtime, so the numbers are not comparable).
 
 ## 2.1.1 · 2026-12-19
 
