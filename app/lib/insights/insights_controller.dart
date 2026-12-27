@@ -283,7 +283,15 @@ class InsightsController extends Notifier<InsightsState> {
       _sessionRecorded = true;
       await _noteLaunch(platform);
     }
-    _queue.recordActive(day: _day, version: platform.appVersion, macos: platform.macos, arch: platform.arch);
+    _queue.recordActive(
+      day: _day,
+      version: platform.appVersion,
+      macos: platform.macos,
+      arch: platform.arch,
+      hardwareArch: platform.hardwareArch,
+      processArch: platform.processArch,
+      translation: platform.translation,
+    );
     _queue.prune(_day);
     _syncState();
     await _persistQueue();

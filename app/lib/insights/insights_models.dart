@@ -5,6 +5,7 @@ import 'dart:async';
 import 'dart:ffi' show Abi;
 import 'dart:io' show Platform;
 
+import '../macos/mac_architecture.dart';
 import '../state/app_info.dart';
 
 /// Feature names the server accepts (see services/insights/src/types.ts).
@@ -131,12 +132,28 @@ String insightsModelCategory(String? provider, String? model) {
 
 /// What goes with an active-install report: OS major version, CPU architecture
 /// family and the app version. Never a serial number, host name or model id.
+///
+/// [arch] is the architecture this process runs as (what older clients reported).
+/// [hardwareArch], [processArch] and [translation] come from the native
+/// `sysctl.proc_translated` / `hw.optional.arm64` detection: an x64 process on
+/// Apple Silicon under Rosetta is not an Intel Mac, and legacy x64 reports
+/// cannot be classified as Intel either.
 class InsightsPlatformFacts {
-  const InsightsPlatformFacts({required this.appVersion, required this.macos, required this.arch});
+  const InsightsPlatformFacts({
+    required this.appVersion,
+    required this.macos,
+    required this.arch,
+    this.hardwareArch = '',
+    this.processArch = '',
+    this.translation = '',
+  });
 
   final String appVersion;
   final String macos;
   final String arch;
+  final String hardwareArch;
+  final String processArch;
+  final String translation;
 
   factory InsightsPlatformFacts.current() {
     final match = RegExp(r'^Version\s+(\d+)').firstMatch(Platform.operatingSystemVersion);
@@ -146,7 +163,15 @@ class InsightsPlatformFacts {
       Abi.macosX64 => 'x64',
       _ => 'unknown',
     };
-    return InsightsPlatformFacts(appVersion: AppInfo.version.split('+').first, macos: major, arch: arch);
+    final native = MacArchitecture.cached;
+    return InsightsPlatformFacts(
+      appVersion: AppInfo.version.split('+').first,
+      macos: major,
+      arch: arch,
+      hardwareArch: native?.hardware.name ?? 'unknown',
+      processArch: native?.process.name ?? '',
+      translation: native?.translation.name ?? '',
+    );
   }
 }
 

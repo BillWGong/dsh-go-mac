@@ -136,7 +136,7 @@ test('v1 database migrates to day-scoped keys without losing rows', (t) => {
 
   const store = new InsightsStore(path);
   t.after(() => store.close());
-  assert.equal(store.schemaVersion(), 2);
+  assert.equal(store.schemaVersion(), 3);
   const legacyRow = store.db.prepare('SELECT day, count FROM events').get() as Record<string, unknown>;
   assert.equal(legacyRow.day, '2026-12-20');
   assert.equal(Number(legacyRow.count), 4);

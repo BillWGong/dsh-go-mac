@@ -63,7 +63,14 @@ export interface Analytics {
   };
   trends: TrendPoint[];
   versions: VersionBucket[];
-  platforms: { macos: NamedCount[]; arch: NamedCount[] };
+  platforms: {
+    macos: NamedCount[];
+    arch: NamedCount[];
+    hardware_arch?: NamedCount[];
+    process_arch?: NamedCount[];
+    translation?: NamedCount[];
+    runtime?: NamedCount[];
+  };
   geo: { minSample: number; buckets: GeoBucket[] };
   models: { model: string; installs: number; share: number }[];
   features: { feature: string; installs: number; uses: number; share: number }[];

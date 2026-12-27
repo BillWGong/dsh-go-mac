@@ -80,12 +80,19 @@ export const STABILITY_NAMES = [
 ] as const;
 
 export const ARCH_WHITELIST = ['arm64', 'x64', 'unknown'] as const;
+export const TRANSLATION_WHITELIST = ['native', 'rosetta', 'unknown'] as const;
 
 export interface ActiveReport {
   day: string;
   version: string;
   macos: string;
   arch: (typeof ARCH_WHITELIST)[number];
+  /** Native-detected hardware architecture. Absent from older clients. */
+  hardwareArch?: (typeof ARCH_WHITELIST)[number];
+  /** Architecture of the running process. Absent from older clients. */
+  processArch?: (typeof ARCH_WHITELIST)[number];
+  /** Whether the process runs natively or translated (Rosetta). Absent from older clients. */
+  translation?: (typeof TRANSLATION_WHITELIST)[number];
 }
 
 export interface WireEvent {

@@ -9,6 +9,7 @@ import {
   MODEL_WHITELIST,
   SCHEMA_VERSION,
   STABILITY_NAMES,
+  TRANSLATION_WHITELIST,
   UPDATE_STAGES,
   type ActiveReport,
   type DeleteRequest,
@@ -58,7 +59,7 @@ export function earliestAllowedDay(now: Date, retentionDays: number): string {
 
 function parseActive(raw: unknown, now: Date, retentionDays: number): ActiveReport {
   if (!isRecord(raw)) throw new ValidationError('active: expected object');
-  checkKeys(raw, ['day', 'version', 'macos', 'arch'], 'active');
+  checkKeys(raw, ['day', 'version', 'macos', 'arch', 'hardware_arch', 'process_arch', 'translation'], 'active');
   const day = validDay(raw.day, 'active.day');
   if (day > now.toISOString().slice(0, 10)) throw new ValidationError('active.day: future day');
   if (day < earliestAllowedDay(now, retentionDays)) throw new ValidationError('active.day: too old');
@@ -66,11 +67,30 @@ function parseActive(raw: unknown, now: Date, retentionDays: number): ActiveRepo
   if (typeof arch !== 'string' || !(ARCH_WHITELIST as readonly string[]).includes(arch)) {
     throw new ValidationError('active.arch: not allowed');
   }
+  const optionalArch = (key: 'hardware_arch' | 'process_arch'): ActiveReport['hardwareArch'] => {
+    const value = raw[key];
+    if (value === undefined) return undefined;
+    if (typeof value !== 'string' || !(ARCH_WHITELIST as readonly string[]).includes(value)) {
+      throw new ValidationError(`active.${key}: not allowed`);
+    }
+    return value as ActiveReport['hardwareArch'];
+  };
+  let translation: ActiveReport['translation'];
+  if (raw.translation !== undefined) {
+    const value = raw.translation;
+    if (typeof value !== 'string' || !(TRANSLATION_WHITELIST as readonly string[]).includes(value)) {
+      throw new ValidationError('active.translation: not allowed');
+    }
+    translation = value as ActiveReport['translation'];
+  }
   return {
     day,
     version: boundedString(raw.version, VERSION_RE, 'active.version'),
     macos: boundedString(raw.macos, MACOS_RE, 'active.macos'),
     arch: arch as ActiveReport['arch'],
+    ...(raw.hardware_arch !== undefined ? { hardwareArch: optionalArch('hardware_arch') } : {}),
+    ...(raw.process_arch !== undefined ? { processArch: optionalArch('process_arch') } : {}),
+    ...(translation !== undefined ? { translation } : {}),
   };
 }
 

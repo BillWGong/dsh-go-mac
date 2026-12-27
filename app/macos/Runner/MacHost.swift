@@ -95,6 +95,8 @@ final class MacHost: NSObject {
       result(nil)
     case "osVersion":
       result(ProcessInfo.processInfo.operatingSystemVersionString)
+    case "architecture":
+      result(MacArchitecture.current.map)
     default:
       result(FlutterMethodNotImplemented)
     }

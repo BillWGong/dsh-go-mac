@@ -19,6 +19,8 @@ import 'insights/insights_controller.dart';
 import 'insights/insights_models.dart';
 import 'launch/launch_state.dart';
 import 'links/page_links.dart' show registerPageLink, tavernPageLink;
+import 'macos/mac_architecture.dart';
+import 'macos/mac_architecture_page.dart';
 import 'macos/mac_runtime.dart';
 import 'macos/macos_support.dart';
 import 'macos/menu_bar.dart';
@@ -95,6 +97,13 @@ Future<void> _startApp([List<String> args = const []]) async {
   }
   // macOS: 窗口版式。原生缺席时立刻返回。
   await startMacSupport();
+  // 原生运行环境：真正的 Intel Mac 不进入主界面（内置引擎只有 ARM64，也不安装运行时）；
+  // Apple Silicon 上的 Rosetta 转译由 MacRosettaNoticeHost 提示，不阻断。
+  final architecture = await MacArchitecture.detect();
+  if (architecture.isIntelMac) {
+    runApp(const MacUnsupportedHardwareApp());
+    return;
+  }
   // macOS 的本机引擎换成原生 Node 实现；其他平台保持 Kotlin/Android 原样。
   // 「使用官方 DSH」的开关在启动时读一次（切换时由设置页调用 setOfficial）。
   var officialDsh = false;

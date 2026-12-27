@@ -103,6 +103,17 @@ const MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_events_type_name_day ON events(type, name, day);
     `,
   },
+  {
+    // Native-detected architecture facts (hardware vs process vs Rosetta
+    // translation). Nullable: older clients only reported the process `arch`,
+    // and their rows must stay "unknown" hardware instead of being read as Intel.
+    version: 3,
+    sql: `
+      ALTER TABLE daily_active ADD COLUMN hardware_arch TEXT;
+      ALTER TABLE daily_active ADD COLUMN process_arch TEXT;
+      ALTER TABLE daily_active ADD COLUMN translation TEXT;
+    `,
+  },
 ];
 
 export interface IngestResult {
@@ -291,16 +302,31 @@ export class InsightsStore {
           .get(active.day, batch.installId);
         this.db
           .prepare(
-            `INSERT INTO daily_active(day, install_id, version, macos, arch, country, first_seen_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            `INSERT INTO daily_active(day, install_id, version, macos, arch, hardware_arch, process_arch, translation, country, first_seen_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT(day, install_id) DO UPDATE SET
                version = excluded.version,
                macos = excluded.macos,
                arch = excluded.arch,
+               hardware_arch = COALESCE(excluded.hardware_arch, daily_active.hardware_arch),
+               process_arch = COALESCE(excluded.process_arch, daily_active.process_arch),
+               translation = COALESCE(excluded.translation, daily_active.translation),
                country = CASE WHEN excluded.country != 'ZZ' THEN excluded.country ELSE daily_active.country END,
                updated_at = excluded.updated_at`,
           )
-          .run(active.day, batch.installId, active.version, active.macos, active.arch, country, nowMs, nowMs);
+          .run(
+            active.day,
+            batch.installId,
+            active.version,
+            active.macos,
+            active.arch,
+            active.hardwareArch ?? null,
+            active.processArch ?? null,
+            active.translation ?? null,
+            country,
+            nowMs,
+            nowMs,
+          );
         accepted += 1;
         if (prior) duplicates += 1;
       }
@@ -441,7 +467,7 @@ export class InsightsStore {
     const latestRows = this.db
       .prepare(
         `WITH latest AS (
-           SELECT install_id, version, macos, arch, country,
+           SELECT install_id, version, macos, arch, hardware_arch, process_arch, translation, country,
                   ROW_NUMBER() OVER (PARTITION BY install_id ORDER BY day DESC) AS rn
            FROM daily_active WHERE day >= ? AND day <= ?
          )
@@ -452,6 +478,10 @@ export class InsightsStore {
     const versionCounts = new Map<string, number>();
     const macosCounts = new Map<string, number>();
     const archCounts = new Map<string, number>();
+    const hardwareArchCounts = new Map<string, number>();
+    const processArchCounts = new Map<string, number>();
+    const translationCounts = new Map<string, number>();
+    const runtimeCounts = new Map<string, number>();
     const countryCounts = new Map<string, number>();
     let latestVersion = '';
     for (const row of latestRows) {
@@ -461,6 +491,22 @@ export class InsightsStore {
       macosCounts.set(macos, (macosCounts.get(macos) ?? 0) + 1);
       const arch = str(row.arch) || 'unknown';
       archCounts.set(arch, (archCounts.get(arch) ?? 0) + 1);
+      // Rows from clients that predate native detection have no hardware facts: "unknown", never Intel.
+      const hardwareArch = str(row.hardware_arch) || 'unknown';
+      const processArch = str(row.process_arch) || 'unknown';
+      const translation = str(row.translation) || 'unknown';
+      hardwareArchCounts.set(hardwareArch, (hardwareArchCounts.get(hardwareArch) ?? 0) + 1);
+      processArchCounts.set(processArch, (processArchCounts.get(processArch) ?? 0) + 1);
+      translationCounts.set(translation, (translationCounts.get(translation) ?? 0) + 1);
+      const runtime =
+        hardwareArch === 'arm64' && translation === 'native'
+          ? 'appleSiliconNative'
+          : hardwareArch === 'arm64' && translation === 'rosetta'
+            ? 'appleSiliconRosetta'
+            : hardwareArch === 'x64' && translation === 'native'
+              ? 'intelNative'
+              : 'unknown';
+      runtimeCounts.set(runtime, (runtimeCounts.get(runtime) ?? 0) + 1);
       const country = str(row.country) || 'ZZ';
       countryCounts.set(country, (countryCounts.get(country) ?? 0) + 1);
       if (version && (!latestVersion || compareVersions(version, latestVersion) > 0)) latestVersion = version;
@@ -772,7 +818,12 @@ export class InsightsStore {
       versions,
       platforms: {
         macos: sortedCounts(macosCounts),
+        // `arch` is the legacy process architecture older clients reported.
         arch: sortedCounts(archCounts),
+        hardware_arch: sortedCounts(hardwareArchCounts),
+        process_arch: sortedCounts(processArchCounts),
+        translation: sortedCounts(translationCounts),
+        runtime: sortedCounts(runtimeCounts),
       },
       geo: {
         minSample: geoMinSample,

@@ -37,6 +37,9 @@ class InsightsDay {
     required this.active,
     required this.macos,
     required this.arch,
+    this.hardwareArch = '',
+    this.processArch = '',
+    this.translation = '',
     Map<String, InsightsQueuedEvent>? events,
     this.dirty = true,
   }) : events = events ?? <String, InsightsQueuedEvent>{};
@@ -46,6 +49,11 @@ class InsightsDay {
   bool active;
   String macos;
   String arch;
+
+  /// Native-detected facts (optional; empty for queues written by older builds).
+  String hardwareArch;
+  String processArch;
+  String translation;
   final Map<String, InsightsQueuedEvent> events;
   bool dirty;
 
@@ -54,9 +62,18 @@ class InsightsDay {
     'active': active,
     'macos': macos,
     'arch': arch,
+    if (hardwareArch.isNotEmpty) 'hardware_arch': hardwareArch,
+    if (processArch.isNotEmpty) 'process_arch': processArch,
+    if (translation.isNotEmpty) 'translation': translation,
     'dirty': dirty,
     'events': {for (final entry in events.entries) entry.key: entry.value.toJson()},
   };
+
+  static const _archValues = {'arm64', 'x64', 'unknown'};
+  static const _translationValues = {'native', 'rosetta', 'unknown'};
+
+  static String _optional(Object? raw, Set<String> allowed) =>
+      raw is String && allowed.contains(raw) ? raw : '';
 
   static InsightsDay? fromJson(String day, Object? raw) {
     if (raw is! Map) return null;
@@ -78,6 +95,9 @@ class InsightsDay {
       active: raw['active'] == true,
       macos: macos,
       arch: arch,
+      hardwareArch: _optional(raw['hardware_arch'], _archValues),
+      processArch: _optional(raw['process_arch'], _archValues),
+      translation: _optional(raw['translation'], _translationValues),
       events: events,
       dirty: raw['dirty'] != false,
     );
@@ -121,13 +141,26 @@ class InsightsQueue {
     required String version,
     required String macos,
     required String arch,
+    String hardwareArch = '',
+    String processArch = '',
+    String translation = '',
   }) {
     final entry = _day(day, version, macos, arch);
-    final changed = !entry.active || entry.version != version || entry.macos != macos || entry.arch != arch;
+    final changed =
+        !entry.active ||
+        entry.version != version ||
+        entry.macos != macos ||
+        entry.arch != arch ||
+        entry.hardwareArch != hardwareArch ||
+        entry.processArch != processArch ||
+        entry.translation != translation;
     entry
       ..version = version
       ..macos = macos
       ..arch = arch
+      ..hardwareArch = hardwareArch
+      ..processArch = processArch
+      ..translation = translation
       ..active = true;
     if (changed) entry.dirty = true;
   }
@@ -207,7 +240,15 @@ class InsightsQueue {
       'deleteToken': deleteToken,
       'privacyVersion': privacyVersion,
       if (entry.active)
-        'active': {'day': day, 'version': entry.version, 'macos': entry.macos, 'arch': entry.arch},
+        'active': {
+          'day': day,
+          'version': entry.version,
+          'macos': entry.macos,
+          'arch': entry.arch,
+          if (entry.hardwareArch.isNotEmpty) 'hardware_arch': entry.hardwareArch,
+          if (entry.processArch.isNotEmpty) 'process_arch': entry.processArch,
+          if (entry.translation.isNotEmpty) 'translation': entry.translation,
+        },
       if (events.isNotEmpty) 'events': events,
     };
   }

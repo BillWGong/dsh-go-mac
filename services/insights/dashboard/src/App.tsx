@@ -285,9 +285,29 @@ function Dashboard({ onSignedOut }: { onSignedOut: () => void }) {
                 <BarList items={platforms.macos.map((p) => ({ label: `macOS ${p.name}`, value: p.installs, hint: pct(p.share) }))} />
               </div>
               <div>
-                <div className="sub" style={{ marginBottom: 8 }}>CPU 架构</div>
+                <div className="sub" style={{ marginBottom: 8 }}>CPU 架构（进程，旧客户端口径）</div>
                 <BarList items={platforms.arch.map((p) => ({ label: p.name, value: p.installs, hint: pct(p.share) }))} />
               </div>
+            </div>
+          </div>
+          <div className="grid-2" style={{ marginTop: 16 }}>
+            <div>
+              <div className="sub" style={{ marginBottom: 8 }}>硬件架构（原生检测，历史未上报记 unknown）</div>
+              <BarList
+                items={(platforms.hardware_arch ?? []).map((p) => ({ label: p.name, value: p.installs, hint: pct(p.share) }))}
+              />
+            </div>
+            <div>
+              <div className="sub" style={{ marginBottom: 8 }}>运行环境</div>
+              <BarList
+                items={(platforms.runtime ?? []).map((p) => ({ label: p.name, value: p.installs, hint: pct(p.share) }))}
+              />
+            </div>
+            <div>
+              <div className="sub" style={{ marginBottom: 8 }}>转译状态</div>
+              <BarList
+                items={(platforms.translation ?? []).map((p) => ({ label: p.name, value: p.installs, hint: pct(p.share) }))}
+              />
             </div>
           </div>
         </section>
