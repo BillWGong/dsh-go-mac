@@ -1,12 +1,12 @@
 // Skydive for Mac — settings/testing page and native host.
 //
 // Default off and opt-in per action: opening this page never captures a screen
-// or the microphone. Cloud realtime sessions are unavailable on this build
-// (no service authorization for a third-party macOS client), and the page says
-// so instead of offering a button that pretends to connect. The working macOS
-// pieces are real: permission flow, display/window selection, a single-frame
-// ScreenCaptureKit preview, a microphone level test, the native Live Island and
-// the click-through annotation overlay.
+// or the microphone. A real live session (ChatGPT sign-in, display video,
+// microphone audio, captions, AI guidance overlay) starts only when the person
+// presses "Start live session" in step 4. The working macOS pieces are real:
+// permission flow, display/window selection, a single-frame ScreenCaptureKit
+// preview, a microphone level test, the native Live Island and the
+// click-through annotation overlay.
 
 import 'dart:async';
 import 'dart:io';
@@ -15,6 +15,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../l10n/l10n.dart';
+import 'skydive_live_panel.dart';
 import 'skydive_mac.dart';
 
 String _t(String en, String zh) => AppLocale.isEnglish ? en : zh;
@@ -291,12 +292,6 @@ class _MacSkydivePageState extends ConsumerState<MacSkydivePage> {
     await _run(() async => _platform.clearAnnotations());
   }
 
-  Future<void> _startCloudSession() async {
-    // Reaches the native layer, which refuses: shown here only so the honest
-    // failure path is exercised instead of a fake success.
-    await _run(() => _platform.startSession());
-  }
-
   Future<void> _stopEverything([String? reason]) async {
     await _closePreview();
     await _platform.clearAnnotations().catchError((_) {});
@@ -353,8 +348,8 @@ class _MacSkydivePageState extends ConsumerState<MacSkydivePage> {
                 decoration: BoxDecoration(color: scheme.surfaceContainerHighest, borderRadius: BorderRadius.circular(12)),
                 child: Text(
                   _t(
-                    'Realtime cloud sessions are not wired into this macOS build yet: ChatGPT sign-in and the Skydive service handshake were verified in isolated testing, but the native H.264 screen/microphone media pipeline and session UI are still being built. Nothing here starts a fake session or borrows another client\'s identity. The local macOS pieces below are real and only run when you press a button. Nothing is sent to DSH Insights.',
-                    'Skydive 实时云端会话尚未在 macOS 接入：ChatGPT 登录与 Skydive 服务握手已在隔离测试中验证通过，但本机构建的 H.264 屏幕/麦克风实时媒体管线与会话界面尚未完成；这里不会伪造会话，也不会冒用其他客户端身份。下面的本地 macOS 能力是真实的，只在你按下按钮时运行；不会向 DSH Insights 发送任何屏幕、语音或标注内容。',
+                    'Skydive for Mac (experimental): sign in with your ChatGPT account, pick a display in step 2, then start a live session in step 4. Screen video and microphone audio go only to the Skydive service over WebRTC; AI captions and guidance overlays stay local. Nothing starts until you press a button, stopping releases every capture and overlay, and nothing is sent to DSH Insights.',
+                    'Skydive for Mac（实验功能）：使用 ChatGPT 账号登录，在第 2 步选择显示器，然后在第 4 步开始实时会话。屏幕画面与麦克风音频只通过 WebRTC 发送给 Skydive 服务；AI 字幕与视觉标注仅在本机显示。未按下按钮不会开始任何采集，停止即释放全部采集与标注层，不会向 DSH Insights 发送任何屏幕、语音或标注内容。',
                   ),
                   style: theme.textTheme.bodySmall,
                 ),
@@ -534,34 +529,7 @@ class _MacSkydivePageState extends ConsumerState<MacSkydivePage> {
               _section(
                 theme,
                 _t('4 · Realtime session', '4 · 实时会话'),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        FilledButton.icon(
-                          key: const ValueKey('skydive-start'),
-                          onPressed: _busy ? null : () => unawaited(_startCloudSession()),
-                          icon: const Icon(Icons.play_arrow_rounded, size: 16),
-                          label: Text(_t('Start live session (unavailable)', '开始实时会话（不可用）')),
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          _t('Disabled: no service authorization', '未开放：缺少服务授权'),
-                          style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      _t(
-                        'The entry stays visibly unavailable rather than simulating success. Voice input, annotations and screen capture never leave this Mac.',
-                        '该入口明确保持不可用，不模拟成功；语音、标注与屏幕画面都不会离开本机。',
-                      ),
-                      style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
-                    ),
-                  ],
-                ),
+                SkydiveLivePanel(platform: _platform, target: _target),
               ),
               if (_notice case final notice?)
                 Padding(

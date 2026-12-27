@@ -153,7 +153,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(fake.log, ['status']);
     expect(find.byKey(const ValueKey('skydive-start')), findsOneWidget);
-    expect(find.textContaining('不可用'), findsWidgets);
+    expect(find.textContaining('未按下按钮不会开始任何采集'), findsWidgets);
   });
 
   testWidgets('page buttons drive the platform and never show fake success', (tester) async {
@@ -180,10 +180,13 @@ void main() {
       240,
       scrollable: find.byType(Scrollable).last,
     );
-    await tester.tap(find.byKey(const ValueKey('skydive-start')));
-    await tester.pumpAndSettle();
-    expect(fake.log, contains('startSession'));
-    expect(find.textContaining('尚未接入 Skydive 实时媒体管线'), findsOneWidget);
+    await tester.runAsync(() async {
+      await tester.tap(find.byKey(const ValueKey('skydive-start')));
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+    });
+    await tester.pump();
+    expect(find.textContaining('请先使用 ChatGPT 登录'), findsOneWidget);
+    expect(fake.log, isNot(contains('startSession')));
   });
 }
 
