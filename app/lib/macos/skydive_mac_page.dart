@@ -94,6 +94,7 @@ class _MacSkydivePageState extends ConsumerState<MacSkydivePage> {
   String? _notice;
   String? _error;
   StreamSubscription<Map<Object?, Object?>>? _events;
+  final GlobalKey<SkydiveLivePanelState> _liveKey = GlobalKey<SkydiveLivePanelState>();
 
   late MacSkydivePlatform _platformInstance;
 
@@ -293,6 +294,7 @@ class _MacSkydivePageState extends ConsumerState<MacSkydivePage> {
   }
 
   Future<void> _stopEverything([String? reason]) async {
+    await _liveKey.currentState?.stop();
     await _closePreview();
     await _platform.clearAnnotations().catchError((_) {});
     if (_islandVisible) {
@@ -529,7 +531,7 @@ class _MacSkydivePageState extends ConsumerState<MacSkydivePage> {
               _section(
                 theme,
                 _t('4 · Realtime session', '4 · 实时会话'),
-                SkydiveLivePanel(platform: _platform, target: _target),
+                SkydiveLivePanel(key: _liveKey, platform: _platform, target: _target),
               ),
               if (_notice case final notice?)
                 Padding(

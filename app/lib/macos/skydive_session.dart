@@ -1036,15 +1036,37 @@ class SkydiveLiveSession extends ChangeNotifier {
 
   static http.Client _proxiedClient() {
     final hc = HttpClient();
-    hc.findProxy = (Uri uri) {
-      final env = Platform.environment;
-      final raw = env['https_proxy'] ?? env['HTTPS_PROXY'] ?? env['http_proxy'] ?? env['HTTP_PROXY'] ?? '';
-      if (raw.isEmpty) return 'DIRECT';
-      final hostPort = raw.replaceFirst(RegExp(r'^[a-zA-Z]+://'), '');
-      return 'PROXY $hostPort';
-    };
+    final proxy = _systemProxy();
+    hc.findProxy = (Uri uri) => proxy.isEmpty ? 'DIRECT' : 'PROXY $proxy';
     hc.connectionTimeout = const Duration(seconds: 20);
     return IOClient(hc);
+  }
+
+  /// Proxy for Skydive HTTP: shell environment first, then the macOS system
+  /// proxy settings — apps opened from Finder do not inherit shell variables.
+  static String _systemProxy() {
+    final env = Platform.environment;
+    final raw = env['https_proxy'] ?? env['HTTPS_PROXY'] ?? env['http_proxy'] ?? env['HTTP_PROXY'] ?? '';
+    if (raw.isNotEmpty) return raw.replaceFirst(RegExp(r'^[a-zA-Z]+://'), '');
+    if (!Platform.isMacOS) return '';
+    try {
+      final result = Process.runSync('scutil', const <String>['--proxy']);
+      final out = result.stdout is String ? result.stdout as String : '';
+      String? field(String key) => RegExp('^\\s*$key\\s*:\\s*(\\S+)\\s*\$', multiLine: true).firstMatch(out)?.group(1);
+      if (field('HTTPSEnable') == '1') {
+        final host = field('HTTPSProxy');
+        final port = field('HTTPSPort');
+        if (host != null && host.isNotEmpty && port != null) return '$host:$port';
+      }
+      if (field('HTTPEnable') == '1') {
+        final host = field('HTTPProxy');
+        final port = field('HTTPPort');
+        if (host != null && host.isNotEmpty && port != null) return '$host:$port';
+      }
+    } on Object {
+      // Unreadable system proxy falls through to a direct connection.
+    }
+    return '';
   }
 
   static String _hexId([int bytes = 16]) {

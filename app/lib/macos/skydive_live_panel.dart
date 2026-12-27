@@ -15,10 +15,10 @@ class SkydiveLivePanel extends StatefulWidget {
   final MacCaptureTarget? target;
 
   @override
-  State<SkydiveLivePanel> createState() => _SkydiveLivePanelState();
+  State<SkydiveLivePanel> createState() => SkydiveLivePanelState();
 }
 
-class _SkydiveLivePanelState extends State<SkydiveLivePanel> {
+class SkydiveLivePanelState extends State<SkydiveLivePanel> {
   late final SkydiveLiveSession _session;
   final TextEditingController _text = TextEditingController();
 
@@ -45,6 +45,9 @@ class _SkydiveLivePanelState extends State<SkydiveLivePanel> {
 
   bool get _busy => _session.phase == SkydiveLivePhase.signingIn || _session.phase == SkydiveLivePhase.connecting;
   bool get _live => _session.phase == SkydiveLivePhase.connected;
+
+  /// Stops the live session from the page-level "stop all" control.
+  Future<void> stop() => _session.stop(notice: _t('Stopped; screen, microphone and overlays were released.', '已停止，屏幕、麦克风与标注层均已释放。'));
 
   Future<void> _start() async {
     await _session.start(target: widget.target);
