@@ -12,10 +12,10 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'support.dart';
 
-const _api = 'https://api.github.com/repos/ccch1mneyyy/dsh-go/releases/latest';
+const _api = 'https://api.github.com/repos/BillWGong/dsh-go-mac/releases/latest';
 const _apk = 'dsh-go-0.9.0-arm64.apk';
-const _githubApk = 'https://github.com/ccch1mneyyy/dsh-go/releases/download/v0.9.0/$_apk';
-const _manifest = 'https://github.com/ccch1mneyyy/dsh-go/releases/latest/download/update.json';
+const _githubApk = 'https://github.com/BillWGong/dsh-go-mac/releases/download/v0.9.0/$_apk';
+const _manifest = 'https://github.com/BillWGong/dsh-go-mac/releases/latest/download/update.json';
 const _dlFeed = 'https://dl.chimneys.ai/update.json';
 const _dlApk = 'https://dl.chimneys.ai/download/0.9.0/$_apk';
 const _mirror = 'https://dl.example.com';
@@ -46,12 +46,18 @@ void main() {
       expect([for (final e in endpoints) e.url.host], isNot(contains('go.chimneys.ai')));
     });
 
-    test('the shipped configuration (no token in tests) is the same', () {
+    test('the shipped configuration uses the DSH Go Mac mirror first', () {
       final shipped = defaultUpdateSources();
       expect(shipped.channel, isNull);
-      expect(shipped.feed.toString(), _dlFeed);
-      expect(shipped.metadataEndpoints().map((e) => e.id), sources.metadataEndpoints().map((e) => e.id));
-      expect(shipped.mirrors.map((m) => m.id), sources.mirrors.map((m) => m.id));
+      expect(shipped.feed.toString(), macUpdateFeedUrl);
+      expect(shipped.mirrors.map((m) => m.id), ['dshgo', 'github', 'ghfast', 'gh-proxy']);
+      expect(shipped.metadataEndpoints().map((e) => e.id), [
+        'feed',
+        'manifest:github',
+        'api',
+        'manifest:ghfast',
+        'manifest:gh-proxy',
+      ]);
     });
 
     test('preference cannot move an accelerator ahead of official sources', () {

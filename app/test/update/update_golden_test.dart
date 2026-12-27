@@ -172,6 +172,7 @@ void main() {
     },
   );
 
+
   goldenBoth(
     'update_sheet_downloading',
     () => const _AboutPage(),
@@ -227,6 +228,7 @@ void main() {
       expect(update.calls, ['check', 'startDownload', 'cancelDownload']);
       expect(find.text('立即更新'), findsOneWidget);
     });
+
 
     testWidgets('跳过这个版本 records the skip and closes the sheet', (tester) async {
       final update = await pump(tester, FakeUpdate(_offer()));
@@ -417,4 +419,3 @@ void main() {
     });
   });
 }
-
