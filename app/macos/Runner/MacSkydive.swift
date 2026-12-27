@@ -554,7 +554,7 @@ private final class LiveIslandPanel: NSPanel {
 
   func update(status: String, scope: String, microphone: String, paused: Bool) {
     titleLabel.stringValue = "Skydive · \(status)"
-    detailLabel.stringValue = "\(scope) · \(microphone) · 云端会话不可用"
+    detailLabel.stringValue = "\(scope) · \(microphone)"
     pauseButton.title = paused ? "恢复" : "暂停"
   }
 
@@ -664,6 +664,26 @@ private final class AnnotationView: NSView {
           .backgroundColor: NSColor.black.withAlphaComponent(0.65),
         ]
         (text as NSString).draw(at: NSPoint(x: rect.minX, y: rect.minY), withAttributes: attrs)
+      case "polyline":
+        let points = item["points"] as? [[NSNumber]] ?? []
+        guard points.count >= 2 else { break }
+        let path = CGMutablePath()
+        for (index, pair) in points.enumerated() {
+          guard pair.count >= 2 else { continue }
+          let px = CGFloat(pair[0].doubleValue) * bounds.width
+          let py = bounds.height - CGFloat(pair[1].doubleValue) * bounds.height
+          if index == 0 { path.move(to: CGPoint(x: px, y: py)) } else { path.addLine(to: CGPoint(x: px, y: py)) }
+        }
+        ctx.setLineCap(.round)
+        ctx.setLineJoin(.round)
+        ctx.setLineWidth(6)
+        ctx.setStrokeColor(stroke)
+        ctx.addPath(path)
+        ctx.strokePath()
+        ctx.setLineWidth(3.5)
+        ctx.setStrokeColor(accent)
+        ctx.addPath(path)
+        ctx.strokePath()
       default:
         let path = CGPath(roundedRect: rect, cornerWidth: 10, cornerHeight: 10, transform: nil)
         ctx.setLineWidth(4)

@@ -1,13 +1,13 @@
 // Skydive for Mac — platform abstraction over the native macOS layer
-// (`Skydive/MacSkydive.swift`, channel `dsh/phone/skydive`).
+// (`MacSkydive.swift`, channel `dsh/phone/skydive`).
 //
 // Everything here is explicit user action: nothing captures the screen or the
 // microphone until a person presses a button, nothing is recorded to disk except
 // a temporary preview frame that is deleted when closed, and nothing is sent to
-// DSH Insights. A cloud Skydive session is not offered: upstream's realtime
-// service has no usable authorization for a third-party macOS client, so
-// [MacSkydivePlatform.startSession] surfaces the native `skydive_service_unavailable`
-// error instead of pretending to connect.
+// DSH Insights. Live sessions are driven from Dart (`skydive_session.dart`):
+// screen video, microphone audio and the `skydive_v1` DataChannel go through
+// flutter_webrtc, while this channel provides permissions, capture targets,
+// the native Live Island and the click-through annotation overlay.
 
 import 'dart:async';
 
@@ -119,23 +119,45 @@ class MacCaptureSnapshot {
 class MacAnnotationItem {
   const MacAnnotationItem.rect({required this.x, required this.y, required this.w, required this.h})
     : kind = 'rect',
-      text = '';
+      text = '',
+      points = const [];
   const MacAnnotationItem.circle({required this.x, required this.y, required this.w, required this.h})
     : kind = 'circle',
-      text = '';
+      text = '',
+      points = const [];
   const MacAnnotationItem.arrow({required this.x, required this.y, required this.w, required this.h})
     : kind = 'arrow',
-      text = '';
+      text = '',
+      points = const [];
   const MacAnnotationItem.text({required this.x, required this.y, required this.text})
     : kind = 'text',
       w = 0,
-      h = 0;
+      h = 0,
+      points = const [];
+  const MacAnnotationItem.polyline({required this.points})
+    : kind = 'polyline',
+      x = 0,
+      y = 0,
+      w = 0,
+      h = 0,
+      text = '';
 
   final String kind;
   final double x, y, w, h;
   final String text;
 
-  Map<String, Object?> toMap() => {'kind': kind, 'x': x, 'y': y, 'w': w, 'h': h, 'text': text};
+  /// Normalized `[x, y]` pairs for freehand strokes (`polyline`).
+  final List<List<double>> points;
+
+  Map<String, Object?> toMap() => {
+    'kind': kind,
+    'x': x,
+    'y': y,
+    'w': w,
+    'h': h,
+    'text': text,
+    if (points.isNotEmpty) 'points': points,
+  };
 }
 
 class MacCaptureTargets {
@@ -238,8 +260,9 @@ class MacSkydivePlatform {
     await _call('clearAnnotations');
   }
 
-  /// A real live Skydive session. The native layer refuses because there is no
-  /// service authorization for a third-party macOS client; never faked here.
+  /// Legacy native entry point. Live media is owned by the Dart
+  /// `SkydiveLiveSession` (flutter_webrtc); the native layer keeps refusing
+  /// this call so nothing can fake a session in Swift.
   Future<void> startSession() async {
     await _call('startSession');
   }

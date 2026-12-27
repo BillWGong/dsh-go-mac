@@ -231,7 +231,18 @@ class _SkydiveLivePanelState extends State<SkydiveLivePanel> {
         if (s.annotationsVisible)
           Padding(
             padding: const EdgeInsets.only(top: 4),
-            child: Text(_t('AI guidance overlay shown (${s.annotationCount})', '已显示 AI 视觉标注（${s.annotationCount}）'), style: theme.textTheme.bodySmall),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(_t('AI guidance overlay shown (${s.annotationCount})', '已显示 AI 视觉标注（${s.annotationCount}）'), style: theme.textTheme.bodySmall),
+                ),
+                TextButton(
+                  key: const ValueKey('skydive-live-clear-annotations'),
+                  onPressed: () => unawaited(s.clearAnnotations()),
+                  child: Text(_t('Clear guidance', '清除标注')),
+                ),
+              ],
+            ),
           ),
       ],
     );
