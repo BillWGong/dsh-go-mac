@@ -50,7 +50,7 @@
 
 **下载**：[自建镜像（推荐）](https://dshgomac.lz-s.cn/download/2.1.1/dsh-go-mac-2.1.1-macos-arm64.dmg?v=dfc42d65) · [GitHub Releases](https://github.com/BillWGong/dsh-go-mac/releases) · 校验值见 `SHA256SUMS` / `update.json`。未签名构建首次打开被 Gatekeeper 拦时右键「打开」或执行 `xattr -dr com.apple.quarantine "/Applications/DSH Go Mac.app"`。
 
-**已知限制**：真实增量更新（Sparkle 2）需要 Developer ID 签名与公证，当前项目为 ad-hoc 签名且无签名证书，本版继续使用 SHA-256 校验的完整 DMG + 自建更新清单；上游 2.1.x 的 Agent Hive/蜂巢依赖新版 `agent-host` 运行时协议，当前内置 DSH 0.3.0-rc.1 不含该协议，因此未添加占位入口，留待运行时同步后移植。完整说明见 [CHANGELOG](docs/changelog.md)。
+**已知限制**：真实增量更新（Sparkle 2）需要 Developer ID 签名与公证，当前项目为 ad-hoc 签名且无签名证书，本版继续使用 SHA-256 校验的完整 DMG + 自建更新清单；内置运行时已升级到 `macos-r9`（DSH `0.3.0-rc.2` + bridge `0.5.0`），本机 Agent Hub / 蜂巢 / ACP 协议已启用，外部 Agent 后端需要本机安装对应 CLI，真实模型推理未在测试中验证；Insights 默认关闭，需在设置中明确开启。完整说明见 [CHANGELOG](docs/changelog.md)。
 
 ---
 
@@ -172,7 +172,7 @@ DSH Go Mac
 
 **SSH 主机保存失败？** 远程密钥使用 0600 文件存储（ad-hoc 签名没有 Keychain entitlement），路径在 `~/Library/Application Support/io.github.billwgong.dshgomac/remote-secrets.json`。
 
-**删除对话入口不见了？** 需要内置运行时 `macos-r8`。老用户在 `设置 › 本机引擎` 重新安装一次运行时（可保留对话）；官方模式不支持删除。
+**删除对话入口不见了？** 需要内置运行时 `macos-r9`。老用户在 `设置 › 本机引擎` 重新安装一次运行时（可保留对话）；官方模式不支持删除。
 
 **视频壁纸为什么不动？** 原生视频纹理尚未移植到 macOS，显示首帧；图片壁纸和动态帧壁纸正常。
 
