@@ -768,6 +768,17 @@ class MacRuntimeBridge implements RuntimeBridge {
         _starting = false;
         throw PlatformException(code: 'not_installed', message: 'runtime is not installed');
       }
+      // 随 App 带来的运行时比已装的新（如 macos-r8 → macos-r9）：先升级再启动。
+      // install() 会保留 home（对话、插件、设置），旧运行时留作备份，失败自动回滚。
+      final outdated = _bundledVersion != null && _installedVersion != _bundledVersion;
+      if (outdated) {
+        _starting = false;
+        if (!attempt.isCompleted) attempt.complete();
+        if (identical(_startAttempt, attempt)) _startAttempt = null;
+        _log('[dsh-go] upgrading runtime $_installedVersion -> $_bundledVersion');
+        await install();
+        return await start(env: env, phoneStorage: phoneStorage, mode: mode, visualReplies: visualReplies);
+      }
       if (mode != null) _mode = mode;
       _phase = RuntimePhase.starting;
       _error = null;
@@ -2025,7 +2036,28 @@ String macLaunchOverlay(String runtimeDir, {String? cuaHelper}) {
 - insert:
     - id: dsh-go-bridge
       name: $runtimeDir/bridge/lib/index.js
-$extra''';
+      config:
+        appExecHosts: true
+$extra${_bridgeSharedRows(runtimeDir)}''';
+}
+
+/// bridge bundle 的 cordis.patch.yml 里 `# --- shared rows ---` 之后的条目（伙伴预设等），
+/// 与上游 rtbuild.py 的 bridge_shared_rows() 一致：bridge 以路径加载时不走 profile 的
+/// bundle patch，只能由 overlay 带上。文件缺失（旧运行时/测试夹具）时返回空串。
+String _bridgeSharedRows(String runtimeDir) {
+  try {
+    final source = File('$runtimeDir/bridge/cordis.patch.yml');
+    if (!source.existsSync()) return '';
+    final text = source.readAsStringSync();
+    const marker = '    # --- shared rows ---\n';
+    final index = text.indexOf(marker);
+    if (index < 0) return '';
+    return text
+        .substring(index + marker.length)
+        .replaceAll('name: dsh-go-bridge/companion/full-context', 'name: $runtimeDir/bridge/lib/companion/full-context.js');
+  } catch (_) {
+    return '';
+  }
 }
 
 /// 安全模式 overlay：不加载插件管理。

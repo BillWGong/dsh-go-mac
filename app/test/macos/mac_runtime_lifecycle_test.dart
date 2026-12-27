@@ -511,4 +511,58 @@ void main() {
       expect((await bridge.status()).phase, RuntimePhase.notInstalled);
     });
   });
+
+  group('R4 runtime upgrade', () {
+    test('start upgrades an older installed runtime in place and keeps home', () async {
+      final support = await _support();
+      await _writeInstalled(support, skills: {'keep-skill'});
+      await File(
+        '${support.path}/runtime-state.json',
+      ).writeAsString(jsonEncode({'installedVersion': 'test-r0', 'managedSkillGeneration': 0}));
+
+      final pkgRoot = await _support();
+      final pkg = Directory('${pkgRoot.path}/pkg/runtime');
+      final node = File('${pkg.path}/node/bin/node');
+      await node.parent.create(recursive: true);
+      await node.writeAsString('''#!/bin/sh
+port=""
+while [ \$# -gt 0 ]; do
+  if [ "\$1" = "--port" ]; then port="\$2"; shift 2; else shift; fi
+done
+printf 'dsh web: http://127.0.0.1:%s/?token=upgrade-token\\n' "\$port"
+exec /usr/bin/nc -k -l 127.0.0.1 "\$port" >/dev/null 2>&1
+''');
+      await Process.run('/bin/chmod', ['+x', node.path]);
+      final readme = File('${pkg.path}/home/.dsh/README.md');
+      await readme.parent.create(recursive: true);
+      await readme.writeAsString('new runtime\n');
+      final archive = File('${pkgRoot.path}/runtime.tar.gz');
+      final tar = await Process.run('/usr/bin/tar', ['-czf', archive.path, '-C', '${pkgRoot.path}/pkg', 'runtime']);
+      expect(tar.exitCode, 0);
+      final manifest = await _manifestFor(archive);
+
+      final home = await Directory.systemTemp.createTemp('dsh-test-home-');
+      addTearDown(() => home.delete(recursive: true));
+      final bridge = MacRuntimeBridge(
+        appSupportPath: support.path,
+        manifestOverride: manifest,
+        archiveFileOverride: archive,
+        userHomeOverride: home.path,
+      );
+      expect((await bridge.status()).installedVersion, 'test-r0');
+
+      await bridge.start();
+      final deadline = DateTime.now().add(const Duration(seconds: 6));
+      while (DateTime.now().isBefore(deadline) && (await bridge.status()).phase != RuntimePhase.running) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      final status = await bridge.status();
+      expect(status.installedVersion, 'test-r1');
+      expect(status.phase, RuntimePhase.running);
+      // 升级保留旧的 home：对话、插件与设置不丢。
+      expect(await File('${support.path}/runtime/home/.dsh/skills/keep-skill/SKILL.md').exists(), isTrue);
+      expect(await bridge.logs().then((lines) => lines.any((l) => l.contains('upgrading runtime test-r0 -> test-r1'))), isTrue);
+      await bridge.stop();
+    });
+  });
 }

@@ -31,7 +31,7 @@ abstract final class AppInfo {
   static const upstreamVersion = '2.3.3';
 
   /// DSH version bundled by assets/runtime-macos (keep in sync with its manifest).
-  static const bundledEngineVersion = '0.3.0-rc.1';
+  static const bundledEngineVersion = '0.3.0-rc.2';
 
   /// 这是 macOS 移植版：手机专属入口（手机操控、实时活动等）不显示。
   static const isMacPort = true;

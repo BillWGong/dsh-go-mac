@@ -23,9 +23,11 @@ WORK="$HERE/.work/macos"
 OUT="${OUT:-$ROOT/app/assets/runtime-macos}"
 STAGE="$WORK/stage"
 
-DSH_VERSION="${DSH_VERSION:-0.3.0-rc.1}"
+DSH_VERSION="${DSH_VERSION:-0.3.0-rc.2}"
 NODE_VERSION="${NODE_VERSION:-24.22.3}"
 PNPM_VERSION="${PNPM_VERSION:-11.28.5}"
+# 运行时内容（DSH 版本、bridge、依赖树）变了就必须换标识，不能复用旧的 macos-r8。
+RUNTIME_VERSION="${RUNTIME_VERSION:-macos-r9}"
 
 clean=0
 for arg in "$@"; do
@@ -78,9 +80,10 @@ fi
 # ---------------------------------------------------------------------------
 # 2. DSH 依赖树（npm ci，锁文件固定在 runtime/locks/）
 
-DSH_DIR="$CACHE/dsh"
+DSH_DIR="$CACHE/dsh-$DSH_VERSION"
 lock_dir="$HERE/locks/dsh-$DSH_VERSION-macos"
 [[ -d "$lock_dir" ]] || lock_dir="$HERE/locks/dsh-$DSH_VERSION"
+[[ -d "$lock_dir" ]] || { echo "缺少 DSH ${DSH_VERSION} 的锁文件：$lock_dir" >&2; exit 1; }
 if [[ ! -d "$DSH_DIR/node_modules/@deepseek-ai/dsh" ]]; then
   say "安装 DSH ${DSH_VERSION}（npm ci）"
   rm -rf "$DSH_DIR"
@@ -88,6 +91,8 @@ if [[ ! -d "$DSH_DIR/node_modules/@deepseek-ai/dsh" ]]; then
   cp "$lock_dir/package.json" "$lock_dir/package-lock.json" "$DSH_DIR/"
   (cd "$DSH_DIR" && HOME="$CACHE/home" "$NODE_DIR/bin/npm" ci --no-audit --no-fund --loglevel=error)
 fi
+installed_dsh="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$DSH_DIR/node_modules/@deepseek-ai/dsh/package.json")"
+[[ "$installed_dsh" == "$DSH_VERSION" ]] || { echo "DSH 版本不符：$installed_dsh != $DSH_VERSION" >&2; exit 1; }
 
 # ---------------------------------------------------------------------------
 # 3. pnpm（插件安装用）
@@ -106,7 +111,15 @@ rm -rf "$STAGE"
 mkdir -p "$STAGE/runtime"
 cp -R "$NODE_DIR" "$STAGE/runtime/node"
 cp -R "$DSH_DIR" "$STAGE/runtime/dsh"
-cp -R "$HERE/bridge/dsh-go-bridge" "$STAGE/runtime/bridge"
+# bridge 的 PDF 文本提取依赖（pdfjs-dist）有自己的锁文件；按上游 bridge_dependencies.py
+# 只装并拷贝运行时实际用到的子集（含许可证）。
+say "安装 bridge 与锁定依赖"
+bridge_prefix="$WORK/bridge-prefix"
+rm -rf "$bridge_prefix" "$STAGE/runtime/bridge"
+mkdir -p "$bridge_prefix"
+cp "$HERE/bridge/dsh-go-bridge/package.json" "$HERE/bridge/dsh-go-bridge/package-lock.json" "$bridge_prefix/"
+(cd "$bridge_prefix" && HOME="$CACHE/home" "$NODE_DIR/bin/npm" ci --ignore-scripts --omit=optional --no-audit --no-fund --loglevel=error)
+python3 -I "$HERE/lib/bridge_dependencies.py" --prefix "$bridge_prefix" --out "$STAGE/runtime/bridge"
 mkdir -p "$STAGE/runtime/etc/dsh-app" "$STAGE/runtime/home/.dsh" "$STAGE/runtime/tmp"
 chmod 700 "$STAGE/runtime/home" "$STAGE/runtime/home/.dsh"
 
@@ -118,7 +131,7 @@ python3 -I "$HERE/lib/rtbuild.py" patch-dsh \
 
 cat >"$STAGE/runtime/etc/dsh-app/runtime.json" <<EOF
 {
-  "runtimeVersion": "macos-r8",
+  "runtimeVersion": "$RUNTIME_VERSION",
   "platform": "darwin-arm64",
   "dshVersion": "$DSH_VERSION",
   "nodeVersion": "$NODE_VERSION",
@@ -141,11 +154,11 @@ unpacked=$(du -sk "$STAGE/runtime" | cut -f1)
 # 5. manifest.json
 
 say "写 manifest"
-python3 - "$OUT" "$archive" "$bytes" "$sha" "$((unpacked * 1024))" "$DSH_VERSION" "$NODE_VERSION" <<'PY'
+python3 - "$OUT" "$archive" "$bytes" "$sha" "$((unpacked * 1024))" "$DSH_VERSION" "$NODE_VERSION" "$RUNTIME_VERSION" <<'PY'
 import json, os, sys
-out, archive, size, sha, unpacked, dsh, node = sys.argv[1:8]
+out, archive, size, sha, unpacked, dsh, node, runtime_version = sys.argv[1:9]
 manifest = {
-    "runtimeVersion": "macos-r8",
+    "runtimeVersion": runtime_version,
     "abi": "arm64",
     "platform": "darwin-arm64",
     "archive": f"assets/runtime-macos/{archive}",
@@ -178,11 +191,11 @@ print(json.dumps({k: manifest[k] for k in ("runtimeVersion", "archiveBytes", "ds
 PY
 
 say "校验 manifest"
-python3 - "$OUT/manifest.json" "$DSH_VERSION" <<'PY'
+python3 - "$OUT/manifest.json" "$DSH_VERSION" "$RUNTIME_VERSION" <<'PY'
 import json, os, sys
-path, expected = sys.argv[1:3]
+path, expected, runtime_version = sys.argv[1:4]
 manifest = json.load(open(path))
-assert manifest["runtimeVersion"] == "macos-r8", manifest["runtimeVersion"]
+assert manifest["runtimeVersion"] == runtime_version, (manifest["runtimeVersion"], runtime_version)
 assert manifest["dshVersion"] == expected, (manifest["dshVersion"], expected)
 archive = os.path.join(os.path.dirname(path), os.path.basename(manifest["archive"]))
 assert os.path.isfile(archive), archive
