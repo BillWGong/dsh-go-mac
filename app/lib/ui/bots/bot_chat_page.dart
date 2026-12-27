@@ -12,6 +12,7 @@ import '../../l10n/l10n.dart';
 import '../../state/bot_draft_quote.dart';
 import '../../state/bots_state.dart';
 import '../../state/connection_state.dart';
+import '../../state/settings_state.dart';
 import '../chat/composer.dart';
 import '../chat/dsh_ui/dsh_ui.dart';
 import '../chat/model_sheet.dart';
@@ -236,6 +237,7 @@ class _BotChatPageState extends ConsumerState<BotChatPage> {
           onDismiss: () => ref.read(botChatProvider(widget.botId).notifier).dismissError(),
         ),
         Composer(
+          hardwareEnterSends: ref.watch(settingsProvider.select((s) => s.hardwareEnterSends)),
           controller: _input,
           focusNode: _focus,
           connected: api != null && !readOnly,

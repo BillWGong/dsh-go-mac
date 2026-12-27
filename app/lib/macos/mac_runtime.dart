@@ -98,6 +98,8 @@ class MacRuntimeBridge implements RuntimeBridge {
 
   final StreamController<RuntimeEvent> _events = StreamController<RuntimeEvent>.broadcast();
   final List<String> _logs = <String>[];
+  final List<RuntimeLogEntry> _logEntries = <RuntimeLogEntry>[];
+  int _logSeq = 0;
 
   Directory? _support;
   Map<String, Object?>? _manifest;
@@ -325,7 +327,11 @@ class MacRuntimeBridge implements RuntimeBridge {
     final safe = _safeLogLine(line);
     _logs.add(safe);
     if (_logs.length > _maxLogLines) _logs.removeRange(0, _logs.length - _maxLogLines);
-    _emit(RuntimeLogEvent(safe, stream));
+    // 与原生通道同一套增量日志协议：每条日志带递增 seq，快照与实时批次不丢不重。
+    final entry = RuntimeLogEntry(++_logSeq, safe, stream);
+    _logEntries.add(entry);
+    if (_logEntries.length > _maxLogLines) _logEntries.removeRange(0, _logEntries.length - _maxLogLines);
+    _emit(RuntimeLogsEvent(<RuntimeLogEntry>[entry]));
   }
 
   void _progress(String step, int done, int total) => _emit(RuntimeProgressEvent(step: step, done: done, total: total));
@@ -1333,6 +1339,14 @@ whenToUse: 用户在 DSH Go Mac 上遇到连接、引擎、手机连接或更新
   Future<List<String>> logs({int lines = 500}) async {
     if (_logs.length <= lines) return List<String>.of(_logs);
     return _logs.sublist(_logs.length - lines);
+  }
+
+  @override
+  Future<RuntimeLogSnapshot> logSnapshot({int lines = 300}) async {
+    final entries = _logEntries.length <= lines
+        ? List<RuntimeLogEntry>.of(_logEntries)
+        : _logEntries.sublist(_logEntries.length - lines);
+    return RuntimeLogSnapshot(entries, _logSeq);
   }
 
   // macOS 没有移动端那套后台保活 / 提醒权限 / 重开 App：给出明确的“不支持”，

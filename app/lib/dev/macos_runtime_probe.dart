@@ -27,9 +27,11 @@ Future<void> main() async {
         if (total > 0 && (done == total || done % (192 * 1024 * 1024 ~/ 8) < 65536)) {
           print('[progress] $step ${(done / total * 100).toStringAsFixed(0)}%');
         }
-      case RuntimeLogEvent(:final line, :final stream):
-        if (stream == 'stderr' || line.contains('dsh web:') || line.contains('[dsh-go]')) {
-          print('[log:$stream] $line');
+      case RuntimeLogsEvent(:final entries):
+        for (final entry in entries) {
+          if (entry.stream == 'stderr' || entry.line.contains('dsh web:') || entry.line.contains('[dsh-go]')) {
+            print('[log:${entry.stream}] ${entry.line}');
+          }
         }
       case RuntimeNoticeEvent(:final text):
         print('[notice] $text');

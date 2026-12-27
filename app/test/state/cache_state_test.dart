@@ -92,9 +92,11 @@ void main() {
   late ProviderContainer container;
   late _Client a;
   late _Client b;
-  setUp(() {
+  setUp(() async {
     a = _Client(FakePluginCarrier());
     b = _Client(FakePluginCarrier());
+    // As the App's connection does when it is made: the panels follow the link.
+    await Future.wait([a.mux.ready(), b.mux.ready()]);
     container = ProviderContainer(
       overrides: [
         activeHostProvider.overrideWith(_Active.new),
@@ -282,6 +284,61 @@ void main() {
     a.controls.add(const SessionControlProjection('s', 'agentTeam', {'failure': 'stale'}, 9));
     await _tick();
     expect(container.read(p).requireValue!.failure, 'new');
+  });
+
+  test('retired slash refresh cannot replace the new-chat catalog', () async {
+    switchTo(a, 'slash-refresh-owner');
+    final old = Completer<Object?>();
+    var calls = 0;
+    a.fake.handlers['commands/list'] = (_) => ++calls == 1
+        ? old.future
+        : [
+            {'name': 'current', 'description': 'after reconnect'},
+          ];
+    final session = hostCommandsProvider('commands-session');
+    container.listen(session, (_, _) {});
+    await _tick();
+    expect(calls, 1);
+
+    a.hosts.add(const HostReadyEvent('reconnected', '/root'));
+    await _tick();
+    expect((await container.read(session.future)).single.name, 'current');
+    expect(calls, 2);
+    old.complete([
+      {'name': 'retired', 'description': 'before reconnect'},
+    ]);
+    await _tick();
+    expect(container.read(session).requireValue.single.name, 'current');
+
+    final newChat = hostCommandsProvider(null);
+    container.listen(newChat, (_, _) {});
+    expect((await container.read(newChat.future)).single.name, 'current');
+  });
+
+  test('retired slash client cannot replace the same-host new-chat catalog', () async {
+    switchTo(a, 'slash-client-owner');
+    final old = Completer<Object?>();
+    a.fake.handlers['commands/list'] = (_) => old.future;
+    b.fake.handlers['commands/list'] = (_) => [
+      {'name': 'replacement', 'description': 'new connection'},
+    ];
+    final session = hostCommandsProvider('commands-session');
+    container.listen(session, (_, _) {});
+    await _tick();
+    expect(a.fake.argsOf('commands/list'), hasLength(1));
+
+    switchTo(b, 'slash-client-owner');
+    expect((await container.read(session.future)).single.name, 'replacement');
+    expect(b.fake.argsOf('commands/list'), hasLength(1));
+    old.complete([
+      {'name': 'disconnected', 'description': 'old connection'},
+    ]);
+    await _tick();
+    expect(container.read(session).requireValue.single.name, 'replacement');
+
+    final newChat = hostCommandsProvider(null);
+    container.listen(newChat, (_, _) {});
+    expect((await container.read(newChat.future)).single.name, 'replacement');
   });
 
   test('slash cache stays with its host and is empty while disconnected', () async {

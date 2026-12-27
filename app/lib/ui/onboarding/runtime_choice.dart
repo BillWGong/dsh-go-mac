@@ -9,7 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
-import '../../macos/macos_support.dart';
+import '../../macos/window_chrome.dart';
 import '../../macos/official_dsh.dart';
 import '../../performance/performance_state.dart';
 import '../../runtime/local_footprint.dart';
@@ -78,7 +78,7 @@ class _RuntimeChoiceViewState extends ConsumerState<RuntimeChoiceView> {
   @override
   void initState() {
     super.initState();
-    if (isMacDesktop) {
+    if (macDesktopUi) {
       unawaited(findOfficialDsh().then((found) {
         if (mounted) setState(() => _official = found);
       }));

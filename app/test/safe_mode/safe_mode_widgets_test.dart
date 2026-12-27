@@ -31,10 +31,11 @@ void main() {
   late RecordingRuntime runtime;
 
   List<Override> overrides(RuntimeStatus status) {
-    runtime = RecordingRuntime(LocalRuntimeState(loaded: true, status: status, logs: sampleLogs));
+    runtime = RecordingRuntime(LocalRuntimeState(loaded: true, status: status));
     return [
       runtimeBridgeProvider.overrideWithValue(bridge),
       localRuntimeProvider.overrideWith(() => runtime),
+      localRuntimeLogsProvider.overrideWithBuild((ref, notifier) => sampleLogs),
       settingsProvider.overrideWith(() => FakeSettings(const AppSettings(loaded: true))),
     ];
   }
@@ -72,6 +73,27 @@ void main() {
     await tester.pumpAndSettle();
     expect(bridge.calls, contains('restoreLastKnownGood'));
     expect(runtime.starts, ['normal']);
+  });
+
+  testWidgets('failure card: disabling third-party plugins confirms, disables, and restarts normally', (tester) async {
+    bridge = FakeBridge(thirdParty: const ['dshmarket', 'dsh-plugin-save-token']);
+    await pump(tester, page(const EngineFailureCard()), failedStatus());
+    expect(find.widgetWithText(OutlinedButton, '停用第三方插件'), findsOneWidget);
+
+    await tester.tap(find.text('停用第三方插件'));
+    await tester.pumpAndSettle();
+    expect(find.text('停用第三方插件并正常重启？'), findsOneWidget);
+    expect(find.textContaining('dshmarket、dsh-plugin-save-token'), findsOneWidget);
+    await tester.tap(find.text('停用并重启'));
+    await tester.pumpAndSettle();
+    expect(bridge.calls, contains('disableThirdPartyPlugins'));
+    expect(runtime.starts, ['normal']);
+  });
+
+  testWidgets('safe-mode card: offers disable third-party plugins when enabled', (tester) async {
+    bridge = FakeBridge(thirdParty: const ['dshmarket']);
+    await pump(tester, page(const SafeModeCard()), safeStatus());
+    expect(find.widgetWithText(OutlinedButton, '停用第三方插件'), findsOneWidget);
   });
 
   testWidgets('failure card: entering safe mode offers to move home-level files aside', (tester) async {

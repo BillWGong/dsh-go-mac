@@ -45,7 +45,7 @@ void main() {
   });
 
   group('list', () {
-    testWidgets('DeepSeek first, then each provider with its state, then 添加渠道', (tester) async {
+    testWidgets('defaults first, then DeepSeek and each provider with its state, then 添加渠道', (tester) async {
       await _pump(tester, const ProvidersPage(), providerOverrides(sampleBackend(), account: signedInAccount));
       expect(find.text('4 个渠道 · 2 个可用'), findsOneWidget);
       expect(find.textContaining('新渠道的模型'), findsNothing);
@@ -59,7 +59,7 @@ void main() {
         for (final row in tester.widgetList<ListPageRow>(find.byType(ListPageRow)))
           row.title ?? row.spot?.title(appL10n),
       ];
-      expect(titles, ['DeepSeek', 'My Gateway', 'Claude 中转', '家里的 vLLM', '添加渠道']);
+      expect(titles, [appL10n.viewModelSelect, 'DeepSeek', 'My Gateway', 'Claude 中转', '家里的 vLLM', '添加渠道']);
 
       await tester.tap(find.text('Claude 中转'));
       await settle(tester);
@@ -98,8 +98,14 @@ void main() {
       expect(find.text('没有连上引擎'), findsOneWidget);
       expect(find.text('DeepSeek'), findsWidgets, reason: 'the app-side DeepSeek row still shows');
 
-      await _pump(tester, const ProvidersPage(), providerOverrides(FakeProviderBackend(supported: false)));
-      expect(find.text('这台主机不支持自定义渠道'), findsOneWidget);
+      final missing = FakeProviderBackend(supported: false);
+      await _pump(tester, const ProvidersPage(), providerOverrides(missing));
+      expect(find.text('暂时读不到自定义渠道'), findsOneWidget);
+      expect(find.textContaining('0.2.1'), findsOneWidget, reason: 'an old host is only one of the causes');
+      missing.supported = true;
+      await tester.tap(find.text('重试'));
+      await tester.pumpAndSettle();
+      expect(find.text('暂时读不到自定义渠道'), findsNothing);
 
       await _pump(tester, const ProvidersPage(), providerOverrides(FakeProviderBackend(writable: false)));
       expect(tester.widget<ListPageRow>(find.widgetWithText(ListPageRow, '添加渠道')).onTap, isNull);
@@ -121,6 +127,12 @@ void main() {
       for (final row in rows) {
         final rect = tester.getRect(find.byWidget(row));
         final two = row.subtitle != null && row.subtitle!.isNotEmpty;
+        if (row.subtitleMaxLines > 1) {
+          // The new-defaults row explains disabled states on multiple lines;
+          // provider rows below keep their existing 52/64dp anatomy.
+          expect(rect.height, greaterThanOrEqualTo(64));
+          continue;
+        }
         expect(rect.height, moreOrLessEquals(two ? 64 : 52, epsilon: 0.6), reason: row.title);
       }
       final dots = [for (final e in find.byType(AnimatedStatusDot).evaluate()) tester.getRect(find.byWidget(e.widget))];
@@ -200,7 +212,7 @@ void main() {
         ),
       );
       expect(find.byTooltip('编辑'), findsNothing);
-      expect(find.text('这个渠道在网页版里配置，这里只能查看和删除'), findsOneWidget);
+      expect(find.text('该渠道在网页版配置，此处仅支持查看和删除'), findsOneWidget);
     });
 
     testWidgets('missing key offers one primary edit action only when writable', (tester) async {

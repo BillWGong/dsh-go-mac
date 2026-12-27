@@ -6,7 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../macos/mac_login_item.dart';
-import '../../macos/macos_support.dart';
+import '../../macos/window_chrome.dart';
 import '../../macos/phone_link_page.dart';
 import '../../runtime/runtime_bridge.dart';
 import '../../runtime/runtime_state.dart';
@@ -216,7 +216,7 @@ class EngineScreen extends ConsumerWidget {
                 ),
               ],
             ),
-            if (isMacDesktop && !status.official)
+            if (macDesktopUi && !status.official)
               SettingsSection(
                 children: [
                   const _MacLoginItemTile(),

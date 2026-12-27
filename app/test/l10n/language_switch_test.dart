@@ -63,14 +63,24 @@ void main() {
     return container;
   }
 
+  Future<void> choose(WidgetTester tester, AppLanguage language) async {
+    // 本移植的语言设置是分段控件：点对应语言段即可。
+    final label = switch (language) {
+      AppLanguage.en => 'English',
+      AppLanguage.zh => '简体中文',
+      AppLanguage.system => '跟随系统',
+    };
+    await tester.tap(find.text(label));
+    await tester.pumpAndSettle();
+  }
+
   testWidgets('English takes over the whole screen at once and is stored', (tester) async {
     SharedPreferences.setMockInitialValues({});
     await pump(tester);
     expect(find.text('ctx 取消'), findsOneWidget);
     expect(find.text('plain 取消'), findsOneWidget);
 
-    await tester.tap(find.text('English'));
-    await tester.pumpAndSettle();
+    await choose(tester, AppLanguage.en);
     expect(find.text('ctx Cancel'), findsOneWidget);
     expect(find.text('plain Cancel'), findsOneWidget);
     expect(find.text('Language'), findsOneWidget);
@@ -79,10 +89,15 @@ void main() {
     final prefs = await SharedPreferences.getInstance();
     expect(prefs.getString(AppLanguageController.prefsKey), 'en');
 
-    await tester.tap(find.text('简体中文'));
-    await tester.pumpAndSettle();
+    await choose(tester, AppLanguage.zh);
     expect(find.text('plain 取消'), findsOneWidget);
     expect(AppLocale.current, AppLocale.zhCN);
+  });
+
+  testWidgets('an unsupported stored language falls back to following the system', (tester) async {
+    SharedPreferences.setMockInitialValues({AppLanguageController.prefsKey: 'ja'});
+    await AppLanguageController.load();
+    expect(AppLanguageController.initial, AppLanguage.system);
   });
 
   testWidgets('a stored choice is there from the first frame', (tester) async {

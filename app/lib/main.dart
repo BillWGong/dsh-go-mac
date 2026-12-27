@@ -19,6 +19,7 @@ import 'insights/insights_controller.dart';
 import 'insights/insights_models.dart';
 import 'launch/launch_state.dart';
 import 'links/page_links.dart' show registerPageLink, tavernPageLink;
+import 'macos/isolated_test_data.dart';
 import 'macos/mac_architecture.dart';
 import 'macos/mac_architecture_page.dart';
 import 'macos/mac_login_item.dart';
@@ -56,6 +57,9 @@ Future<void> _recordCleanExit() async {
 Future<void> _startApp([List<String> args = const []]) async {
   if (!frameProbeEnabled) SteadyFrameBinding();
   WidgetsFlutterBinding.ensureInitialized();
+  // 本地验收 / 性能测试：DSH_GO_ISOLATED_HOME 存在时把偏好设置与凭据存进隔离目录，
+  // 不读写用户真实的偏好设置与登录钥匙串；正常启动不受影响。
+  enableIsolatedTestData();
   appErrorCapture.install();
   // The first frame is already in the chosen language (设置 → 语言), and is the launch
   // window's own picture (启动画面, lib/launch/launch_state.dart).

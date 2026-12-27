@@ -19,6 +19,7 @@ class _SlowSecrets extends MemorySecretStore {
         SshSecrets.passwordKey(_host.id): 'stored-password',
         SshSecrets.privateKeyKey(_host.id): 'stored-private-key',
         SshSecrets.passphraseKey(_host.id): 'stored-passphrase',
+        SshSecrets.attachTokenKey(_host.id): 'stored-token',
       });
 
   final gate = Completer<void>();
@@ -36,7 +37,7 @@ class _Rig {
   final secrets = _SlowSecrets();
   final visible = ValueNotifier(true);
 
-  Future<void> pump(WidgetTester tester, {bool privateKey = false}) async {
+  Future<void> pump(WidgetTester tester, {bool privateKey = false, bool attach = false}) async {
     usePhoneSurface(tester);
     SharedPreferences.setMockInitialValues({});
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
@@ -54,7 +55,10 @@ class _Rig {
         home: ValueListenableBuilder<bool>(
           valueListenable: visible,
           builder: (context, show, _) => show
-              ? SshHostFormPage(existing: privateKey ? _host.copyWith(auth: SshAuthMethod.privateKey) : _host)
+              ? SshHostFormPage(existing: _host.copyWith(
+                  auth: privateKey ? SshAuthMethod.privateKey : SshAuthMethod.password,
+                  dshMode: attach ? SshDshMode.attachOnly : SshDshMode.managed,
+                ))
               : const Scaffold(body: Text('next page')),
         ),
       ),
@@ -76,7 +80,7 @@ class _Rig {
   Future<void> loaded(WidgetTester tester) async {
     secrets.gate.complete();
     await tester.pumpAndSettle();
-    expect(secrets.reads, 3);
+    expect(secrets.reads, 4);
   }
 }
 
@@ -105,18 +109,22 @@ void main() {
       await rig.loaded(tester);
       expect(rig.text(tester, field), 'new-$kind');
       expect(rig.dirty(tester), isTrue);
-      if (kind == 'privateKey') expect(rig.text(tester, rig.passphrase), 'stored-passphrase');
+      if (kind == 'privateKey') {
+        expect(rig.text(tester, rig.passphrase), isEmpty);
+        expect(find.text('已保存私钥密码（留空保持不变）'), findsOneWidget);
+      }
     });
   }
 
-  testWidgets('typing then clearing a secret remains an explicit empty edit', (tester) async {
+  testWidgets('typing then clearing a secret during loading never restores plaintext into the field', (tester) async {
     final rig = _Rig();
     await rig.pump(tester);
     await tester.enterText(rig.password, 'temporary');
     await tester.enterText(rig.password, '');
     await rig.loaded(tester);
-    expect(rig.text(tester, rig.password), '');
-    expect(rig.dirty(tester), isTrue);
+    expect(rig.text(tester, rig.password), isEmpty);
+    expect(find.text('已保存密码（留空保持不变）'), findsOneWidget);
+    expect(rig.dirty(tester), isFalse);
   });
 
   testWidgets('programmatic paste before storage completion is preserved', (tester) async {
@@ -131,21 +139,24 @@ void main() {
     expect(rig.dirty(tester), isTrue);
   });
 
-  testWidgets('untouched credentials load normally and leave the form clean', (tester) async {
+  testWidgets('untouched credentials load without exposing plaintext and leave the form clean', (tester) async {
     final rig = _Rig();
     await rig.pump(tester, privateKey: true);
     await rig.loaded(tester);
-    expect(rig.text(tester, rig.key), 'stored-private-key');
-    expect(rig.text(tester, rig.passphrase), 'stored-passphrase');
+    expect(rig.text(tester, rig.key), isEmpty);
+    expect(rig.text(tester, rig.passphrase), isEmpty);
+    expect(find.text('已保存私钥（留空保持不变）'), findsOneWidget);
+    expect(find.text('已保存私钥密码（留空保持不变）'), findsOneWidget);
     expect(rig.dirty(tester), isFalse);
   });
 
-  testWidgets('selection-only changes do not suppress loading a secret', (tester) async {
+  testWidgets('selection-only changes still load saved secret status cleanly without plaintext', (tester) async {
     final rig = _Rig();
     await rig.pump(tester, privateKey: true);
     tester.widget<TextField>(rig.key).controller!.selection = const TextSelection.collapsed(offset: 0);
     await rig.loaded(tester);
-    expect(rig.text(tester, rig.key), 'stored-private-key');
+    expect(rig.text(tester, rig.key), isEmpty);
+    expect(find.text('已保存私钥（留空保持不变）'), findsOneWidget);
     expect(rig.dirty(tester), isFalse);
   });
 
@@ -161,6 +172,19 @@ void main() {
     controller.text = _host.name;
     await rig.loaded(tester);
     expect(rig.dirty(tester), isFalse);
+  });
+
+  testWidgets('an attach token edited during loading is preserved', (tester) async {
+    final rig = _Rig();
+    await rig.pump(tester, attach: true);
+    final token = find.byWidgetPredicate(
+      (widget) => widget is TextField && widget.obscureText && widget.keyboardType != TextInputType.visiblePassword,
+    );
+    await tester.ensureVisible(token);
+    await tester.enterText(token, 'edited-token');
+    await rig.loaded(tester);
+    expect(rig.text(tester, token), 'edited-token');
+    expect(rig.dirty(tester), isTrue);
   });
 
   testWidgets('closing the form before storage returns is harmless', (tester) async {

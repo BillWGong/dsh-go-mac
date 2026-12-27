@@ -6,7 +6,6 @@ import 'package:flutter/services.dart';
 
 import '../../desktop/platform.dart';
 import '../../l10n/l10n.dart';
-import '../../macos/macos_support.dart';
 import '../../macos/window_chrome.dart';
 import '../../macos/window_mode.dart';
 import '../common/ui_trace.dart';
@@ -176,7 +175,7 @@ class _AppPageState extends State<AppPage> {
     final theme = Theme.of(context);
     final padding = MediaQuery.paddingOf(context);
     const barHeight = 56.0;
-    final macInset = isMacDesktop && MacWindow.mode.value != MacWindowMode.phone ? MacWindowChrome.titleBarHeight : 0.0;
+    final macInset = macDesktopUi && MacWindow.mode.value != MacWindowMode.phone ? MacWindowChrome.titleBarHeight : 0.0;
     final top = padding.top + macInset + barHeight;
     // Wide windows: one centred column (zero on phones). A phone on its side
     // keeps the column and the bar's keys clear of the cutout or navigation
@@ -281,8 +280,8 @@ class _AppPageState extends State<AppPage> {
             height: barHeight,
             child: GestureDetector(
               behavior: HitTestBehavior.translucent,
-              onPanStart: isMacDesktop ? (_) => MacWindowChrome.drag() : null,
-              onDoubleTap: isMacDesktop ? () => MacWindowChrome.zoom() : null,
+              onPanStart: macDesktopUi ? (_) => MacWindowChrome.drag() : null,
+              onDoubleTap: macDesktopUi ? () => MacWindowChrome.zoom() : null,
               child: BackdropGroup(
               child: Padding(
                 padding: EdgeInsets.symmetric(horizontal: 12 + inset),

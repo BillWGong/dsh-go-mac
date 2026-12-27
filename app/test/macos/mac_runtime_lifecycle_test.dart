@@ -111,7 +111,7 @@ void main() {
       expect(logs, isNotEmpty);
       expect(logs.any((line) => line.contains('SECRET_TOKEN_123')), isFalse);
       expect(logs.any((line) => line.contains('token=<redacted>')), isTrue);
-      final logEvents = events.whereType<RuntimeLogEvent>().map((e) => e.line);
+      final logEvents = events.whereType<RuntimeLogsEvent>().expand((e) => e.entries).map((e) => e.line);
       expect(logEvents.any((line) => line.contains('SECRET_TOKEN_123')), isFalse);
       // RuntimeStatusEvent.token is the connection credential the UI needs;
       // it is a structured field, never the raw handshake line in logs/events.

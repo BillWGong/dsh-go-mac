@@ -6,7 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../companion/companion_mind.dart';
 import '../desktop/platform.dart';
-import '../macos/macos_support.dart';
+import '../macos/window_chrome.dart';
 import '../performance/performance_state.dart';
 import '../secrets/secure_storage.dart';
 import 'provider_keys.dart';
@@ -273,7 +273,7 @@ class SettingsController extends Notifier<AppSettings> {
       autoApproveCommands: prefs?.getBool(_autoApproveKey) ?? false,
       automaticDiagnostics: prefs?.getBool(_automaticDiagnosticsKey) ?? false,
       phoneStorage: prefs?.getBool(_phoneStorageKey) ?? false,
-      webPhoneLayout: prefs?.getBool(_webPhoneLayoutKey) ?? !isMacDesktop,
+      webPhoneLayout: prefs?.getBool(_webPhoneLayoutKey) ?? !macDesktopUi,
       chatSuggestions: prefs?.getBool(_chatSuggestionsKey) ?? true,
       // A computer's keyboard: Enter sends, Shift+Enter breaks the line.
       hardwareEnterSends: prefs?.getBool(_hardwareEnterKey) ?? isDesktop,

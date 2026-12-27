@@ -203,6 +203,57 @@ void main() {
       expect(container.read(workspacesProvider).workspaces.single.sessionIds, hasLength(1));
     });
 
+    test('a Host default gone with its plugin (#3685) starts the chat in the offered preset', () async {
+      final host = FakeWorkspaceHost()
+        ..presets = [
+          {'id': 'standard'},
+          {'id': 'broken', 'broken': 'missing plugin'},
+          {'id': 'minimal'},
+        ]
+        ..defaultPreset = 'ops-ptc';
+      final client = DshClient.withCarrier(host);
+      final fallbacks = <(String?, String)>[];
+      final created = await createSessionInWorkspace(
+        client,
+        null,
+        cwd: '/root/workspace',
+        onPresetFallback: (missing, used) => fallbacks.add((missing, used)),
+      );
+      expect(created.sessionId, isNotEmpty);
+      expect(
+        [for (final a in host.argsOf('session/create')) a['request']],
+        [
+          {'cwd': '/root/workspace'},
+          {'cwd': '/root/workspace', 'agentPreset': 'standard'},
+        ],
+      );
+      expect(fallbacks, [('ops-ptc', 'standard')]);
+
+      // No default at all: the same, with nothing to name as missing.
+      host.defaultPreset = null;
+      await createSessionInWorkspace(
+        client,
+        null,
+        cwd: '/root/workspace',
+        onPresetFallback: (missing, used) => fallbacks.add((missing, used)),
+      );
+      expect(fallbacks.last, (null, 'standard'));
+      host.defaultPreset = 'ops-ptc';
+
+      // A preset that loads is asked for by name and never retried; with
+      // nothing left that loads, the Host's own error stands.
+      host.calls.clear();
+      await createSessionInWorkspace(client, null, cwd: '/root/workspace', agentPreset: 'minimal');
+      expect(host.argsOf('session/create'), hasLength(1));
+      host.presets = [
+        {'id': 'broken', 'broken': 'missing plugin'},
+      ];
+      await expectLater(
+        createSessionInWorkspace(client, null, cwd: '/root/workspace'),
+        throwsA(isA<DshRemoteException>().having((e) => e.code, 'code', 'agent-preset/not-found')),
+      );
+    });
+
     test('a workspace removed meanwhile falls back to the default folder', () async {
       final host = FakeWorkspaceHost();
       final client = DshClient.withCarrier(host);
@@ -303,8 +354,49 @@ void main() {
     test('errors are one short line', () {
       expect(workspaceErrorText(const DshRemoteException(WorkspaceErrors.nameConflict, 'x')), '已有同名的工作区');
       expect(workspaceErrorText(const DshRemoteException(WorkspaceErrors.exists, 'x')), '已经有同名的文件夹');
+      expect(workspaceErrorText(const DshRemoteException('ALREADY_EXISTS', 'x')), '已经有同名的文件夹');
+      expect(workspaceErrorText(const DshRemoteException('DIRECTORY_CREATE_FAILED', 'x')), '没能新建文件夹');
       expect(workspaceErrorText(const DshTransportException('down')), '没能连上引擎');
       expect(workspaceErrorText(StateError('x'), fallback: '没能添加工作区'), '没能添加工作区');
+    });
+  });
+
+  group('recentWorkspace', () {
+    final at = DateTime.utc(2026, 11, 5);
+    SessionSummary session(String id, Duration ago) =>
+        SessionSummary(sessionId: id, updatedAt: at.subtract(ago), running: false, blank: false, agentAvailable: true);
+    Workspace workspace(String id, {List<String> sessions = const [], DateTime? createdAt}) =>
+        Workspace(workspaceId: id, path: '/$id', title: id, sessionIds: sessions, createdAt: createdAt);
+
+    test('the one whose conversation moved last', () {
+      final recent = recentWorkspace(
+        [
+          workspace('old', sessions: ['a', 'b']),
+          workspace('new', sessions: ['c']),
+        ],
+        [
+          session('a', const Duration(days: 3)),
+          session('b', const Duration(days: 2)),
+          session('c', const Duration(hours: 1)),
+        ],
+      );
+      expect(recent?.workspaceId, 'new');
+    });
+
+    test('a workspace with no known conversation counts from its creation', () {
+      final recent = recentWorkspace(
+        [
+          workspace('used', sessions: ['a']),
+          workspace('fresh', sessions: ['gone'], createdAt: at),
+        ],
+        [session('a', const Duration(days: 1))],
+      );
+      expect(recent?.workspaceId, 'fresh');
+    });
+
+    test('nothing to tell them apart: the first on the list; none: null', () {
+      expect(recentWorkspace([workspace('a'), workspace('b')], const [])?.workspaceId, 'a');
+      expect(recentWorkspace(const [], const []), isNull);
     });
   });
 }

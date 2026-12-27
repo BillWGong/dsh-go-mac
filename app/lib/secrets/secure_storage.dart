@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -30,6 +31,27 @@ class AppSecureStorage {
   final String? _platform;
   static const _channel = MethodChannel('dsh/secrets');
 
+  /// 隔离测试数据（macos/isolated_test_data.dart）：非空时读写该 JSON 文件而不是钥匙串。
+  static String? isolatedSecretsFile;
+
+  Map<String, String>? _isolatedRead() {
+    final path = isolatedSecretsFile;
+    if (path == null) return null;
+    try {
+      final decoded = jsonDecode(File(path).readAsStringSync());
+      if (decoded is Map) return {for (final e in decoded.entries) '${e.key}': '${e.value}'};
+    } catch (_) {
+      // 缺失或损坏按空处理。
+    }
+    return <String, String>{};
+  }
+
+  void _isolatedWrite(Map<String, String> data) {
+    final file = File(isolatedSecretsFile!);
+    file.parent.createSync(recursive: true);
+    file.writeAsStringSync(jsonEncode(data));
+  }
+
   bool get _ohos => _injected == null && (_platform ?? Platform.operatingSystem) == 'ohos';
   FlutterSecureStorage get _fallback =>
       _injected ??
@@ -39,6 +61,7 @@ class AppSecureStorage {
       );
 
   Future<String?> read({required String key}) async {
+    if (_isolatedRead() case final data?) return data[key];
     if (!_ohos) return _fallback.read(key: key);
     final value = await _channel.invokeMethod<Object?>('read', {'key': key});
     if (value == null || value is String) return value as String?;
@@ -46,12 +69,26 @@ class AppSecureStorage {
   }
 
   Future<void> write({required String key, required String? value}) async {
+    if (_isolatedRead() case final data?) {
+      if (value == null) {
+        data.remove(key);
+      } else {
+        data[key] = value;
+      }
+      _isolatedWrite(data);
+      return;
+    }
     if (!_ohos) return _fallback.write(key: key, value: value);
     if (value == null) return delete(key: key);
     await _channel.invokeMethod<void>('write', {'key': key, 'value': value});
   }
 
   Future<void> delete({required String key}) async {
+    if (_isolatedRead() case final data?) {
+      data.remove(key);
+      _isolatedWrite(data);
+      return;
+    }
     if (!_ohos) return _fallback.delete(key: key);
     await _channel.invokeMethod<void>('delete', {'key': key});
   }
@@ -65,6 +102,7 @@ class AppSecureStorage {
   }
 
   Future<Map<String, String>> readAll() async {
+    if (_isolatedRead() case final data?) return data;
     if (!_ohos) return _fallback.readAll();
     final value = await _channel.invokeMethod<Object?>('readAll');
     if (value is! Map) throw const FormatException('Invalid secret-storage response');

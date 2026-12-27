@@ -7,6 +7,7 @@ import 'dart:io';
 
 import 'package:dsh_app/remote/link_status.dart';
 import 'package:dsh_app/remote/ssh/local_forward.dart';
+import 'package:dsh_app/remote/ssh/remote_shell.dart';
 import 'package:dsh_app/remote/ssh/ssh_host_config.dart';
 import 'package:dsh_app/remote/ssh/ssh_link.dart';
 import 'package:dsh_app/remote/ssh/ssh_transport.dart';
@@ -43,11 +44,12 @@ void main() {
     HostKeyPinner? pin,
     Backoff? backoff,
     bool retryFirstOpen = true,
+    SshSecrets secrets = const SshSecrets(password: 'pw'),
     StreamController<void>? kicks,
   }) {
     final l = SshHostLink(
       config: config,
-      loadSecrets: () async => const SshSecrets(password: 'pw'),
+      loadSecrets: () async => secrets,
       promptHostKey: prompt,
       pinHostKey: pin,
       transportFactory: server.connect,
@@ -65,13 +67,107 @@ void main() {
   test('a mux stuck reconnecting over live SSH restarts a dead DSH', () async {
     final l = link();
     final original = await l.open();
+    final transport = server.last;
     final replaced = l.clients.first;
     server.remote.killServer();
     // The client points at a closed port: its mux keeps retrying, as through a dead tunnel.
     original.mux.ready().ignore();
     expect(await replaced.timeout(const Duration(seconds: 5)), isNot(same(original)));
     expect(server.remote.launches, 2);
+    expect(server.transports, hasLength(1), reason: 'live SSH transport is reused');
+    expect(transport.isClosed, isFalse);
     expect(connector.calls.last.hostHeader, '127.0.0.1:${server.remote.port}');
+  });
+
+  test('transport is available before DSH bootstrap completes', () async {
+    final bootstrapEntered = Completer<void>();
+    final allowBootstrap = Completer<void>();
+    final l = SshHostLink(
+      config: sampleSsh,
+      loadSecrets: () async => const SshSecrets(password: 'pw'),
+      transportFactory: (params, verify) async {
+        final ok = await verify(server.hostKey);
+        if (!ok) throw const HostLinkError(HostLinkErrorKind.hostKeyRejected, 'rejected');
+        final t = _BlockedBootstrapTransport(server.remote, bootstrapEntered, allowBootstrap);
+        server.transports.add(t);
+        return t;
+      },
+      connectClient: connector.call,
+      backoff: quick(),
+    );
+    links.add(l);
+    final opening = l.open();
+    await bootstrapEntered.future.timeout(const Duration(seconds: 5));
+    expect(await l.transport.timeout(const Duration(seconds: 1)), same(server.last));
+    expect(l.status.phase, HostLinkPhase.connecting);
+    allowBootstrap.complete();
+    await opening;
+    expect(l.status.isConnected, isTrue);
+  });
+
+  test('missing dsh keeps the authenticated SSH transport alive', () async {
+    server.remote.dshInstalled = false;
+    final l = link();
+    await expectLater(
+      l.open(),
+      throwsA(isA<HostLinkError>().having((e) => e.kind, 'kind', HostLinkErrorKind.dshNotFound)),
+    );
+    expect(server.last.isClosed, isFalse);
+    expect(await l.transport.timeout(const Duration(seconds: 1)), same(server.last));
+  });
+
+  test('one-shot test link closes the SSH transport on missing dsh', () async {
+    server.remote.dshInstalled = false;
+    final l = link(retryFirstOpen: false);
+    await expectLater(
+      l.open(),
+      throwsA(isA<HostLinkError>().having((e) => e.kind, 'kind', HostLinkErrorKind.dshNotFound)),
+    );
+    expect(server.last.isClosed, isTrue);
+  });
+
+  test('restartManaged reuses the live SSH transport', () async {
+    final l = link();
+    await l.open();
+    final transport = server.last;
+    await l.restartManaged();
+    expect(server.transports, hasLength(1));
+    expect(transport.isClosed, isFalse);
+    expect(server.remote.launches, 2);
+  });
+
+  test('unauthorized DSH mux re-logs in over the same SSH transport', () async {
+    var status = 401;
+    final authServer = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => authServer.close(force: true));
+    authServer.listen((request) async {
+      await request.drain<void>();
+      request.response.statusCode = status;
+      status = 404;
+      await request.response.close();
+    });
+    final l = SshHostLink(
+      config: sampleSsh,
+      loadSecrets: () async => const SshSecrets(password: 'pw'),
+      transportFactory: server.connect,
+      connectClient: ({required baseUri, required token, required hostHeader}) async {
+        connector.calls.add((baseUri: baseUri, token: token, hostHeader: hostHeader));
+        final client = DshClient(DshConnection(Uri(scheme: 'http', host: '127.0.0.1', port: authServer.port)));
+        connector.clients.add(client);
+        return client;
+      },
+      backoff: quick(),
+      keepAliveInterval: const Duration(milliseconds: 20),
+      keepAliveTimeout: const Duration(milliseconds: 20),
+    );
+    links.add(l);
+    final original = await l.open();
+    final transport = server.last;
+    final replaced = l.clients.first;
+    original.mux.ready().ignore();
+    expect(await replaced.timeout(const Duration(seconds: 5)), isNot(same(original)));
+    expect(server.transports, hasLength(1));
+    expect(transport.isClosed, isFalse);
   });
 
   test('a live DSH is left alone while the mux retries', () async {
@@ -86,12 +182,12 @@ void main() {
     expect(l.currentClient, same(original));
   });
 
-  test('a refused reused port forces just one fresh server', () async {
+  test('a refused reused port never replaces a live server', () async {
     server.remote.pid = 500;
     server.remote.tunnelErrors.add(const TunnelRefused());
     final l = link();
     await l.open();
-    expect(server.remote.launches, 1);
+    expect(server.remote.launches, 0);
     expect(l.status.isConnected, isTrue);
   });
 
@@ -111,14 +207,144 @@ void main() {
     expect(server.remote.launches, 1);
   });
 
-  test('a token rejected by a reused DSH restarts it once', () async {
+  test('a token rejected by a reused DSH is final and never kills it', () async {
     server.remote.pid = 500;
     connector.failNext.add(const DshHttpException(401, 'stale'));
     final l = link();
-    await l.open();
-    expect(connector.calls, hasLength(2));
-    expect(server.remote.launches, 1);
+    await expectLater(l.open(), throwsA(isA<HostLinkError>().having((e) => e.retryable, 'retryable', isFalse)));
+    expect(connector.calls, hasLength(1));
+    expect(server.remote.launches, 0);
+    expect(server.remote.pid, 500);
   });
+
+  for (final missingLog in [false, true]) {
+    test('live but non-reusable process survives (missing log: $missingLog)', () async {
+      server.remote.pid = 500;
+      server.remote.sameCommand = missingLog;
+      server.remote.hasLaunchLine = !missingLog;
+      final l = link();
+      await expectLater(l.open(), throwsA(isA<HostLinkError>().having((e) => e.retryable, 'retryable', isFalse)));
+      expect(server.remote.launches, 0);
+      expect(server.remote.pid, 500);
+      expect(server.last.scripts, hasLength(1));
+      expect(server.last.tunnels, isEmpty);
+    });
+  }
+
+  test('explicit managed restart replaces a live instance', () async {
+    server.remote.pid = 500;
+    final l = link();
+    await l.restartManaged();
+    expect(server.remote.launches, 1);
+    expect(server.last.scripts.single, contains('kill "\$P"'));
+  });
+
+  test('one restart action is not reused after a transient login failure', () async {
+    server.remote.pid = 500;
+    connector.failNext.add(const DshTransportException('temporary'));
+    final l = link();
+    await l.restartManaged();
+    expect(server.remote.launches, 1);
+    expect(server.transports.expand((t) => t.scripts).where((s) => s.contains(r'kill "$P"')), hasLength(1));
+  });
+
+  test('failed SSH authentication consumes restart consent before ordinary open', () async {
+    server.remote.pid = 500;
+    server.failNext.add(const HostLinkError(HostLinkErrorKind.authFailed, 'denied'));
+    final l = link();
+    await expectLater(l.restartManaged(), throwsA(isA<HostLinkError>()));
+    await l.open();
+    expect(server.remote.pid, 500);
+    expect(server.remote.launches, 0);
+    expect(server.last.scripts, hasLength(1));
+    expect(server.last.scripts.single, isNot(contains(r'kill "$P"')));
+  });
+
+  test('a network retry cannot inherit restart consent from the failed SSH attempt', () async {
+    server.remote.pid = 500;
+    server.failNext.add(const HostLinkError(HostLinkErrorKind.unreachable, 'offline', retryable: true));
+    final l = link();
+    await l.restartManaged();
+    expect(server.connects, hasLength(2));
+    expect(server.remote.pid, 500);
+    expect(server.remote.launches, 0);
+    expect(server.last.scripts.single, isNot(contains(r'kill "$P"')));
+  });
+
+  test('compression preference reaches SSH connection parameters', () {
+    expect(SshConnectParams.of(sampleSsh, const SshSecrets()).compression, isTrue);
+    expect(SshConnectParams.of(sampleSsh.copyWith(compression: false), const SshSecrets()).compression, isFalse);
+  });
+
+  test('attach-only opens the fixed loopback port and never executes shell commands', () async {
+    server.remote.pid = 500;
+    final l = link(
+      config: sampleSsh.copyWith(dshMode: SshDshMode.attachOnly, remotePort: server.remote.port),
+      secrets: const SshSecrets(password: 'pw', attachToken: 'existing-token'),
+    );
+    await l.open();
+    expect(server.last.scripts, isEmpty);
+    expect(server.last.tunnels.single, ('127.0.0.1', server.remote.port));
+    expect(connector.calls.single.token, 'existing-token');
+    expect(connector.calls.single.hostHeader, '127.0.0.1:${server.remote.port}');
+    await expectLater(l.restartManaged(), throwsStateError);
+    await l.close();
+    expect(server.remote.launches, 0);
+    expect(server.remote.pid, 500);
+    expect(server.transports.expand((t) => t.scripts), isEmpty);
+  });
+
+  test('attach-only missing token fails without bootstrap', () async {
+    final l = link(config: sampleSsh.copyWith(dshMode: SshDshMode.attachOnly));
+    await expectLater(l.open(), throwsA(isA<HostLinkError>()));
+    expect(server.last.scripts, isEmpty);
+    expect(server.last.tunnels, isEmpty);
+  });
+
+  test('agents-only mode skips DSH bootstrap, tunnels, and login, and reuses client across reconnects', () async {
+    server.remote.dshInstalled = false;
+    final l = link(config: sampleSsh.copyWith(dshMode: SshDshMode.none));
+    final first = await l.open();
+    expect(l.hasDsh, isFalse);
+    expect(l.status.isConnected, isTrue);
+    expect(server.last.scripts, isEmpty);
+    expect(server.last.tunnels, isEmpty);
+    expect(connector.calls, isEmpty);
+    expect(await l.transport.timeout(const Duration(seconds: 1)), same(server.last));
+    await expectLater(l.restartManaged(), throwsStateError);
+    l.retry();
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(server.last.tunnels, isEmpty);
+
+    final reconnected = nextStatus(l, (s) => s.isConnected, what: 'agents-only SSH 断线重连');
+    server.last.drop();
+    await reconnected;
+    expect(server.transports, hasLength(2));
+    expect(server.last.scripts, isEmpty);
+    expect(server.last.tunnels, isEmpty);
+    expect(connector.calls, isEmpty);
+    expect(identical(l.currentClient, first), isTrue);
+  });
+
+  for (final loginFailure in [false, true]) {
+    test('attach-only failure never starts a server (login: $loginFailure)', () async {
+      server.remote.pid = 500;
+      if (loginFailure) {
+        connector.failNext.add(const DshHttpException(401, 'rejected'));
+      } else {
+        server.remote.tunnelErrors.add(const TunnelRefused());
+      }
+      final l = link(
+        config: sampleSsh.copyWith(dshMode: SshDshMode.attachOnly, remotePort: server.remote.port),
+        secrets: const SshSecrets(password: 'pw', attachToken: 'existing-token'),
+      );
+      await expectLater(l.open(), throwsA(isA<HostLinkError>()));
+      expect(server.transports, hasLength(1));
+      expect(server.last.scripts, isEmpty);
+      expect(server.remote.launches, 0);
+      expect(server.remote.pid, 500);
+    });
+  }
 
   test('first connect walks every step and logs in through the tunnel', () async {
     final l = link();
@@ -372,4 +598,18 @@ void main() {
     expect(key.shortType, 'ED25519');
     expect(server.transports, isEmpty, reason: 'verifier refused, no session');
   });
+}
+
+class _BlockedBootstrapTransport extends FakeTransport {
+  _BlockedBootstrapTransport(super.remote, this.entered, this.release);
+
+  final Completer<void> entered;
+  final Completer<void> release;
+
+  @override
+  Future<RemoteExecResult> run(String script, {Duration timeout = const Duration(seconds: 30)}) async {
+    if (!entered.isCompleted) entered.complete();
+    await release.future;
+    return super.run(script, timeout: timeout);
+  }
 }

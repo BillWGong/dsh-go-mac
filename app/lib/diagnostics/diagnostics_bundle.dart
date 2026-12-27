@@ -80,11 +80,11 @@ class DiagnosticsSnapshot {
 abstract final class DiagnosticsBundle {
   static const mime = 'application/zip';
 
-  /// `dsh-go-mac-diagnostics-20261024-153012.zip` (ASCII: it travels through
+  /// `dsh-go-diagnostics-20261024-153012.zip` (ASCII: it travels through
   /// share targets and mail clients).
   static String fileName(DateTime at) {
     String two(int n) => n.toString().padLeft(2, '0');
-    return 'dsh-go-mac-diagnostics-${at.year}${two(at.month)}${two(at.day)}-'
+    return 'dsh-go-diagnostics-${at.year}${two(at.month)}${two(at.day)}-'
         '${two(at.hour)}${two(at.minute)}${two(at.second)}.zip';
   }
 
@@ -199,6 +199,7 @@ abstract final class DiagnosticsBundle {
 /// source is optional: a part that can't be read is left out.
 Future<DiagnosticsSnapshot> collectDiagnostics(Ref ref, DateTime at, {bool includeSystemIme = false}) async {
   final runtime = ref.read(localRuntimeProvider);
+  final logs = ref.read(localRuntimeLogsProvider);
   final settings = ref.read(settingsProvider);
   final bridge = ref.read(runtimeBridgeProvider);
   final channel = ref.read(diagnosticsChannelProvider);
@@ -219,9 +220,9 @@ Future<DiagnosticsSnapshot> collectDiagnostics(Ref ref, DateTime at, {bool inclu
   // fallback (and what tests see).
   var engineLog = await attempt(channel.engineLog, const <String>[]);
   if (engineLog.isEmpty) {
-    engineLog = await attempt(() => bridge.logs(lines: diagnosticsLogLines), runtime.logs);
+    engineLog = await attempt(() => bridge.logs(lines: diagnosticsLogLines), logs);
   }
-  if (engineLog.isEmpty) engineLog = runtime.logs;
+  if (engineLog.isEmpty) engineLog = logs;
   final status = runtime.status;
   final failureLog = status.failure != null || status.mainFailure != null
       ? await attempt(bridge.failureLog, const <String>[])

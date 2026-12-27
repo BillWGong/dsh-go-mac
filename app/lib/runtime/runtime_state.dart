@@ -55,7 +55,6 @@ class LocalRuntimeState {
   const LocalRuntimeState({
     this.status = const RuntimeStatus.unknown(),
     this.progress,
-    this.logs = const [],
     this.loaded = false,
     this.notice,
     this.available = true,
@@ -64,7 +63,6 @@ class LocalRuntimeState {
 
   final RuntimeStatus status;
   final RuntimeProgressEvent? progress;
-  final List<String> logs;
 
   /// False until the first status arrives from the native side.
   final bool loaded;
@@ -83,7 +81,6 @@ class LocalRuntimeState {
     RuntimeStatus? status,
     RuntimeProgressEvent? progress,
     bool clearProgress = false,
-    List<String>? logs,
     bool? loaded,
     RuntimeNotice? notice,
     bool? available,
@@ -91,7 +88,6 @@ class LocalRuntimeState {
   }) => LocalRuntimeState(
     status: status ?? this.status,
     progress: clearProgress ? null : (progress ?? this.progress),
-    logs: logs ?? this.logs,
     loaded: loaded ?? this.loaded,
     notice: notice ?? this.notice,
     available: available ?? this.available,
@@ -121,16 +117,18 @@ class RuntimeResetPending extends RuntimeResetFailure {
 }
 
 class LocalRuntimeController extends Notifier<LocalRuntimeState> {
-  static const _maxLogs = 1000;
-  final _logs = ListQueue<String>();
   StreamSubscription<RuntimeEvent>? _sub;
+  var _statusRevision = 0;
 
   /// Said once per launch of the app: the engine repeats these at every start.
+  final _relocationSaid = <RelocationIssue>{};
 
   RuntimeBridge get _bridge => ref.read(runtimeBridgeProvider);
 
   @override
   LocalRuntimeState build() {
+    // Keep collecting before the log screen opens, without watching its updates.
+    ref.read(localRuntimeLogsProvider);
     _sub = _bridge.events.listen(_onEvent, onError: (_) {});
     ref.onDispose(() => _sub?.cancel());
     unawaited(_refresh());
@@ -139,21 +137,16 @@ class LocalRuntimeController extends Notifier<LocalRuntimeState> {
 
   Future<void> _refresh() async {
     final r = ref;
+    // A later query or status event retires this in-flight snapshot.
+    final revision = ++_statusRevision;
     try {
       final status = await _bridge.status();
-      if (!r.mounted) return;
-      // Apply it before the slower log read: a status event meanwhile is newer than this.
+      if (!r.mounted || revision != _statusRevision) return;
       state = state.copyWith(status: status, loaded: true, clearProgress: status.phase != RuntimePhase.installing);
-      final logs = await _bridge.logs(lines: 300);
-      if (!r.mounted) return;
-      _logs
-        ..clear()
-        ..addAll(logs);
-      state = state.copyWith(logs: List.unmodifiable(_logs));
     } on MissingPluginException {
       if (r.mounted) state = state.copyWith(loaded: true, available: false);
     } catch (_) {
-      if (r.mounted) state = state.copyWith(loaded: true);
+      if (r.mounted && revision == _statusRevision) state = state.copyWith(loaded: true);
     }
   }
 
@@ -163,15 +156,20 @@ class LocalRuntimeController extends Notifier<LocalRuntimeState> {
         if (status.phase == RuntimePhase.starting && state.relocation.isNotEmpty) {
           state = state.copyWith(relocation: const {});
         }
+        _statusRevision++;
         state = state.copyWith(status: status, loaded: true, clearProgress: status.phase != RuntimePhase.installing);
       case RuntimeProgressEvent():
         state = state.copyWith(progress: event);
-      case RuntimeLogEvent(:final line):
-        _logs.addLast(line);
-        while (_logs.length > _maxLogs) {
-          _logs.removeFirst();
+      case RuntimeLogsEvent(:final entries):
+        for (final entry in entries) {
+          for (final issue in RelocationIssue.values) {
+            if (!entry.line.contains(issue.code) || state.relocation.contains(issue)) continue;
+            state = state.copyWith(
+              relocation: {...state.relocation, issue},
+              notice: _relocationSaid.add(issue) ? RuntimeNotice((state.notice?.seq ?? 0) + 1, issue.text) : null,
+            );
+          }
         }
-        state = state.copyWith(logs: List.unmodifiable(_logs));
       case RuntimeNoticeEvent(:final text):
         state = state.copyWith(notice: RuntimeNotice((state.notice?.seq ?? 0) + 1, text));
     }
@@ -271,9 +269,67 @@ class LocalRuntimeController extends Notifier<LocalRuntimeState> {
 
 final localRuntimeProvider = NotifierProvider<LocalRuntimeController, LocalRuntimeState>(LocalRuntimeController.new);
 
-/// The log tail currently held by [LocalRuntimeState]. Newer UI pieces watch
-/// this provider; the Mac bridge keeps the canonical copy in the state so the
-/// engine screen, safe mode and diagnostics all read the same lines.
-final localRuntimeLogsProvider = Provider<List<String>>(
-  (ref) => ref.watch(localRuntimeProvider.select((s) => s.logs)),
+/// The last 1000 engine log lines. The native snapshot and the live batches share
+/// one sequence, so batches that arrive while the snapshot is read are neither lost
+/// nor shown twice.
+class LocalRuntimeLogsController extends Notifier<List<String>> {
+  static const _maxLogs = 1000;
+
+  @override
+  List<String> build() {
+    final r = ref;
+    final bridge = r.read(runtimeBridgeProvider);
+    final lines = ListQueue<String>();
+    final pending = ListQueue<RuntimeLogEntry>();
+    var loading = true;
+    var throughSeq = 0;
+
+    bool append(Iterable<RuntimeLogEntry> entries) {
+      var changed = false;
+      for (final entry in entries) {
+        if (entry.seq <= throughSeq) continue;
+        lines.addLast(entry.line);
+        if (lines.length > _maxLogs) lines.removeFirst();
+        throughSeq = entry.seq;
+        changed = true;
+      }
+      return changed;
+    }
+
+    final sub = bridge.events.listen((event) {
+      if (event is! RuntimeLogsEvent) return;
+      if (loading) {
+        pending.addAll(event.entries);
+        while (pending.length > _maxLogs) {
+          pending.removeFirst();
+        }
+      } else if (append(event.entries)) {
+        state = List.unmodifiable(lines);
+      }
+    }, onError: (_) {});
+    r.onDispose(sub.cancel);
+
+    Future<void> bootstrap() async {
+      try {
+        final snapshot = await bridge.logSnapshot();
+        if (!r.mounted) return;
+        append(snapshot.entries);
+        throughSeq = snapshot.throughSeq;
+      } catch (_) {
+        // Live batches still give a useful tail.
+        if (!r.mounted) return;
+      }
+      append(pending);
+      pending.clear();
+      loading = false;
+      state = List.unmodifiable(lines);
+    }
+
+    unawaited(bootstrap());
+    return const [];
+  }
+}
+
+final localRuntimeLogsProvider = NotifierProvider<LocalRuntimeLogsController, List<String>>(
+  LocalRuntimeLogsController.new,
 );

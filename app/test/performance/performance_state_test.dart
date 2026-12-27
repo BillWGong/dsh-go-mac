@@ -30,6 +30,11 @@ void main() {
         final full = tier != DeviceTier.low;
         expect(policy.blur, full);
         expect(policy.reduceMotion, !full);
+        expect(policy.fluidMotion, full);
+        expect(policy.progressiveBlur, full);
+        expect(policy.textShimmer, full);
+        expect(policy.textScramble, isFalse);
+        expect(policy.dynamicToolbar, full);
         expect(policy.petEnabled, full);
         expect(policy.autoStartLocal, full);
         expect(policy.recommendRemote, !full);
@@ -89,17 +94,17 @@ void main() {
       });
     }
 
-    test('Return-to-send preference defaults off, persists, and reloads', () async {
+    test('hardware Enter preference defaults off, persists, and reloads', () async {
       start();
       await loaded(container);
-      expect(container.read(settingsProvider).sendOnEnter, isFalse);
-      await container.read(settingsProvider.notifier).setSendOnEnter(true);
-      expect(container.read(settingsProvider).sendOnEnter, isTrue);
+      expect(container.read(settingsProvider).hardwareEnterSends, isFalse);
+      await container.read(settingsProvider.notifier).setHardwareEnterSends(true);
+      expect(container.read(settingsProvider).hardwareEnterSends, isTrue);
       final prefs = await SharedPreferences.getInstance();
-      expect(prefs.getBool('send_on_enter'), isTrue);
+      expect(prefs.getBool('hardware_enter_sends'), isTrue);
       container.invalidate(settingsProvider);
       await loaded(container);
-      expect(container.read(settingsProvider).sendOnEnter, isTrue);
+      expect(container.read(settingsProvider).hardwareEnterSends, isTrue);
     });
 
     test('low device defaults do not create user preference keys', () async {
@@ -252,6 +257,87 @@ void main() {
       final prefs = await SharedPreferences.getInstance();
       expect(prefs.containsKey('performance.blur'), isFalse);
       expect(prefs.containsKey('performance.animations'), isFalse);
+    });
+
+    test('fluid motion: a choice sticks, resets, and always gives way to no animations', () async {
+      SharedPreferences.setMockInitialValues({'performance.fluid': true});
+      start();
+      await loaded(container);
+      final prefs = container.read(performancePrefsProvider.notifier);
+      await prefs.ready;
+      await container.read(performanceProvider.notifier).ready;
+      PerformanceDefaults defaults() => container.read(performanceDefaultsProvider);
+      // A low device keeps animations off by default, and fluid needs them.
+      expect(defaults().reduceMotion, isTrue);
+      expect(defaults().fluidMotion, isFalse);
+      await prefs.setAnimations(true);
+      expect(defaults().fluidMotion, isTrue);
+      await prefs.setFluid(false);
+      expect(defaults().fluidMotion, isFalse);
+      expect((await SharedPreferences.getInstance()).getBool('performance.fluid'), isFalse);
+      await prefs.resetEffects();
+      expect(container.read(performancePrefsProvider).fluid, isNull);
+      expect((await SharedPreferences.getInstance()).containsKey('performance.fluid'), isFalse);
+      expect(defaults().fluidMotion, isFalse);
+    });
+
+    test('motion details: gating, persistence, diagnostics, and reset', () async {
+      start(tier: DeviceTier.high);
+      await loaded(container);
+      final prefs = container.read(performancePrefsProvider.notifier);
+      await prefs.ready;
+      await container.read(performanceProvider.notifier).ready;
+      PerformanceDefaults defaults() => container.read(performanceDefaultsProvider);
+
+      // High tier enables progressiveBlur, textShimmer, dynamicToolbar, and keeps textScramble off.
+      expect(defaults().progressiveBlur, isTrue);
+      expect(defaults().textShimmer, isTrue);
+      expect(defaults().textScramble, isFalse);
+      expect(defaults().dynamicToolbar, isTrue);
+
+      // Turning blur off gates progressiveBlur even if explicitly enabled.
+      await prefs.setProgressiveBlur(true);
+      await prefs.setBlur(false);
+      expect(defaults().progressiveBlur, isFalse);
+      await prefs.setBlur(true);
+      expect(defaults().progressiveBlur, isTrue);
+
+      // Explicit overrides persist and appear in diagnostics.
+      await prefs.setTextShimmer(false);
+      await prefs.setTextScramble(true);
+      await prefs.setDynamicToolbar(false);
+      expect(defaults().textShimmer, isFalse);
+      expect(defaults().textScramble, isTrue);
+      expect(defaults().dynamicToolbar, isFalse);
+      expect(container.read(performancePrefsProvider).hasEffectOverrides, isTrue);
+
+      final store = await SharedPreferences.getInstance();
+      expect(store.getBool(PerformancePrefsController.progressiveBlurKey), isTrue);
+      expect(store.getBool(PerformancePrefsController.textShimmerKey), isFalse);
+      expect(store.getBool(PerformancePrefsController.textScrambleKey), isTrue);
+      expect(store.getBool(PerformancePrefsController.dynamicToolbarKey), isFalse);
+
+      // Turning animations off gates all 4 motion details.
+      await prefs.setAnimations(false);
+      expect(defaults().progressiveBlur, isFalse);
+      expect(defaults().textShimmer, isFalse);
+      expect(defaults().textScramble, isFalse);
+      expect(defaults().dynamicToolbar, isFalse);
+
+      // Reset clears all 4 overrides and their persisted keys.
+      await prefs.resetEffects();
+      final after = container.read(performancePrefsProvider);
+      expect(after.hasEffectOverrides, isFalse);
+      expect(after.progressiveBlur, isNull);
+      expect(after.textShimmer, isNull);
+      expect(after.textScramble, isNull);
+      expect(after.dynamicToolbar, isNull);
+      expect(store.containsKey(PerformancePrefsController.progressiveBlurKey), isFalse);
+      expect(store.containsKey(PerformancePrefsController.textShimmerKey), isFalse);
+      expect(store.containsKey(PerformancePrefsController.textScrambleKey), isFalse);
+      expect(store.containsKey(PerformancePrefsController.dynamicToolbarKey), isFalse);
+      expect(defaults().progressiveBlur, isTrue);
+      expect(defaults().textScramble, isFalse);
     });
   });
 }
