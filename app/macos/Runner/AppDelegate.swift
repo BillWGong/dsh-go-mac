@@ -62,13 +62,17 @@ class AppDelegate: FlutterAppDelegate {
       UserDefaults.standard.set(true, forKey: "flutter.dsh_pending_system_quit")
       return .terminateNow
     }
-    guard MacMenuBar.shared.running else { return .terminateNow }
+    guard MacMenuBar.shared.running else {
+      // 空闲退出也交给 Flutter：Dart 的 onExitRequested 记录正常退出并停掉本机引擎，
+      // 直接 terminateNow 会跳过清理（引擎被断管退出、下次启动误记异常退出）。
+      return super.applicationShouldTerminate(sender)
+    }
     let alert = NSAlert()
     alert.messageText = "DSH 仍在执行任务"
     alert.informativeText = "退出会中断正在进行的回合并停止本机引擎。可以取消退出，关闭窗口让任务在后台继续。"
     alert.addButton(withTitle: "继续后台运行")
     alert.addButton(withTitle: "仍然退出")
-    return alert.runModal() == .alertFirstButtonReturn ? .terminateCancel : .terminateNow
+    return alert.runModal() == .alertFirstButtonReturn ? .terminateCancel : super.applicationShouldTerminate(sender)
   }
 
   override func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {
