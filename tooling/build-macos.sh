@@ -60,7 +60,7 @@ else
 fi
 
 # 3. 运行时（首次，或版本变了：缓存可能还是旧的 tar）
-runtime_version="$(sed -n 's/.*"runtimeVersion": "\([^"]*\)".*/\1/p' "$ROOT/runtime/build-runtime-macos.sh" | head -1)"
+runtime_version="$(grep -m1 '^RUNTIME_VERSION=' "$ROOT/runtime/build-runtime-macos.sh" | sed -E 's/.*:-([^}]+)\}.*/\1/')"
 manifest="$APP/assets/runtime-macos/manifest.json"
 manifest_version="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("runtimeVersion",""))' "$manifest" 2>/dev/null || true)"
 archive_name="$(python3 -c 'import json,os,sys;print(os.path.basename(json.load(open(sys.argv[1])).get("archive","")))' "$manifest" 2>/dev/null || true)"
