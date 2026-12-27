@@ -9,6 +9,7 @@ import '../../desktop/ui/desktop_layout_state.dart' show desktopFirstRunDoneProv
 import '../../desktop/window.dart';
 import '../../l10n/l10n.dart';
 import '../../macos/window_chrome.dart';
+import '../../macos/skydive_mac_page.dart';
 import '../../runtime/local_footprint.dart';
 import '../../runtime/runtime_state.dart';
 import '../../state/agent_backend_state.dart';
@@ -257,6 +258,15 @@ class SettingsScreen extends ConsumerWidget {
               spot: SettingsIndex.entry(SettingsPageId.media),
               onTap: () => _push(context, const MediaSettingsPage()),
             ),
+            if (macDesktopUi)
+              SettingsTile(
+                key: const ValueKey('settings-skydive'),
+                icon: Icons.auto_awesome_motion_rounded,
+                tint: SettingsHues.abilities,
+                title: 'Skydive for Mac',
+                subtitle: AppLocale.isEnglish ? 'Beta · screen sharing with realtime AI guidance' : 'Beta · 屏幕共享与 AI 实时指导',
+                onTap: () => ref.read(macSkydiveRequestProvider.notifier).open(),
+              ),
             if (ref.watch(operatingSystemProvider) == 'ohos') const LinuxEnvironmentTile(tint: SettingsHues.abilities),
             SettingsTile(
               icon: AppIcons.plugin,
