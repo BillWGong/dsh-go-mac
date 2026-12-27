@@ -17542,7 +17542,7 @@ class L10nEn extends L10n {
 
   @override
   String get insightsFooter =>
-      'A separate, on-by-default product analytics pipeline, fully independent from the upstream usage statistics above (own consent, install ID, queue and server). It only measures installs that keep it on: feature usage, version, platform, coarse region, model category, update funnel and standardized error categories. It never collects chats, prompts, replies, code, file paths, commands, keys, serial numbers or raw logs. Counts describe installs, not natural persons. Turn it off and delete data below at any time.';
+      'A separate, off-by-default product analytics pipeline, fully independent from the upstream usage statistics above (own consent, install ID, queue and server). Only installs that explicitly turn it on are counted: feature usage, version, platform, coarse region, model category, update funnel and standardized error categories. It never collects chats, prompts, replies, code, file paths, commands, keys, serial numbers or raw logs. Counts describe installs, not natural persons. Turn it on, turn it off and delete data below at any time.';
 
   @override
   String get insightsStatusUndecided => 'Off';
@@ -17558,7 +17558,7 @@ class L10nEn extends L10n {
 
   @override
   String get insightsToggleSubtitle =>
-      'On by default; turn it off anytime. While off, nothing is collected or sent and the local queue is cleared.';
+      'Off by default; nothing is collected or sent until you turn it on. Turning it off stops collection and clears the local queue.';
 
   @override
   String get insightsToggleOnSubtitle =>
@@ -29144,7 +29144,7 @@ class L10nEn extends L10n {
 
   @override
   String get shellUsagePrivacyStats =>
-      'Anonymous usage stats are on by default and never include chats, files, or account info. Turn them off in Settings › Privacy & Sharing.';
+      'Anonymous usage stats are off by default and never include chats, files, or account info. Turn them on or off in Settings › Privacy & Sharing.';
 
   @override
   String get shellUsagePrivacyAndroid =>

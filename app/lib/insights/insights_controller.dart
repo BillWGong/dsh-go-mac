@@ -179,27 +179,9 @@ class InsightsController extends Notifier<InsightsState> {
       if (consent == InsightsConsent.granted && _acceptedPrivacy != insightsPrivacyVersion) {
         consent = InsightsConsent.undecided;
       }
-      // 默认开启：新安装与从旧版本升级、从未做过选择的用户自动加入 DSH Insights；
-      // 明确关闭过（denied）或需要重新确认新隐私版本的保持关闭，可在设置中随时关闭/删除。
-      var autoEnrolled = false;
-      if (consentRaw == null) {
-        if (!_hasIdentity) {
-          _installId = _newId(16);
-          _deleteToken = _newId(32);
-        }
-        _acceptedPrivacy = insightsPrivacyVersion;
-        consent = InsightsConsent.granted;
-        autoEnrolled = true;
-      }
-      if (autoEnrolled) {
-        final id = _installId!;
-        final token = _deleteToken!;
-        await prefs.setString(consentKey, 'granted');
-        await prefs.setString(privacyKey, insightsPrivacyVersion);
-        await prefs.setString(installIdKey, id);
-        await prefs.setString(deleteTokenKey, token);
-        await prefs.remove(lastRunVersionKey);
-      }
+      // 默认关闭：新安装与从未做过选择的用户保持「未开启」，不生成标识、不收集、不发送；
+      // 只有用户在设置里明确开启（enable）后才开始统计。明确关闭过（denied）或需要重新
+      // 确认新隐私版本的保持关闭；可在设置中随时开启、关闭或删除数据。
       if (ref.mounted) {
         state = InsightsState(
           loaded: true,

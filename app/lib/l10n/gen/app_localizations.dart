@@ -30711,7 +30711,7 @@ abstract class L10n {
   /// No description provided for @insightsFooter.
   ///
   /// In zh, this message translates to:
-  /// **'独立的、默认开启的产品分析，与上面的上游统计完全分开（独立授权、安装标识、队列和服务器）。仅统计开启统计的安装实例的功能使用、版本、平台、粗粒度地区、模型类别、更新漏斗和标准化错误类别；不收集对话、提示词、回复、代码、文件路径、命令、密钥、设备序列号或原始日志。统计的是安装实例，不是真实自然人数。可在下方随时关闭并删除数据。'**
+  /// **'独立的、默认关闭的产品分析，与上面的上游统计完全分开（独立授权、安装标识、队列和服务器）。开启后仅统计开启统计的安装实例的功能使用、版本、平台、粗粒度地区、模型类别、更新漏斗和标准化错误类别；不收集对话、提示词、回复、代码、文件路径、命令、密钥、设备序列号或原始日志。统计的是安装实例，不是真实自然人数。可在下方随时开启、关闭并删除数据。'**
   String get insightsFooter;
 
   /// No description provided for @insightsStatusUndecided.
@@ -30741,7 +30741,7 @@ abstract class L10n {
   /// No description provided for @insightsToggleSubtitle.
   ///
   /// In zh, this message translates to:
-  /// **'默认开启，可随时关闭；关闭后不再收集或发送，并清理本地队列。'**
+  /// **'默认关闭；开启后才会收集并发送，关闭后不再收集或发送，并清理本地队列。'**
   String get insightsToggleSubtitle;
 
   /// No description provided for @insightsToggleOnSubtitle.
@@ -50895,7 +50895,7 @@ abstract class L10n {
   /// No description provided for @shellUsagePrivacyStats.
   ///
   /// In zh, this message translates to:
-  /// **'匿名统计默认开启，不含对话、文件和账号信息，可在「设置 › 隐私与分享」关闭。'**
+  /// **'匿名统计默认关闭，不含对话、文件和账号信息，可在「设置 › 隐私与分享」开启或关闭。'**
   String get shellUsagePrivacyStats;
 
   /// No description provided for @shellUsagePrivacyAndroid.
