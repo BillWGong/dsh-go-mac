@@ -3,6 +3,9 @@ import FlutterMacOS
 
 @main
 class AppDelegate: FlutterAppDelegate {
+  /// `keyAEQuitReason`：系统注销、重启、关机时发出的退出事件。
+  private static let quitReason = AEKeyword(0x7768_793F) // 'why?'
+
   override func applicationDidFinishLaunching(_ notification: Notification) {
     // 菜单栏按 Mac 习惯重排（原版 Android 没有菜单）。
     MacHost.shared.installMenu()
@@ -24,7 +27,13 @@ class AppDelegate: FlutterAppDelegate {
 
   /// Quitting during a running turn asks first; closing the window is the
   /// non-destructive "keep working in the background" path.
+  /// 注销 / 重启 / 关机时系统只等一会儿，弹确认框会被当成拒绝并中断注销，直接放行。
   override func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    if NSAppleEventManager.shared().currentAppleEvent?.attributeDescriptor(forKeyword: Self.quitReason) != nil {
+      // Dart 收不到正常退出回调：给下一次启动留标记，别把系统关机算成异常退出。
+      UserDefaults.standard.set(true, forKey: "flutter.dsh_pending_system_quit")
+      return .terminateNow
+    }
     guard MacMenuBar.shared.running else { return .terminateNow }
     let alert = NSAlert()
     alert.messageText = "DSH 仍在执行任务"

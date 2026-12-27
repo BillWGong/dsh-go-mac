@@ -101,6 +101,10 @@ class InsightsController extends Notifier<InsightsState> {
   static const deletePendingKey = 'insights.delete_pending';
   static const sessionOpenKey = 'insights.session_open';
 
+  /// 原生层在系统注销 / 重启 / 关机放行退出前写入（AppDelegate，UserDefaults 的
+  /// `flutter.` 前缀键）：这种退出不是应用异常，下一次启动不计 abnormal_exit。
+  static const systemQuitKey = 'dsh_pending_system_quit';
+
   static const flushDebounce = Duration(seconds: 6);
   static const minRetry = Duration(minutes: 30);
   static const maxRetry = Duration(hours: 24);
@@ -308,8 +312,12 @@ class InsightsController extends Notifier<InsightsState> {
         _queue.recordUpdate(_day, platform.appVersion, InsightsUpdateStage.upgraded, platform.appVersion);
       }
       // A still-open session marker from the previous process means it ended
-      // without going through the normal exit path.
-      abnormalExit = prefs.getBool(sessionOpenKey) == true;
+      // without going through the normal exit path — unless the native layer
+      // let a system logout / restart / shutdown through (it cannot wait for
+      // Dart's clean-exit callback).
+      final systemQuit = prefs.getBool(systemQuitKey) == true;
+      abnormalExit = prefs.getBool(sessionOpenKey) == true && !systemQuit;
+      if (systemQuit) await prefs.remove(systemQuitKey);
       await prefs.setString(lastRunVersionKey, platform.appVersion);
       await prefs.setBool(sessionOpenKey, true);
     } catch (_) {}

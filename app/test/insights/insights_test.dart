@@ -373,4 +373,46 @@ void main() {
       expect(insightsUtcDay(DateTime.utc(2026, 12, 17, 23, 59)), '2026-12-17');
     });
   });
+
+  group('abnormal exit detection', () {
+    Future<List<String>> launchNames(_Harness h) async {
+      await h.settle();
+      await h.controller.start();
+      await h.controller.appForeground();
+      await h.controller.flush(force: true);
+      final events = (h.transport.calls.last.json['events'] as List).cast<Map<String, Object?>>();
+      return events
+          .where((e) => e['type'] == 'stability')
+          .map((e) => '${e['name']}')
+          .toList();
+    }
+
+    test('a still-open session marker counts as an abnormal exit', () async {
+      final h = _harness(initialPrefs: {'insights.session_open': true});
+      final names = await launchNames(h);
+      expect(names, contains('session_start'));
+      expect(names, contains('abnormal_exit'));
+    });
+
+    test('a system logout or shutdown marker is not an abnormal exit', () async {
+      final h = _harness(
+        initialPrefs: {'insights.session_open': true, InsightsController.systemQuitKey: true},
+      );
+      final names = await launchNames(h);
+      expect(names, contains('session_start'));
+      expect(names, isNot(contains('abnormal_exit')));
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getBool(InsightsController.systemQuitKey), isNull);
+    });
+
+    test('a clean exit clears the marker so the next launch is not abnormal', () async {
+      final h = _harness();
+      await h.settle();
+      await h.controller.start();
+      await h.controller.appForeground();
+      await h.controller.recordCleanExit();
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getBool(InsightsController.sessionOpenKey), isFalse);
+    });
+  });
 }

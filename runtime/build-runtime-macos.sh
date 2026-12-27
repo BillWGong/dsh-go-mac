@@ -10,7 +10,7 @@
 #   bash runtime/build-runtime-macos.sh --clean      # 丢掉缓存重新下载
 #
 # 产物：
-#   app/assets/runtime-macos/runtime-arm64.tar.gz    （顶层目录 runtime/）
+#   app/assets/runtime-macos/runtime-arm64.tar.xz    （顶层目录 runtime/）
 #   app/assets/runtime-macos/manifest.json           （版本、sha256、启动 argv）
 #
 # 缓存：runtime/.cache/macos/（Node 发行版、npm ci 出来的依赖树），可重复使用。
@@ -127,10 +127,12 @@ cat >"$STAGE/runtime/etc/dsh-app/runtime.json" <<EOF
 }
 EOF
 
-say "打包（gzip）"
-archive="runtime-arm64.tar.gz"
+say "打包（xz）"
+archive="runtime-arm64.tar.xz"
 rm -f "$OUT/$archive"
-tar --no-xattrs -czf "$OUT/$archive" -C "$STAGE" runtime
+# xz 比 gzip 小得多（Node + DSH 依赖树以 JS/文本为主），DMG 里已压缩的
+# 归档也不会再被 UDZO 压小；系统自带的 bsdtar 直接支持解压 .tar.xz。
+tar --no-xattrs -cJf "$OUT/$archive" -C "$STAGE" runtime
 bytes=$(stat -f%z "$OUT/$archive")
 sha=$(shasum -a 256 "$OUT/$archive" | cut -d' ' -f1)
 unpacked=$(du -sk "$STAGE/runtime" | cut -f1)

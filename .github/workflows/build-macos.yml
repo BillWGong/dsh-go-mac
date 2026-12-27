@@ -45,11 +45,11 @@ jobs:
         uses: actions/cache@v4
         with:
           path: |
-            app/assets/runtime-macos/runtime-arm64.tar.gz
+            app/assets/runtime-macos/runtime-arm64.tar.xz
             app/assets/runtime-macos/manifest.json
-          key: runtime-macos-r8-${{ hashFiles('runtime/build-runtime-macos.sh', 'runtime/locks/**', 'runtime/patches/**', 'runtime/bridge/**') }}
+          key: runtime-macos-r8-xz-${{ hashFiles('runtime/build-runtime-macos.sh', 'runtime/locks/**', 'runtime/patches/**', 'runtime/bridge/**') }}
           restore-keys: |
-            runtime-macos-r8-
+            runtime-macos-r8-xz-
 
       - name: build dmg
         run: |
@@ -57,7 +57,11 @@ jobs:
           xcrun --sdk macosx --show-sdk-path
           # A restored archive from the previous engine must not be packaged.
           manifest=app/assets/runtime-macos/manifest.json
-          if [[ ! -f "$manifest" ]] || ! grep -q '"dshVersion": "0.3.0-rc.1"' "$manifest" || ! grep -q '"runtimeVersion": "macos-r8"' "$manifest"; then
+          archive=""
+          if [[ -f "$manifest" ]]; then
+            archive="$(python3 -c 'import json,os,sys;print(os.path.basename(json.load(open(sys.argv[1])).get("archive","")))' "$manifest" 2>/dev/null || true)"
+          fi
+          if [[ ! -f "$manifest" || -z "$archive" || ! -f "app/assets/runtime-macos/$archive" ]] || ! grep -q '"dshVersion": "0.3.0-rc.1"' "$manifest" || ! grep -q '"runtimeVersion": "macos-r8"' "$manifest"; then
             bash runtime/build-runtime-macos.sh
           fi
           grep -q '"dshVersion": "0.3.0-rc.1"' "$manifest"
