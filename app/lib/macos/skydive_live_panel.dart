@@ -82,12 +82,29 @@ class _SkydiveLivePanelState extends State<SkydiveLivePanel> {
                 style: theme.textTheme.bodyMedium,
               ),
             ),
-            if (!s.signedIn)
+            if (!s.signedIn && s.phase == SkydiveLivePhase.signingIn)
+              Wrap(
+                spacing: 6,
+                children: [
+                  OutlinedButton.icon(
+                    key: const ValueKey('skydive-reopen-browser'),
+                    onPressed: () => unawaited(s.reopenBrowser()),
+                    icon: const Icon(Icons.open_in_browser_rounded, size: 16),
+                    label: Text(_t('Reopen browser', '重新打开浏览器')),
+                  ),
+                  FilledButton.tonalIcon(
+                    onPressed: null,
+                    icon: const Icon(Icons.hourglass_top_rounded, size: 16),
+                    label: Text(_t('Waiting for browser…', '等待浏览器授权…')),
+                  ),
+                ],
+              )
+            else if (!s.signedIn)
               FilledButton.tonalIcon(
                 key: const ValueKey('skydive-sign-in'),
                 onPressed: _busy ? null : () => unawaited(s.signIn()),
                 icon: const Icon(Icons.login_rounded, size: 16),
-                label: Text(s.phase == SkydiveLivePhase.signingIn ? _t('Waiting for browser…', '等待浏览器授权…') : _t('Sign in with ChatGPT', '使用 ChatGPT 登录')),
+                label: Text(_t('Sign in with ChatGPT', '使用 ChatGPT 登录')),
               )
             else
               TextButton(

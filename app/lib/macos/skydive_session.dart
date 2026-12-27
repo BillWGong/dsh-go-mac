@@ -24,6 +24,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../phone/skydive/skydive_auth.dart';
 import 'skydive_mac.dart';
@@ -84,6 +85,7 @@ class SkydiveLiveSession extends ChangeNotifier {
   MacCaptureTarget? _target;
   Timer? _restoreVolumeTimer;
   bool _disposed = false;
+  String? _authorizeUrl;
 
   /// Loads stored credentials (if any) without any network call.
   Future<void> init() async {
@@ -111,7 +113,10 @@ class SkydiveLiveSession extends ChangeNotifier {
       if (!handle.browserLaunched) {
         throw const SkydiveAuthException('browser_unavailable', '无法打开系统浏览器');
       }
-      final callback = await server.future.timeout(const Duration(minutes: 3));
+      _authorizeUrl = handle.session.authorizeUrl;
+      _status = '请在浏览器中选择账号并授权（等待回调）…';
+      _safeNotify();
+      final callback = await server.future.timeout(const Duration(minutes: 6));
       _creds = await _auth.exchangeCode(code: callback.code, codeVerifier: handle.session.codeVerifier);
       _phase = SkydiveLivePhase.idle;
       _status = 'ChatGPT 已登录（${_creds!.planLabel}）';
@@ -124,6 +129,17 @@ class SkydiveLiveSession extends ChangeNotifier {
     } finally {
       await handle?.server?.close().catchError((_) {});
       _safeNotify();
+    }
+  }
+
+  /// Re-opens the official authorize page while a sign-in is waiting for the browser.
+  Future<void> reopenBrowser() async {
+    final url = _authorizeUrl;
+    if (url == null) return;
+    try {
+      await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+    } on Object {
+      // The person can still finish in the tab that is already open.
     }
   }
 
