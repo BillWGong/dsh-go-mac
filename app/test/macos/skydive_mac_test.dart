@@ -183,7 +183,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('skydive-start')));
     await tester.pumpAndSettle();
     expect(fake.log, contains('startSession'));
-    expect(find.textContaining('没有可用的 Skydive 实时服务授权'), findsOneWidget);
+    expect(find.textContaining('尚未接入 Skydive 实时媒体管线'), findsOneWidget);
   });
 }
 

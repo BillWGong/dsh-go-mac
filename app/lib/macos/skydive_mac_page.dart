@@ -141,8 +141,8 @@ class _MacSkydivePageState extends ConsumerState<MacSkydivePage> {
       if (mounted) {
         setState(() => _error = e.serviceUnavailable
             ? _t(
-                'This build has no authorized realtime Skydive service, so no session was started.',
-                '当前构建没有可用的 Skydive 实时服务授权，未启动会话。',
+                'Realtime media is not wired into this macOS build yet, so no session was started (ChatGPT sign-in and the service handshake were verified separately).',
+                '当前 macOS 构建尚未接入 Skydive 实时媒体管线，未启动会话（ChatGPT 登录与服务握手已单独验证可用）。',
               )
             : _t('${e.message} (${e.code})', '操作失败：${e.message}（${e.code}）'));
       }
@@ -353,8 +353,8 @@ class _MacSkydivePageState extends ConsumerState<MacSkydivePage> {
                 decoration: BoxDecoration(color: scheme.surfaceContainerHighest, borderRadius: BorderRadius.circular(12)),
                 child: Text(
                   _t(
-                    'Realtime cloud sessions are unavailable on this macOS build: the Skydive service has no usable third-party macOS authorization, and this app never fakes a connection or borrows another client\'s identity. The local macOS pieces below are real and only run when you press a button. Nothing is sent to DSH Insights.',
-                    'Skydive 实时云端会话在当前 macOS 构建不可用：上游实时服务没有向第三方 macOS 客户端提供可用授权，应用不会伪造连接，也不会冒用其他客户端身份。下面的本地 macOS 能力是真实的，只在你按下按钮时运行；不会向 DSH Insights 发送任何屏幕、语音或标注内容。',
+                    'Realtime cloud sessions are not wired into this macOS build yet: ChatGPT sign-in and the Skydive service handshake were verified in isolated testing, but the native H.264 screen/microphone media pipeline and session UI are still being built. Nothing here starts a fake session or borrows another client\'s identity. The local macOS pieces below are real and only run when you press a button. Nothing is sent to DSH Insights.',
+                    'Skydive 实时云端会话尚未在 macOS 接入：ChatGPT 登录与 Skydive 服务握手已在隔离测试中验证通过，但本机构建的 H.264 屏幕/麦克风实时媒体管线与会话界面尚未完成；这里不会伪造会话，也不会冒用其他客户端身份。下面的本地 macOS 能力是真实的，只在你按下按钮时运行；不会向 DSH Insights 发送任何屏幕、语音或标注内容。',
                   ),
                   style: theme.textTheme.bodySmall,
                 ),
