@@ -91,6 +91,13 @@ class MacWindow {
     } catch (_) {}
   }
 
+  /// 登录项启动时不弹出窗口：留在菜单栏，点状态栏图标或 Dock 可再打开。
+  static Future<void> hide() async {
+    try {
+      await _methods.invokeMethod<void>('hide');
+    } catch (_) {}
+  }
+
   /// 卸下订阅（测试用）。
   @visibleForTesting
   static Future<void> reset() async {

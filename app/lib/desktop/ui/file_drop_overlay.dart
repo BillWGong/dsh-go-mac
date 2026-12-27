@@ -36,7 +36,7 @@ class _DesktopDropOverlayState extends State<DesktopDropOverlay> {
   void _syncRegistration() {
     if (!mounted) return;
     final active =
-        isDesktop && widget.enabled && TickerMode.valuesOf(context).enabled && (ModalRoute.isCurrentOf(context) ?? true);
+        usesDesktopRunner && widget.enabled && TickerMode.valuesOf(context).enabled && (ModalRoute.isCurrentOf(context) ?? true);
     if (active) {
       DesktopFileDrop.instance.register(DesktopDropTargetEntry(id: _id, onDrop: _handleDrop));
       _registered = true;
@@ -76,7 +76,7 @@ class _DesktopDropOverlayState extends State<DesktopDropOverlay> {
 
   @override
   Widget build(BuildContext context) {
-    if (!isDesktop) return widget.child;
+    if (!usesDesktopRunner) return widget.child;
     return Stack(
       fit: StackFit.passthrough,
       children: [

@@ -1356,9 +1356,9 @@ class _AgentChatScreenState extends ConsumerState<AgentChatScreen> with WidgetsB
                     voice: _voice,
                     onKeyEvent: _composerKey,
                     onContentInserted: connected ? _pasteContent : null,
-                    onDesktopPaste: isDesktop && connected ? _pasteDesktop : null,
+                    onDesktopPaste: usesDesktopRunner && connected ? _pasteDesktop : null,
                     hasDesktopClipboardAttachment:
-                        isDesktop && connected ? () => ref.read(desktopClipboardProvider).hasAttachment() : null,
+                        usesDesktopRunner && connected ? () => ref.read(desktopClipboardProvider).hasAttachment() : null,
                     hasAttachments: _drafts.isNotEmpty,
                     leading: TextFieldTapRegion(
                       groupId: _composerGroup,

@@ -29,3 +29,23 @@ class MainFlutterWindow: NSWindow {
     super.awakeFromNib()
   }
 }
+
+// MARK: - 拖进来的文件 / 文件夹
+
+extension MainFlutterWindow: NSDraggingDestination {
+  func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+    MacDesktopChannel.shared.dragEntered(sender)
+  }
+
+  func draggingUpdated(_ sender: any NSDraggingInfo) -> NSDragOperation {
+    MacDesktopChannel.shared.dragUpdated()
+  }
+
+  func draggingExited(_ sender: (any NSDraggingInfo)?) {
+    MacDesktopChannel.shared.dragLeft()
+  }
+
+  func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+    MacDesktopChannel.shared.dropped(sender)
+  }
+}

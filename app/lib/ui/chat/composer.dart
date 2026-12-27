@@ -413,7 +413,7 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
     final key = event.logicalKey;
     final onDesktopPaste = widget.onDesktopPaste;
     final dictating = widget.voice?.active ?? false;
-    if (isDesktop && onDesktopPaste != null && !dictating && isDesktopPasteKeyEvent(event)) {
+    if (usesDesktopRunner && onDesktopPaste != null && !dictating && isDesktopPasteKeyEvent(event)) {
       if (!_pasting) {
         _pasting = true;
         final editable =
@@ -673,7 +673,7 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
                     },
                     contextMenuBuilder: (context, editableTextState) {
                       final onDesktopPaste = widget.onDesktopPaste;
-                      if (isDesktop && onDesktopPaste != null && !dictating && phase != VoicePhase.starting) {
+                      if (usesDesktopRunner && onDesktopPaste != null && !dictating && phase != VoicePhase.starting) {
                         return buildDesktopPasteContextMenu(
                           context,
                           editableTextState,

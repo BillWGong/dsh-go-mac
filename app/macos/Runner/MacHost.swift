@@ -69,6 +69,8 @@ final class MacHost: NSObject {
 
     MacNotify.shared.attach(messenger: messenger)
     MacFiles.shared.attach(messenger: messenger)
+    // `dsh/desktop`：拖放文件、剪贴板附件、登录项、自更新替换（Dart 侧 lib/desktop/runner_channel.dart）。
+    MacDesktopChannel.shared.attach(window: window, messenger: messenger)
     MacPerformance.shared.attach(messenger: messenger)
     MacVoice.shared.attach(messenger: messenger)
     MacPetOverlay.shared.attach(messenger: messenger)
@@ -127,6 +129,10 @@ final class MacHost: NSObject {
       result(nil)
     case "zoom":
       window?.performZoom(nil)
+      result(nil)
+    case "hide":
+      // 登录项启动：窗口先不弹出来，留在菜单栏（Dock / 状态栏 / 深链可再打开）。
+      window?.orderOut(nil)
       result(nil)
     default:
       result(FlutterMethodNotImplemented)

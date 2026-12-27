@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
+import '../../macos/mac_login_item.dart';
 import '../../macos/macos_support.dart';
 import '../../macos/phone_link_page.dart';
 import '../../runtime/runtime_bridge.dart';
@@ -218,6 +219,7 @@ class EngineScreen extends ConsumerWidget {
             if (isMacDesktop && !status.official)
               SettingsSection(
                 children: [
+                  const _MacLoginItemTile(),
                   SettingsTile(
                     icon: AppIcons.phoneStorage,
                     title: AppLocale.isEnglish ? 'Phone link' : '手机连接',
@@ -422,6 +424,65 @@ class _Capsule extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// macOS 登录项开关（SMAppService.mainApp，macOS 13+）：登录电脑后自动启动，不弹窗口。
+class _MacLoginItemTile extends StatefulWidget {
+  const _MacLoginItemTile();
+
+  @override
+  State<_MacLoginItemTile> createState() => _MacLoginItemTileState();
+}
+
+class _MacLoginItemTileState extends State<_MacLoginItemTile> {
+  bool _enabled = false;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_refresh());
+  }
+
+  Future<void> _refresh() async {
+    final enabled = await MacLoginItem.isEnabled();
+    if (mounted) setState(() => _enabled = enabled);
+  }
+
+  Future<void> _toggle(bool next) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    await MacLoginItem.setEnabled(next);
+    final actual = await MacLoginItem.isEnabled();
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _enabled = actual;
+    });
+    if (next && !actual) {
+      final en = AppLocale.isEnglish;
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(
+          content: Text(
+            en
+                ? 'macOS did not enable the login item. Turn it on in System Settings › General › Login Items (macOS 13 or later).'
+                : '系统没有启用登录项。请在「系统设置 › 通用 › 登录项」里手动打开（需要 macOS 13 及以上）。',
+          ),
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return SettingsSwitchTile(
+      title: l10n.desktopAutoStart,
+      subtitle: l10n.macAutoStartHint,
+      value: _enabled,
+      onChanged: _busy ? null : (v) => unawaited(_toggle(v)),
     );
   }
 }

@@ -6,6 +6,34 @@ class AppDelegate: FlutterAppDelegate {
   /// `keyAEQuitReason`：系统注销、重启、关机时发出的退出事件。
   private static let quitReason = AEKeyword(0x7768_793F) // 'why?'
 
+  private var openedAtLogin: Bool?
+  private var waiting: [(Bool) -> Void] = []
+  private var launch: NSObjectProtocol?
+
+  override init() {
+    super.init()
+    launch = NotificationCenter.default.addObserver(
+      forName: NSApplication.didFinishLaunchingNotification, object: nil, queue: nil
+    ) { [weak self] _ in
+      // 打开 App 的事件只在启动这一下拿得到：判断是不是登录项拉起的。
+      let event = NSAppleEventManager.shared().currentAppleEvent
+      let reason = event?.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue
+      self?.settleLaunch(
+        event?.eventID == AEEventID(kAEOpenApplication) && reason == OSType(keyAELaunchedAsLogInItem))
+    }
+  }
+
+  /// 是否由登录项启动；启动完成后回答。
+  func whenLaunched(_ answer: @escaping (Bool) -> Void) {
+    if let openedAtLogin { answer(openedAtLogin) } else { waiting.append(answer) }
+  }
+
+  private func settleLaunch(_ atLogin: Bool) {
+    openedAtLogin = atLogin
+    waiting.forEach { $0(atLogin) }
+    waiting = []
+  }
+
   override func applicationDidFinishLaunching(_ notification: Notification) {
     // 菜单栏按 Mac 习惯重排（原版 Android 没有菜单）。
     MacHost.shared.installMenu()

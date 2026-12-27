@@ -21,10 +21,12 @@ import 'launch/launch_state.dart';
 import 'links/page_links.dart' show registerPageLink, tavernPageLink;
 import 'macos/mac_architecture.dart';
 import 'macos/mac_architecture_page.dart';
+import 'macos/mac_login_item.dart';
 import 'macos/mac_runtime.dart';
 import 'macos/macos_support.dart';
 import 'macos/menu_bar.dart';
 import 'macos/official_dsh.dart';
+import 'macos/window_mode.dart' show MacWindow;
 import 'performance/performance_state.dart';
 import 'runtime/local_paths.dart';
 import 'runtime/runtime_bridge.dart' show RuntimePhase;
@@ -149,6 +151,15 @@ Future<void> _startApp([List<String> args = const []]) async {
   );
   MacMenuBar(container).start();
   _insightsContainer = container;
+  // 登录项启动（设置 › 本机引擎 › 登录时自动启动）：不弹窗口，留在菜单栏。
+  unawaited(
+    MacLoginItem.openedAtLogin()
+        .timeout(const Duration(seconds: 2), onTimeout: () => false)
+        .then((atLogin) {
+          if (atLogin) return MacWindow.hide();
+        })
+        .catchError((Object _) {}),
+  );
   // DSH Insights: an engine failure while running is an engine error, not an
   // app crash; only the engine's own failure signal is reported.
   container.listen<RuntimePhase>(localRuntimeProvider.select((s) => s.status.phase), (previous, next) {

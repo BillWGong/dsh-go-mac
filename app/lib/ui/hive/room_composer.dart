@@ -121,7 +121,7 @@ class RoomComposerState extends ConsumerState<RoomComposer> {
 
   @override
   Widget build(BuildContext context) {
-    final l10n = context.l10n, limits = _limits, to = widget.to, desk = isDesktop && limits != null;
+    final l10n = context.l10n, limits = _limits, to = widget.to, desk = usesDesktopRunner && limits != null;
     return GlassSurface(
       tier: GlassTier.chrome,
       borderRadius: const BorderRadius.all(Radius.circular(AppShape.xl)),

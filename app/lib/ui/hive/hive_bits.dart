@@ -326,7 +326,7 @@ class _HiveInputState extends State<HiveInput> {
 
   KeyEventResult _hardwareKey(FocusNode node, KeyEvent event) {
     final onDesktopPaste = widget.onDesktopPaste;
-    if (!isDesktop || onDesktopPaste == null) return KeyEventResult.ignored;
+    if (!usesDesktopRunner || onDesktopPaste == null) return KeyEventResult.ignored;
     final composing = _text.value.composing;
     if (composing.isValid && !composing.isCollapsed) return KeyEventResult.ignored;
     if (!isDesktopPasteKeyEvent(event)) return KeyEventResult.ignored;
@@ -389,7 +389,7 @@ class _HiveInputState extends State<HiveInput> {
               onSubmitted: (_) => _send(),
               contextMenuBuilder: (context, editableTextState) {
                 final onDesktopPaste = widget.onDesktopPaste;
-                if (isDesktop && onDesktopPaste != null) {
+                if (usesDesktopRunner && onDesktopPaste != null) {
                   return buildDesktopPasteContextMenu(
                     context,
                     editableTextState,
