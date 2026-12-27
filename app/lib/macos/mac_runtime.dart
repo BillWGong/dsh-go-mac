@@ -562,6 +562,11 @@ class MacRuntimeBridge implements RuntimeBridge {
         try {
           if (await backup.exists()) await backup.delete(recursive: true);
         } catch (_) {}
+        // The archive copy and the emptied unpack tree are no longer needed once
+        // the new runtime is committed; keep the support dir clean.
+        try {
+          if (await staging.exists()) await staging.delete(recursive: true);
+        } catch (_) {}
         if (keepError != null) {
           InsightsErrorBus.report(InsightsErrorCategory.storage);
           _notice('部分保留数据未能恢复，原数据已保留，稍后会重试。');
