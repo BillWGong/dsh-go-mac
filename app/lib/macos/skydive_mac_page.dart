@@ -61,10 +61,9 @@ class _MacSkydiveHostState extends ConsumerState<MacSkydiveHost> {
           insetPadding: const EdgeInsets.all(24),
           backgroundColor: Colors.transparent,
           elevation: 0,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: width, maxHeight: height),
-            child: const MacSkydivePage(),
-          ),
+          // Dialog wraps its child in IntrinsicWidth, which collapses the page
+          // to its content width; a tight SizedBox keeps the desktop size.
+          child: SizedBox(width: width, height: height, child: const MacSkydivePage()),
         ),
       );
     } finally {

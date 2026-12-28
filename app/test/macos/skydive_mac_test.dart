@@ -282,6 +282,28 @@ void main() {
     expect(find.byKey(const ValueKey('skydive-mic-level')), findsOneWidget);
   });
 
+  testWidgets('host opens a desktop-sized dialog (no IntrinsicWidth collapse)', (tester) async {
+    tester.view.physicalSize = const Size(1180, 820);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final fake = _FakePlatform(granted: true);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [macSkydivePlatformProvider.overrideWithValue(fake)],
+        child: MaterialApp(home: MacSkydiveHost(child: const _Opener())),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    final size = tester.getSize(find.byType(MacSkydivePage));
+    expect(size.width, 940);
+    expect(size.height, 680);
+    expect(tester.takeException(), isNull);
+    // Wide layout: the preview pane and the primary action sit beside the left column.
+    expect(find.byKey(const ValueKey('skydive-start')), findsOneWidget);
+  });
+
   testWidgets('narrow layout still shows permissions, target and primary action', (tester) async {
     final fake = _FakePlatform(granted: true);
     tester.view.physicalSize = const Size(520, 820);
@@ -299,6 +321,20 @@ Widget _app(MacSkydivePlatform fake) => ProviderScope(
   overrides: [macSkydivePlatformProvider.overrideWithValue(fake)],
   child: const MaterialApp(home: Scaffold(body: MacSkydivePage())),
 );
+
+class _Opener extends ConsumerWidget {
+  const _Opener();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => Scaffold(
+    body: Center(
+      child: TextButton(
+        onPressed: () => ref.read(macSkydiveRequestProvider.notifier).open(),
+        child: const Text('open'),
+      ),
+    ),
+  );
+}
 
 class _FakePlatform extends MacSkydivePlatform {
   _FakePlatform({bool granted = false})
