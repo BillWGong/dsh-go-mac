@@ -148,6 +148,10 @@ jobs:
           print('并在「设置 › Mac 操控」中授予屏幕录制与辅助功能权限。')
           print()
           print(f'安装包 SHA-256 见 `SHA256SUMS` 与下方资产校验值。')
+          print()
+          print('Skydive is not developed in this release; please wait for the next version.')
+          print()
+          print('本版本暂未开发 skydive 服务，请等待下一版本。')
           PY
           cat "$RUNNER_TEMP/notes.md"
 
@@ -163,6 +167,6 @@ jobs:
           fi
           gh release create "$TAG" upload/*.dmg upload/SHA256SUMS upload/update.json \
             --verify-tag \
-            --title "DSH Go Mac ${TAG#v}" \
+            --title "DSH Go Mac ${TAG} 现已发布" \
             --notes-file "$RUNNER_TEMP/notes.md"
           gh release view "$TAG" --json tagName,isDraft,isPrerelease,publishedAt,url,assets

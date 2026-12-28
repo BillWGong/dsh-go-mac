@@ -2,81 +2,85 @@
 
 每个版本先中文、后英文。发版时把对应版本的正文（不含版本标题）作为 Release 正文，见 `docs/release.md`。
 
-## 2.4.0 · 2026-12-25
+## 2.4.0 · 2026-12-28
 
 ### 中文
 
-**DSH Go Mac 2.4.0：同步上游 2.3.3，新增交付中心与 Mission Control，并以默认关闭的 Beta 形态引入 Skydive for Mac 原生平台层。**
+**DSH Go Mac v2.4.0 现已发布**
 
-#### 上游适配（v2.1.1 基线 → v2.3.3）
+**强烈建议所有用户更新至 v2.4.0。**
 
-- 共享 Dart 层同步到上游 `2.3.3`：模型渠道与供应商管理、插件与 MCP、ACP / Codex / Claude Code / OpenCode 后端选择、多主机与会话、SSH 与 DSH Remote、文件/终端/工作区、审批与历史、设置/主题/国际化，以及共享层修复。
-- 更新系统升级为上游内置的 macOS DMG 更新器，同时保留 DSH Go Mac 自己的更新源与镜像（`dshgomac.lz-s.cn`），并在打开 DMG 前重新校验 SHA-256。
-- macOS 继续使用自有 Swift 平台层与内置运行时，本轮升级到 `macos-r9`（DSH `0.3.0-rc.2` + Node.js 24.22.3 + bridge 0.5.0）：同步上游 bridge 的 `lib/agents/*`（Agent Hub、ACP、外部 Agent 后端）、`lib/hive/*`（蜂巢房间）与 `lib/terminals/*`，并补齐锁定依赖（pdfjs-dist）；旧版运行时（macos-r8 及更早）在启动时自动升级并保留 `home` 里的对话、插件与设置。
-- 桌面壳补齐：`dsh/desktop` 原生通道（剪贴板图片/文件粘贴、窗口拖放文件与文件夹、登录项 `SMAppService`（macOS 13+）、自更新替换 App）；设置 › 本机引擎新增「登录时自动启动」；从登录项启动时不弹出窗口、留在菜单栏。
-- 包体继续优化：运行时归档 xz 压缩（126.8 MiB，解压 713 MiB），裁剪 source map / 类型声明 / 构建期 TS 源码 / 非 darwin-arm64 预编译（190.5 MiB）；Release App 仍为 arm64-only + 显式 Release.entitlements 重签（无 `get-task-allow`）。Full DMG 191.1 MB（182.2 MiB）；另提供 `--slim` 构建（不内置运行时归档，首次安装按需下载并校验 SHA-256，保留本地测试，本机构建 57.9 MB）。
-- 性能与真实模型验收（Round 3）：桌面宠物浮窗由逐帧 CoreGraphics 重绘改为 CALayer `contents` 换帧，空闲 App CPU 4.35% → 0.54%（中位数，3 次）；使用真实 DeepSeek API（deepseek-flash）完成多轮对话、Markdown/代码块、推理内容、停止生成、模型切换、401 错误、会话重命名/删除/重启恢复，以及真实 Agent 编程任务（read / apply_patch / bash，7 个单元测试通过，修复 3 处 Bug）验收。
-- 保留全部 Mac 专属能力：Swift 平台层、Computer Use、菜单栏 Agent、⌥Space 快速任务、系统通知与审批、性能模式、SSH/手机连接、独立更新源、DSH Insights 与既有的隐私拒绝/删除机制；应用标识、钥匙串兼容与现有用户数据不变。
+本次更新对 DSH Go Mac 的性能与资源占用进行了大幅优化，显著缩减安装包体积，优化应用启动、引擎初始化与退出流程，并带来全新的桌面功能与多项体验改进。
+
+#### 性能与资源占用
+
+- **安装包体积缩减约 46%**：完整安装包（Full DMG）由 v2.1.1 的 350.9 MB 降至约 191 MB；解压后的 App 本体由 456.9 MB 降至约 249 MB。内置运行时改用 xz 压缩并裁剪 source map、类型声明、非 arm64 预编译等开发文件，同时按 Apple Silicon 单架构构建。
+- **更低的空闲资源占用**：桌宠浮窗改为图层换帧渲染，不再每帧重绘整张位图；在同一台 M1 8 GB Mac 上实测，空闲 App CPU 降至约 0.5%（3 次中位数），引擎空闲 CPU 为 0%。
+- **更快的启动与退出**：同一台机器实测，热启动到窗口出现约 0.9–1.3 秒，正常退出约 0.3–1.7 秒且不残留后台进程，引擎就绪（bridge 可用）约 4.6 秒。
+- **引擎升级**：内置运行时升级到 `macos-r9`（DSH `0.3.0-rc.2` + Node.js 24.22.3 + bridge 0.5.0）；旧版运行时在启动时自动升级，并保留 `home` 里的对话、插件与设置。
 
 #### 新功能
 
-- **交付中心（Deliverables）**：快速任务可可选地填写交付条件（期望生成/更新的文件、需通过的构建或测试命令）；任务结束后通过真实文件系统快照差异、修改时间窗口与真实命令退出码核验，不信任模型自称完成。区分运行结束、任务成功、交付物已验证与等待人工验收；远程任务或缺少证据时标记为未验证。支持多个并行任务、重启恢复、清除本地记录、在 Finder 中显示、回到原会话与继续任务。
-- **Mission Control（任务与交付中心）**：集中展示 Running、等待批准、等待输入、断线、失败、已取消、已完成与待验收任务，优先呈现需要用户处理的项目，可从菜单栏与应用菜单直接回到对应主机/会话；不再把运行态 `running` 变为 `false` 直接当作成功。
-- **Skydive for Mac（Beta，默认关闭）**：新增独立原生平台层（ScreenCaptureKit、AVAudioEngine、AppKit）。已实现并测试：屏幕/麦克风权限申请与拒绝处理、显示器与窗口枚举（含 Retina 缩放与多显示器坐标）、单帧画面预览（仅本地临时文件，关闭即删除）、麦克风电平测试、原生 Live Island 悬浮控制条（可拖动、暂停/停止），以及可穿透、自动消失、且不被再次采集的视觉标注层。所有能力均需用户逐项触发。上游 Skydive 实时服务没有向第三方 macOS 客户端提供可用授权，因此「开始实时会话」明确返回 `skydive_service_unavailable`，不模拟连接、不绕过服务限制。
-- **首启与引导**：首次启动流程区分官方 DSH、内置运行时与远程模式，补齐 API Key 检测与跳过路径。
+- **蜂巢（Hive）桌面版**：多 Agent 房间与蜂巢拓扑图；宽窗口三栏（房间列表 / 当前房间 / 检查器），中等宽度双栏并可折叠检查器；支持房间搜索、未读提示、设备切换与成员、任务、动态查看，保留现有审批、远程设备与多 Agent 行为。
+- **Mission Control 与交付中心**：集中查看运行中、等待批准、等待输入、断线、失败、已完成与待验收任务；快速任务可填写交付条件（期望生成或更新的文件、需通过的构建或测试命令），任务结束后以真实文件与命令退出码核验，不信任模型自称完成。
+- **Agent Hub 与外部 Agent 后端**：同步上游 2.3.3 的 Agent Hub、ACP / 外部 Agent 后端、多主机与会话、模型渠道、插件与 MCP 等共享能力。
+- **公告中心**：设置 › 公告中心可浏览官方公告与历史公告，未读提示克制；重要公告以可关闭的弹窗提示一次，支持标为已读、关闭与不再提醒。公告是只读静态数据，不执行脚本、不收集设备信息，与 Insights 无关。
+- **2027 元旦彩蛋**：2027 年 1 月 1 日当天第一次正常打开应用时播放一次约 3 秒的元旦动画（2026 → 2027）；轻点任意处或按 Esc 可跳过，尊重「减弱动态效果」设置，登录项后台启动时不弹出。
+- **桌面细节**：文件与文件夹拖放、剪贴板图片/文件粘贴、登录时自动启动（macOS 13+，后台启动不弹窗）；Mac 操控（DSH Computer Use）与系统通知审批保持可用。
 
-#### 修复（DSH Insights）
+#### 体验与修复
 
-- **跨日统计幂等 Bug**：事件唯一键现在包含 UTC 日期（服务端主键迁移为 `(install_id, event_key, day)`，客户端 wire key 附带日期后缀）。同一安装第一天 3 次、第二天 5 次现在正确累计为 8 次；同日重复上报仍为幂等最大值；兼容旧客户端与历史数据。
-- **错误分类与稳定性**：细分应用异常退出、引擎启动失败、引擎运行失败、Flutter 框架异常、平台通道异常与网络异常；同一类别 60 秒内重复异常只计一次；运行时 `error` 不再直接等同于应用崩溃。
-- **稳定性单位与留存结算**：崩溃/异常会话按安装日（install-day）作为分母单位；UTC 当日未结束时不再提前结算 D1/D7/D30 队列。
-- **匿名漏斗**：新增引擎安装/启动成功、模型配置、首次发送/首次回复、任务完成/失败/取消、远程连接尝试/成功/远程任务成功、CUA 授权、快捷任务、菜单栏交互、交付物核验等匿名计数，以及首次任务完成率、任务成功率与回访率；**默认关闭**：未在「设置 › 隐私与分享」中明确开启前不收集、不排队、不上传，也没有安装标识；不采集聊天内容、提示词、路径、命令或错误原文，保留随时开启、关闭、撤回与删除能力。
+- **macOS 原生窗口**：所有页面统一按 NSWindow 原生窗口按钮（红绿灯）的实际位置留出安全区，不再遮挡标题、返回按钮与侧栏；透明标题栏、窗口拖动与双击缩放保留，全屏与竖屏版式自动适配。
+- **更新系统**：使用内置 DMG 更新器，打开安装包前重新校验 SHA-256；保留自建更新源、GitHub Releases 与加速器回退。
+- **隐私**：DSH Insights 默认关闭——未在「设置 › 隐私与分享」中明确开启前不收集、不排队、不上报，也不生成安装标识；关闭、撤回与删除能力保留。
+- **修复**：修复蜂巢在 Mac 上退回手机布局、弹窗尺寸被全局上限压缩、macOS 回车发送偏好迁移、引擎退出清理等问题。
 
-#### 已知限制
+#### 系统要求与安装
 
-- 外部 Agent 后端（Claude Code / Codex / ACP 自定义 Agent）需要本机已安装对应 CLI；本轮用本地 ACP 测试 Agent 验证了注册、会话、取消、关闭与蜂巢房间的完整生命周期，未做真实模型推理验证。
-- 本机 Agent Host 以 bridge 的 Agent Hub 形式运行在本地 DSH 引擎内（`/dsh-go/v1/agent-backends`），未启用上游桌面壳的独立 `dsh-go-agent-host` 守护进程。
-- 历史 Golden 测试基准来自上游 Linux 渲染环境；在 macOS 宿主上文字抗锯齿与部分 Mac 专属界面（Insights 区、登录项等）存在差异，未批量覆盖基准。
-- Skydive for Mac 仅提供上述本地能力；实时云端会话、语音对话与 AI 实时代理操作因缺少合法可用的服务授权而未开放。
-- 构建仍为 ad-hoc 签名、未经 Apple 公证；增量更新（Sparkle 2）仍待 Developer ID 与公证流水线。
-- M1 8 GB Release 隔离环境实测（3 次中位数）：热启动到窗口出现 1.28 s，引擎就绪（bridge 可用）4.59 s，空闲总内存占用（physical footprint，App + 引擎）721 MB，退出 1.75 s 且无残留进程；全新安装内置运行时中位数 27.9 s。桌宠浮窗改为 CALayer 逐帧换图后，空闲 App CPU 从 4.35% 降到 0.54%（3 次中位数）。未与上游 2.3.0 做同设备同条件对比（上游不内置 DSH 运行时，口径不同）。
+- 需要 Apple Silicon（arm64）与 macOS 12+；Mac 操控（DSH Computer Use）需要 macOS 14+。
+- 构建为 ad-hoc 签名、未经 Apple 公证：首次打开被 Gatekeeper 拦截时右键「打开」，或执行 `xattr -dr com.apple.quarantine "/Applications/DSH Go Mac.app"`。
+- 安装包 SHA-256 见 Release 的 `SHA256SUMS` 与 `update.json`。本版本仅提供内置完整离线运行时的 Full DMG，不提供 Slim 安装包。
+
+本版本暂未开发 skydive 服务，请等待下一版本。
 
 ### English
 
-**DSH Go Mac 2.4.0 syncs upstream 2.3.3, adds the Deliverables center and Mission Control, and introduces a default-off Beta Skydive for Mac native platform layer.**
+**DSH Go Mac v2.4.0 is now available.**
 
-#### Upstream integration (v2.1.1 baseline → v2.3.3)
+**We strongly recommend that all users update to v2.4.0.**
 
-- Shared Dart layers synced to upstream `2.3.3`: model channels and providers, plugins and MCP, ACP / Codex / Claude Code / OpenCode backend selection, multi-host and sessions, SSH and DSH Remote, files/terminal/workspace, approvals and history, settings/theme/i18n, and shared fixes.
-- The updater now uses upstream's built-in macOS DMG installer while keeping DSH Go Mac's own update feed and mirror (`dshgomac.lz-s.cn`); the DMG SHA-256 is re-verified before it is opened.
-- macOS keeps its own Swift platform layer; the bundled runtime moves to `macos-r9` (DSH `0.3.0-rc.2` + Node.js 24.22.3 + bridge 0.5.0): upstream bridge `lib/agents/*` (Agent Hub, ACP, external agent backends), `lib/hive/*` (hive rooms) and `lib/terminals/*` are synced with locked dependencies (pdfjs-dist); an older installed runtime (macos-r8 or earlier) auto-upgrades on start while keeping conversations, plugins and settings in `home`.
-- Desktop channel completed: `dsh/desktop` native channel (clipboard image/file paste, window drag-and-drop of files and folders, `SMAppService` login item (macOS 13+), self-update app replacement); 设置 › 本机引擎 gains a sign-in auto-start switch; login-item launches stay in the menu bar without opening a window.
-- Package size: xz runtime archive (126.8 MiB, 713 MiB unpacked) with source maps, type declarations, build-only TS sources and non-darwin-arm64 prebuilds pruned (190.5 MiB); Release app stays arm64-only and re-signed with explicit Release.entitlements (no `get-task-allow`). Full DMG is 191.1 MB (182.2 MiB); a `--slim` build (no bundled archive, on-demand download with SHA-256 check) is kept for local testing (57.9 MB locally built).
-- Performance and real-model QA (Round 3): desktop-pet overlay frames now switch a CALayer's `contents` instead of redrawing through CoreGraphics every frame; idle app CPU dropped from 4.35% to 0.54% (median of 3). Verified with the real DeepSeek API (deepseek-flash): multi-turn chat, Markdown/code blocks, reasoning content, stop generation, model switch, 401 error, session rename/delete/restart recovery, and a real agent coding task (read / apply_patch / bash, 7 unit tests passing, 3 bugs fixed).
-- Every Mac-exclusive capability is preserved: Swift platform layer, Computer Use, menu-bar agent, ⌥Space Quick Task, notifications and approvals, performance mode, SSH/phone link, independent update feed, DSH Insights and its existing decline/delete controls. Bundle identity, keychain compatibility and existing user data are unchanged.
+This release brings major performance and resource usage improvements, a significantly smaller installer, optimized startup and shutdown, and a range of new desktop features and refinements.
+
+#### Performance and resource usage
+
+- **Installer about 46% smaller**: the full DMG drops from 350.9 MB in v2.1.1 to about 191 MB, and the unpacked app from 456.9 MB to about 249 MB. The bundled runtime now uses xz compression, ships arm64-only, and leaves out source maps, type declarations and other development files.
+- **Lower idle resource usage**: the desktop pet overlay swaps layer contents instead of redrawing the bitmap every frame; on the same M1 8 GB Mac, idle app CPU measured about 0.5% (median of 3 runs), with the engine at 0%.
+- **Faster startup and shutdown**: on the same machine, warm launch to the window takes about 0.9–1.3 s, a normal quit about 0.3–1.7 s with no leftover processes, and the engine bridge is ready in about 4.6 s.
+- **Engine upgrade**: the bundled runtime moves to `macos-r9` (DSH `0.3.0-rc.2` + Node.js 24.22.3 + bridge 0.5.0); an older runtime upgrades automatically on launch while keeping conversations, plugins and settings in `home`.
 
 #### New features
 
-- **Deliverables center**: Quick Task accepts optional delivery conditions (files expected to be created/updated, build or test commands to pass). When the turn ends, delivery is verified through real filesystem snapshot diffs, modification-time windows and real command exit codes — never on the model's claim alone. Run ended, task succeeded, delivery verified and ready for human review are distinct states; remote tasks or missing evidence are marked unverified. Supports parallel tasks, restart recovery, clearing local records, Reveal in Finder, opening the original chat and continuing the task.
-- **Mission Control**: a single view of running, waiting-for-approval, waiting-for-input, disconnected, failed, cancelled, completed and ready-for-review tasks, prioritising items that need the user. Jumps back to the right host/session from the menu bar and app menu. A `running` flag turning false is no longer treated as success.
-- **Skydive for Mac (Beta, off by default)**: new native platform layer (ScreenCaptureKit, AVAudioEngine, AppKit). Implemented and tested: screen/microphone permission prompts and denial handling, display and window enumeration with Retina scale and multi-display coordinates, single-frame local preview (temp file deleted on close), microphone level probe, native draggable Live Island controls with pause/stop, and a click-through auto-dismissing guidance overlay excluded from capture. Every capability runs only on an explicit user action. Upstream's realtime Skydive service has no usable authorization for third-party macOS clients, so "Start live session" honestly returns `skydive_service_unavailable`; no connection is simulated and no service limit is bypassed.
-- **First-run flow**: the welcome flow distinguishes official DSH, bundled runtime and remote mode, with API key detection and a skip path.
+- **Hive for the desktop**: multi-agent rooms with the hive map; three columns on wide windows (rooms / current room / inspector), two columns with a collapsible inspector on medium widths; room search, unread marks, device switching, and member, task and activity inspection; existing approvals, remote devices and multi-agent behaviour are preserved.
+- **Mission Control and Deliverables**: one view of running, waiting-for-approval, waiting-for-input, disconnected, failed, completed and ready-for-review tasks. Quick Task accepts optional delivery conditions (files to create or update, build or test commands) and verifies them through real files and command exit codes — never on the model's claim alone.
+- **Agent Hub and external agent backends**: upstream 2.3.3's Agent Hub, ACP / external agent backends, multi-host and sessions, model providers, plugins and MCP shared capabilities.
+- **Announcement Center**: Settings › Announcements lists official and past announcements with a restrained unread mark; important ones open a closable dialog once and can be marked read, closed or muted. The feed is read-only static data — no scripts, no device information, independent of Insights.
+- **2027 New Year moment**: on the first normal launch on 1 January 2027, a ~3 s greeting plays once (2026 → 2027); click anywhere or press Esc to skip, reduce-motion is respected, and login-item background launches stay quiet.
+- **Desktop details**: drag and drop of files and folders, clipboard image/file paste, and start at login (macOS 13+, quiet in the background); Mac Control (DSH Computer Use) and notification approvals remain available.
 
-#### Fixes (DSH Insights)
+#### Refinements and fixes
 
-- **Cross-day idempotency bug**: event identity now includes the UTC day (server primary key migrated to `(install_id, event_key, day)`, client wire key carries a day suffix). An install sending 3 events on day one and 5 on day two now reports 8 instead of 5; same-day retransmits stay an idempotent max; legacy clients and historical rows remain compatible.
-- **Error classification and stability**: abnormal app exit, engine start failure, engine runtime failure, Flutter framework, platform channel and network errors are now distinct; repeated errors in one category are reported once per 60 seconds; engine `error` is no longer counted as an app crash.
-- **Stability units and retention settlement**: crash/abnormal sessions are counted per install-day; D1/D7/D30 cohorts are not settled before the UTC day closes.
-- **Anonymous funnel**: new anonymous counters for engine install/start success, model configured, first send/reply, task done/failed/cancelled, remote connect try/success/remote task success, CUA authorization, quick task, menu-bar interaction and deliverable verification, plus first-task completion rate, task success rate and revisit rate. **Off by default**: nothing is collected, queued or sent (and no install id exists) until the person explicitly turns it on in Settings › Privacy & Sharing; no chat content, prompts, paths, commands or raw errors are collected, and turning it on/off, withdrawing and deleting remain available.
+- **Native macOS windows**: every page now uses the real NSWindow traffic-light geometry as its safe area, so titles, back buttons and sidebars are never covered; the transparent title bar, window dragging and double-click zoom stay, and full screen and phone layout adapt automatically.
+- **Updater**: the built-in DMG updater re-verifies SHA-256 before opening the disk image; the self-hosted feed, GitHub Releases and accelerators remain as fallbacks.
+- **Privacy**: DSH Insights is off by default — nothing is collected, queued or sent (and no install id exists) until it is explicitly turned on in Settings › Privacy & Sharing; turning it off, withdrawing and deleting remain available.
+- **Fixes**: Hive falling back to the phone layout on Mac, dialogs squeezed by the global width cap, migration of the Return-to-send preference on macOS, and engine cleanup on quit.
 
-#### Known limitations
+#### Requirements and installation
 
-- External agent backends (Claude Code / Codex / custom ACP agents) require the corresponding CLI on this machine; this round verified registration, sessions, cancel, close and hive rooms with a local ACP test agent, not with real model inference.
-- The local Agent Host runs as the bridge's Agent Hub inside the local DSH engine (`/dsh-go/v1/agent-backends`); the upstream desktop shell's standalone `dsh-go-agent-host` daemon is not enabled.
-- Historical golden baselines were rendered on upstream's Linux CI; on a macOS host text anti-aliasing and Mac-specific UI (Insights section, login item, etc.) differ, and baselines were not bulk-overwritten.
-- Skydive for Mac ships only the local capabilities above; live cloud sessions, voice conversation and realtime AI agent actions are not offered because no lawful service authorization exists.
-- Builds remain ad-hoc signed and not notarized by Apple; Sparkle 2 incremental updates still need a Developer ID and notarization pipeline.
-- Measured on an M1 8 GB Mac, Release build, isolated environment (median of 3 runs): warm launch to window 1.28 s, engine ready (bridge answering) 4.59 s, idle total memory (physical footprint, app + engine) 721 MB, quit 1.75 s with no leftover processes; fresh install of the bundled runtime 27.9 s. After rendering desktop-pet frames through a CALayer instead of a per-frame CoreGraphics redraw, idle app CPU dropped from 4.35% to 0.54% (median of 3). No same-device comparison against upstream 2.3.0 was made (upstream does not bundle the DSH runtime, so the numbers are not comparable).
+- Apple Silicon (arm64) and macOS 12+; Mac Control (DSH Computer Use) requires macOS 14+.
+- Builds are ad-hoc signed and not notarized by Apple: if Gatekeeper blocks the first open, right-click → Open, or run `xattr -dr com.apple.quarantine "/Applications/DSH Go Mac.app"`.
+- SHA-256 checksums are in `SHA256SUMS` and `update.json` on the release. Only the full offline-runtime DMG is published; there is no Slim installer.
+
+Skydive is not developed in this release; please wait for the next version.
 
 ## 2.1.1 · 2026-12-19
 

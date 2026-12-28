@@ -8,7 +8,7 @@
   <a href="https://github.com/BillWGong/dsh-go-mac/releases/latest"><img src="https://img.shields.io/github/v/release/BillWGong/dsh-go-mac?style=for-the-badge&label=release&color=35E0C8" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/macOS-12%2B%20%C2%B7%20Apple%20Silicon-0B1E2B?style=for-the-badge&logo=apple&logoColor=white" alt="macOS 12+ Apple Silicon">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-6AA8FF?style=for-the-badge" alt="AGPL-3.0"></a>
-  <a href="https://github.com/ccch1mneyyy/dsh-go"><img src="https://img.shields.io/badge/upstream-1.9.2-5EEAD4?style=for-the-badge&logo=github&logoColor=white" alt="Upstream 1.9.2"></a>
+  <a href="https://github.com/ccch1mneyyy/dsh-go"><img src="https://img.shields.io/badge/upstream-2.3.3-5EEAD4?style=for-the-badge&logo=github&logoColor=white" alt="Upstream 2.3.3"></a>
   <a href="https://github.com/BillWGong/dsh-go-mac/stargazers"><img src="https://img.shields.io/github/stars/BillWGong/dsh-go-mac?style=for-the-badge&color=FEBC2E&label=stars" alt="Stars"></a>
 </p>
 
@@ -16,8 +16,8 @@
 面向 macOS 独立设计的桌面 Agent 客户端：本机引擎开箱即用、菜单栏/全局快捷键快速发任务、Mac 操控权限透明、本机与远程主机统一会话。</p>
 
 <p>
-<a href="https://dshgomac.lz-s.cn/download/2.1.1/dsh-go-mac-2.1.1-macos-arm64.dmg?v=dfc42d65"><b>下载 DMG（镜像）</b></a> ·
-<a href="https://github.com/BillWGong/dsh-go-mac/releases/latest">GitHub Releases 备用</a> ·
+<a href="https://github.com/BillWGong/dsh-go-mac/releases/download/v2.4.0/dsh-go-mac-2.4.0-macos-arm64.dmg"><b>下载 DMG（v2.4.0）</b></a> ·
+<a href="https://github.com/BillWGong/dsh-go-mac/releases/latest">GitHub Releases</a> ·
 <a href="https://github.com/BillWGong/homebrew-tap">brew install --cask BillWGong/tap/dsh-go-mac</a> ·
 <a href="https://www.bilibili.com/video/BV1njxJ6WE59/">演示视频</a> ·
 <a href="https://dsh.billw.top/">主页</a> ·
@@ -33,24 +33,46 @@
 
 ---
 
-## v2.4.0：面向 macOS 的桌面 Agent 客户端（候选）
+## v2.4.0 现已发布 · 强烈建议所有用户更新
 
-这一版修复 macOS 凭据保存失败（[#7](https://github.com/BillWGong/dsh-go-mac/issues/7)），并纳入 2.1.0 的桌面效率、分发基础设施与品牌一致性升级（2.1.0 因该凭据问题已撤回；2.0.1 为内部测试版）。
+**DSH Go Mac v2.4.0 现已发布。强烈建议所有用户更新至 v2.4.0。**
+
+本次更新对 DSH Go Mac 的性能与资源占用进行了大幅优化，显著缩减安装包体积，优化应用启动、引擎初始化与退出流程，并带来全新的桌面功能与多项体验改进。
 
 | | |
 | :--- | :--- |
-| **凭据保存修复（#7）** | macOS 的 DeepSeek API Key、自定义 Provider Key 等改走登录钥匙串（`usesDataProtectionKeychain=false`），修复 ad-hoc 签名下 `-34018` 保存失败；失败日志不再只显示「重试」 |
-| **菜单栏 Agent + 快速任务** | 状态栏实时显示回合/耗时/待批准/主机；「快速任务」或全局快捷键 ⌥Space 可把任务发给当前会话或新建对话，状态全部来自真实运行时会话，不读剪贴板/屏幕，不绕过审批 |
-| **自建下载镜像 + 更新清单** | `dshgomac.lz-s.cn/download/...` 下载镜像与 `/updates/latest.json` 正式清单，应用优先查询镜像并校验 SHA-256，GitHub Releases / `update.json` / API / 加速器依次回退 |
-| **桌面统一安全区** | 终端、会话搜索、输出、媒体查看、Diff、论坛、启动/壁纸编辑、伙伴日志、Bot 对话等所有自绘顶栏页面统一避开红黄绿按钮；窗口拖动、双击缩放、⌘, 设置、居中玻璃弹层 |
-| **品牌统一** | 导出海报、截图/长图文件名、分享码文件名与 metadata、系统权限提示统一为 DSH Go Mac / `dsh-go-mac`；上游署名、AGPL、`dshgo://` 与 `.dshgo` 兼容格式保留 |
-| **Insights** | 默认开启（首次启动展示范围，可随时关闭/删除；明确拒绝或删除过的保持关闭），遥测标识 `2.4.0-mac` |
-| **首次启动与归属** | 下载来源确认页指向本项目 GitHub Releases；设置/关于区分 DSH Go Mac、维护者与上游原作者；清理「点 Star 领取」及手机措辞 |
-| **鲸屿 3D** | macOS 暂未移植实时 WebView 场景，显示同主题 3D 渲染预览与说明 |
+| **体积缩减约 46%** | Full DMG 由 v2.1.1 的 350.9 MB 降至约 191 MB；解压后 App 由 456.9 MB 降至约 249 MB。运行时 xz 压缩、arm64 单架构、裁剪开发文件 |
+| **性能与资源占用** | 桌宠浮窗改为图层换帧渲染，空闲 App CPU 约 0.5%（M1 8 GB，3 次中位数）；热启动到窗口约 0.9–1.3 秒，退出约 0.3–1.7 秒，引擎就绪约 4.6 秒 |
+| **引擎升级** | 内置运行时 `macos-r9`（DSH `0.3.0-rc.2` + Node.js 24.22.3 + bridge 0.5.0），旧运行时启动时自动升级并保留数据 |
+| **蜂巢（Hive）桌面版** | 多 Agent 房间与拓扑图；宽窗口三栏（房间列表 / 当前房间 / 检查器），中等宽度双栏可折叠检查器；房间搜索、未读提示、设备切换、成员与任务查看 |
+| **Mission Control 与交付中心** | 集中查看运行中、等待批准/输入、断线、失败、已完成与待验收任务；交付条件以真实文件与命令退出码核验，不信任模型自称完成 |
+| **Agent Hub 与外部 Agent 后端** | 同步上游 2.3.3：Agent Hub、ACP / 外部 Agent 后端、多主机与会话、模型渠道、插件与 MCP |
+| **公告中心（新）** | 设置 › 公告中心 查看官方与历史公告；重要公告可关闭弹窗提示一次；只读静态数据，不执行脚本、不收集设备信息、与 Insights 无关 |
+| **2027 元旦彩蛋（新）** | 2027 年 1 月 1 日首次正常打开时播放一次约 3 秒的元旦动画；轻点或按 Esc 跳过，尊重「减弱动态效果」 |
+| **macOS 原生窗口** | 所有页面按 NSWindow 红绿灯实际位置留安全区；透明标题栏、窗口拖动与双击缩放保留；全屏与竖屏版式自动适配 |
+| **桌面细节** | 文件与文件夹拖放、剪贴板图片/文件粘贴、登录时自动启动（后台启动不弹窗）；Mac 操控（DSH Computer Use）与通知审批保持可用 |
+| **隐私** | DSH Insights 默认关闭：明确开启前不收集、不排队、不上报，也不生成安装标识；关闭、撤回与删除保留 |
 
-**下载**：[自建镜像（推荐）](https://dshgomac.lz-s.cn/download/2.1.1/dsh-go-mac-2.1.1-macos-arm64.dmg?v=dfc42d65) · [GitHub Releases](https://github.com/BillWGong/dsh-go-mac/releases) · 校验值见 `SHA256SUMS` / `update.json`。未签名构建首次打开被 Gatekeeper 拦时右键「打开」或执行 `xattr -dr com.apple.quarantine "/Applications/DSH Go Mac.app"`。
+**下载**：[GitHub Release v2.4.0（DMG）](https://github.com/BillWGong/dsh-go-mac/releases/download/v2.4.0/dsh-go-mac-2.4.0-macos-arm64.dmg) · [Release 页面与校验值](https://github.com/BillWGong/dsh-go-mac/releases/tag/v2.4.0)（`SHA256SUMS`、`update.json`）。应用内更新会优先读取更新清单并校验 SHA-256。未签名构建首次打开被 Gatekeeper 拦时右键「打开」或执行 `xattr -dr com.apple.quarantine "/Applications/DSH Go Mac.app"`。
 
-**已知限制**：真实增量更新（Sparkle 2）需要 Developer ID 签名与公证，当前项目为 ad-hoc 签名且无签名证书，本版继续使用 SHA-256 校验的完整 DMG + 自建更新清单；内置运行时已升级到 `macos-r9`（DSH `0.3.0-rc.2` + bridge `0.5.0`），本机 Agent Hub / 蜂巢 / ACP 协议已启用，外部 Agent 后端需要本机安装对应 CLI，真实模型推理未在测试中验证；Insights 默认关闭，需在设置中明确开启。完整说明见 [CHANGELOG](docs/changelog.md)。
+**系统要求**：Apple Silicon（arm64）、macOS 12+；Mac 操控（DSH Computer Use）需要 macOS 14+。仅提供内置完整离线运行时的 Full DMG，不提供 Slim 安装包。
+
+**已知限制**：真实增量更新（Sparkle 2）需要 Developer ID 签名与公证，当前项目为 ad-hoc 签名且无签名证书，本版继续使用 SHA-256 校验的完整 DMG 更新；外部 Agent 后端需要本机安装对应 CLI。完整更新内容见 [CHANGELOG](docs/changelog.md)。
+
+> 本版本暂未开发 skydive 服务，请等待下一版本。
+
+---
+
+## v2.1.1：macOS 凭据保存修复
+
+修复 macOS 凭据保存失败（[#7](https://github.com/BillWGong/dsh-go-mac/issues/7)），并纳入 2.1.0 的桌面效率、分发基础设施与品牌一致性升级（2.1.0 因该凭据问题已撤回；2.0.1 为内部测试版）。
+
+| | |
+| :--- | :--- |
+| **凭据保存修复（#7）** | macOS 的 DeepSeek API Key、自定义 Provider Key 等改走登录钥匙串（`usesDataProtectionKeychain=false`），修复 ad-hoc 签名下 `-34018` 保存失败 |
+| **菜单栏 Agent + 快速任务** | 状态栏实时显示回合/耗时/待批准/主机；「快速任务」或全局快捷键 ⌥Space 可把任务发给当前会话或新建对话 |
+| **自建下载镜像 + 更新清单** | `dshgomac.lz-s.cn/download/...` 下载镜像与 `/updates/latest.json` 正式清单，应用校验 SHA-256 后安装，GitHub Releases / `update.json` / API / 加速器依次回退 |
+| **桌面统一安全区与品牌统一** | 自绘顶栏页面避开红黄绿按钮；导出与系统提示统一为 DSH Go Mac / `dsh-go-mac` |
 
 ---
 
@@ -158,9 +180,10 @@ DSH Go Mac
 | | |
 | :--- | :--- |
 | ✅ 可以日常用 | 本机引擎、官方直连、远程、通知审批、文件/PDF/语音、桌宠、手机连接、分享卡、应用内更新 |
-| ✅ v2.1.1 | macOS 凭据保存修复（#7）、菜单栏 Agent + ⌥Space 快速任务、下载镜像与更新清单、统一安全区、品牌统一、Insights 默认开启 |
+| ✅ v2.4.0 | 性能与体积优化、引擎 `macos-r9`、蜂巢桌面版、Mission Control、交付中心、Agent Hub、公告中心、2027 元旦彩蛋、原生窗口安全区、Insights 默认关闭 |
+| ✅ v2.1.1 | macOS 凭据保存修复（#7）、菜单栏 Agent + ⌥Space 快速任务、下载镜像与更新清单、统一安全区、品牌统一 |
 | ✅ v2.0.0 | DSH 0.3、官方自动电脑操作、时间线、连接器与 MCP、执行主机、可视化回复、精简模式、新插件市场 |
-| 🚧 还没做 | 签名/公证、Intel 构建、视频壁纸原生播放 |
+| 🚧 还没做 | 签名/公证、Intel 构建、视频壁纸原生播放、Slim 安装包 |
 | ❌ 不做 | Intel Mac、Windows |
 
 <details>
@@ -168,7 +191,7 @@ DSH Go Mac
 
 **和官方客户端是什么关系？** 同一个引擎的另一个客户端。连官方时共用对话、模型和插件，不迁移数据。
 
-**为什么 App 约 350 MB，还要约 1 GB？** App 自带压缩的 Node + DSH 运行时和官方 `DSH Computer Use` helper；首次用内置引擎才解包运行时。Mac 操控走内置引擎，官方模式不加载这组工具。
+**为什么安装包约 190 MB，安装后约 1 GB？** App 自带压缩（xz）的 Node + DSH 运行时和官方 `DSH Computer Use` helper；首次用内置引擎才解包运行时。Mac 操控走内置引擎，官方模式不加载这组工具。
 
 **SSH 主机保存失败？** 远程密钥使用 0600 文件存储（ad-hoc 签名没有 Keychain entitlement），路径在 `~/Library/Application Support/io.github.billwgong.dshgomac/remote-secrets.json`。
 
@@ -176,7 +199,7 @@ DSH Go Mac
 
 **视频壁纸为什么不动？** 原生视频纹理尚未移植到 macOS，显示首帧；图片壁纸和动态帧壁纸正常。
 
-**提示「dsh_go 已损坏」？** 这是 1.5.0 的 DMG 问题，1.5.1 已修复。请下载 2.1.1；DMG 里是「DSH Go Mac.app」，会直接覆盖旧版本，不必先删。
+**提示「dsh_go 已损坏」？** 这是 1.5.0 的 DMG 问题，1.5.1 已修复。请下载最新版 v2.4.0；DMG 里是「DSH Go Mac.app」，会直接覆盖旧版本，不必先删。
 
 </details>
 

@@ -102,7 +102,7 @@ jobs:
               'schema': 1,
               'version': version,
               'tag': tag,
-              'title': f'DSH Go Mac {version}',
+              'title': f'DSH Go Mac v{version} 现已发布',
               'notes': notes,
               'page': f'https://github.com/BillWGong/dsh-go-mac/releases/tag/{tag}',
               'assets': {
