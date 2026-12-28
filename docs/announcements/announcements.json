@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "announcements": [
+    {
+      "id": "welcome-2-4-0",
+      "revision": 1,
+      "title": {
+        "zh": "DSH Go Mac v2.4.0 已发布",
+        "en": "DSH Go Mac v2.4.0 is out"
+      },
+      "body": {
+        "zh": "感谢使用 DSH Go Mac。v2.4.0 带来了更快的启动与退出、更低的资源占用和更小的安装包，并新增蜂巢桌面版、Mission Control、交付中心与公告中心。\n\n完整更新内容见更新日志；之后也可以在「设置 › 公告中心」随时回看本公告。",
+        "en": "Thank you for using DSH Go Mac. v2.4.0 brings faster startup and shutdown, lower resource usage and a smaller installer, plus the desktop Hive, Mission Control, Deliverables and this Announcement Center.\n\nSee the changelog for the full list. You can always revisit this announcement in Settings › Announcements."
+      },
+      "publishedAt": "2026-12-28T00:00:00Z",
+      "startsAt": "2026-12-28T00:00:00Z",
+      "expiresAt": "2027-06-30T16:00:00Z",
+      "minVersion": "2.4.0",
+      "platforms": ["macos"],
+      "type": "general",
+      "level": "low",
+      "dismissible": true,
+      "action": {
+        "zh": "查看更新日志",
+        "en": "Read the changelog",
+        "url": "https://github.com/BillWGong/dsh-go-mac/releases/tag/v2.4.0"
+      }
+    }
+  ]
+}

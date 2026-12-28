@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "announcements": [
+    {
+      "id": "example-id-2027-01",
+      "revision": 1,
+      "title": {
+        "zh": "公告标题（中文，最多 80 字）",
+        "en": "Announcement title (English, up to 80 characters)"
+      },
+      "body": {
+        "zh": "公告正文（中文，最多 2400 字）。\n\n支持换行；只显示纯文本，不执行任何脚本或 HTML。",
+        "en": "Announcement body (English, up to 2400 characters).\n\nLine breaks are kept; the text is shown as plain text — no scripts or HTML are ever run."
+      },
+      "publishedAt": "2027-01-01T00:00:00Z",
+      "startsAt": "2027-01-01T00:00:00Z",
+      "expiresAt": "2027-02-01T00:00:00Z",
+      "minVersion": "2.4.0",
+      "maxVersion": "2.9.9",
+      "platforms": ["macos"],
+      "type": "important",
+      "level": "high",
+      "dismissible": true,
+      "action": {
+        "zh": "查看详情",
+        "en": "Learn more",
+        "url": "https://github.com/BillWGong/dsh-go-mac/releases"
+      }
+    }
+  ]
+}

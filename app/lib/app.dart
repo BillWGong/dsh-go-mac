@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'announcements/announcement_host.dart';
 import 'insights/insights_controller.dart';
 import 'macos/mac_architecture_page.dart';
 import 'macos/quick_task.dart';
@@ -383,7 +384,9 @@ class _DshAppState extends ConsumerState<DshApp> with WidgetsBindingObserver {
       home: MacRosettaNoticeHost(
         child: MacQuickTaskHost(
           child: MacTaskCenterHost(
-            child: MacSkydiveHost(child: widget.home ?? const RootGate()),
+            child: AnnouncementHost(
+              child: MacSkydiveHost(child: widget.home ?? const RootGate()),
+            ),
           ),
         ),
       ),

@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../announcements/announcement_host.dart' show announcementsUiEnabled;
+import '../../announcements/announcements_page.dart';
 import '../../desktop/platform.dart';
 import '../../desktop/ui/desktop_bits.dart';
 import '../../desktop/ui/desktop_layout_state.dart' show desktopFirstRunDoneProvider;
@@ -417,6 +419,8 @@ class SettingsScreen extends ConsumerWidget {
         SettingsSection(
           title: l10n.hubGroupHelp,
           children: [
+            if (announcementsUiEnabled)
+              AnnouncementsSettingsTile(icon: Icons.campaign_outlined, tint: SettingsHues.help),
             if (ref.watch(askAiAvailableProvider))
               SettingsTile(
                 key: const ValueKey('settings-ask-ai'),
