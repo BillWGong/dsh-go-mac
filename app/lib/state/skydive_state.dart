@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../macos/skydive_feature.dart';
 import '../phone/skydive/skydive_auth.dart';
 import '../phone/skydive/skydive_channel.dart';
 import '../voice/voice_bridge.dart';
@@ -320,6 +321,9 @@ class SkydiveController extends Notifier<SkydiveState> {
   }
 
   Future<void> _loadInitial() async {
+    // Build-time feature flag: with Skydive off, never read saved Skydive
+    // credentials, start OAuth/token refresh or register native channels.
+    if (!skydiveEnabled) return;
     var useExperimental = false;
     SkydiveCaptureMode? captureMode;
     var speed = SkydiveSpeed.standard;

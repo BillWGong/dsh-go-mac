@@ -5,6 +5,7 @@
 
 import 'dart:async';
 
+import 'package:dsh_app/macos/skydive_feature.dart';
 import 'package:dsh_app/macos/skydive_mac.dart';
 import 'package:dsh_app/macos/skydive_mac_page.dart';
 import 'package:flutter/material.dart';
@@ -283,6 +284,8 @@ void main() {
   });
 
   testWidgets('host opens a desktop-sized dialog (no IntrinsicWidth collapse)', (tester) async {
+    debugSkydiveEnabled = true;
+    addTearDown(() => debugSkydiveEnabled = false);
     tester.view.physicalSize = const Size(1180, 820);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);

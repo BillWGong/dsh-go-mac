@@ -16,6 +16,15 @@ enum MacWindowMode: String {
 final class MacHost: NSObject {
   static let shared = MacHost()
 
+  /// Build-time Skydive switch. v2.4.0 ships with Skydive off (`DSHSkydiveEnabled`
+  /// is false in Info.plist): the native channels, the observers and the app-menu
+  /// entry are not installed, so nothing can prompt for screen/mic access or
+  /// start a capture. A debug run can opt in with `DSH_SKYDIVE_ENABLED=1`.
+  static let skydiveEnabled: Bool = {
+    if ProcessInfo.processInfo.environment["DSH_SKYDIVE_ENABLED"] == "1" { return true }
+    return (Bundle.main.object(forInfoDictionaryKey: "DSHSkydiveEnabled") as? Bool) ?? false
+  }()
+
   private static let modeKey = "dsh.windowMode"
 
   private weak var window: NSWindow?
@@ -74,7 +83,7 @@ final class MacHost: NSObject {
     MacPerformance.shared.attach(messenger: messenger)
     MacVoice.shared.attach(messenger: messenger)
     MacPetOverlay.shared.attach(messenger: messenger)
-    MacSkydive.shared.attach(messenger: messenger)
+    if Self.skydiveEnabled { MacSkydive.shared.attach(messenger: messenger) }
     // 状态栏胶囊 + 全局快捷键 ⌥Space：必须挂上，否则 Dart 侧 `dsh/menubar` 静默失效。
     MacMenuBar.shared.attach(messenger: messenger)
     MacStubs.attach(messenger: messenger)
@@ -323,9 +332,11 @@ final class MacHost: NSObject {
     let taskCenter = NSMenuItem(title: "任务与交付中心…", action: #selector(openTaskCenter(_:)), keyEquivalent: "")
     taskCenter.target = self
     appMenu.addItem(taskCenter)
-    let skydive = NSMenuItem(title: "Skydive for Mac（测试版）…", action: #selector(openSkydive(_:)), keyEquivalent: "")
-    skydive.target = self
-    appMenu.addItem(skydive)
+    if Self.skydiveEnabled {
+      let skydive = NSMenuItem(title: "Skydive for Mac（测试版）…", action: #selector(openSkydive(_:)), keyEquivalent: "")
+      skydive.target = self
+      appMenu.addItem(skydive)
+    }
     let settings = NSMenuItem(title: "设置…", action: #selector(openSettingsMenu(_:)), keyEquivalent: ",")
     settings.target = self
     appMenu.addItem(settings)
@@ -407,6 +418,7 @@ final class MacHost: NSObject {
   /// ⌘, — the standard macOS way into Settings. Goes through the same
   /// `dshgo://open/settings` page link the in-app links use.
   @objc private func openSkydive(_ sender: NSMenuItem) {
+    guard Self.skydiveEnabled else { return }
     showMainWindow()
     MacMenuBar.shared.triggerAction("skydive")
   }

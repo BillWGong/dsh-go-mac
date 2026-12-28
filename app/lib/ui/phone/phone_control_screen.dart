@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
+import '../../macos/skydive_feature.dart';
 import '../../runtime/local_footprint.dart';
 import '../../runtime/runtime_bridge.dart';
 import '../../runtime/runtime_state.dart';
@@ -522,7 +523,7 @@ class _PhoneControlScreenState extends ConsumerState<PhoneControlScreen> {
           const QuietSpinner(padding: EdgeInsets.symmetric(vertical: 32))
         else if (ready) ...[
           if (status.enabled) ..._setup(status) else const _WhatItDoes(),
-          if (ref.watch(operatingSystemProvider) == 'android') ...[
+          if (ref.watch(operatingSystemProvider) == 'android' && skydiveEnabled) ...[
             gap,
             _SkydiveEntryCard(onTap: () => _push(const SkydiveLabPage())),
           ],

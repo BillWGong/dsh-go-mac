@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../macos/skydive_feature.dart';
 import '../phone/operator/phone_operator_bridge.dart';
 import '../phone/operator/phone_operator_loop.dart';
 import '../phone/operator/phone_operator_progress.dart';
@@ -116,6 +117,7 @@ Future<Map<String, Object>?> runSkydiveExperimentalOperatorTask(
   required Duration budget,
   required PhoneOperatorCancellation cancellation,
 }) async {
+  if (!skydiveEnabled) return null;
   if (!ref.mounted || cancellation.isCancelled) return null;
   final skydive = await ref.read(skydiveStateProvider.notifier).ensureLoaded();
   if (!ref.mounted || !skydive.useAsExperimentalChannel || cancellation.isCancelled) return null;

@@ -9,6 +9,7 @@ import '../../desktop/ui/desktop_layout_state.dart' show desktopFirstRunDoneProv
 import '../../desktop/window.dart';
 import '../../l10n/l10n.dart';
 import '../../macos/window_chrome.dart';
+import '../../macos/skydive_feature.dart';
 import '../../macos/skydive_mac_page.dart';
 import '../../runtime/local_footprint.dart';
 import '../../runtime/runtime_state.dart';
@@ -258,7 +259,7 @@ class SettingsScreen extends ConsumerWidget {
               spot: SettingsIndex.entry(SettingsPageId.media),
               onTap: () => _push(context, const MediaSettingsPage()),
             ),
-            if (macDesktopUi)
+            if (macDesktopUi && skydiveEnabled)
               SettingsTile(
                 key: const ValueKey('settings-skydive'),
                 icon: Icons.auto_awesome_motion_rounded,

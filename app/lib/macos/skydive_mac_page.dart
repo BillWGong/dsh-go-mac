@@ -20,6 +20,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../l10n/l10n.dart';
+import 'skydive_feature.dart';
 import 'skydive_live_panel.dart';
 import 'skydive_mac.dart';
 import 'skydive_session.dart';
@@ -77,6 +78,10 @@ class _MacSkydiveHostState extends ConsumerState<MacSkydiveHost> {
 
   @override
   Widget build(BuildContext context) {
+    // Build-time feature flag: a release build with Skydive off never listens
+    // for open requests, so settings, the menu bar, shortcuts and deep links
+    // cannot start the page, OAuth, capture or permission prompts.
+    if (!skydiveEnabled) return widget.child;
     ref.listen<int>(macSkydiveRequestProvider, (previous, next) {
       if (next > (previous ?? 0)) unawaited(_show());
     });
