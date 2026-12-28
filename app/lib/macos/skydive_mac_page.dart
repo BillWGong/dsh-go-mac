@@ -26,6 +26,8 @@ import 'skydive_session.dart';
 
 String _t(String en, String zh) => AppLocale.isEnglish ? en : zh;
 
+String _planLabel(String plan) => plan.isEmpty ? plan : '${plan[0].toUpperCase()}${plan.substring(1)}';
+
 class MacSkydiveRequest extends Notifier<int> {
   @override
   int build() => 0;
@@ -687,12 +689,29 @@ class _MacSkydivePageState extends ConsumerState<MacSkydivePage> with WidgetsBin
           if (s.signedIn) ...[
             Icon(Icons.verified_user_outlined, size: 16, color: scheme.primary),
             const SizedBox(width: 4),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 180),
-              child: Text(
-                s.creds!.email?.isNotEmpty == true ? '${s.creds!.email} · ${s.creds!.planLabel}' : s.creds!.planLabel,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.bodySmall,
+            Flexible(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 300),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (s.creds!.email?.isNotEmpty == true)
+                      Flexible(
+                        child: Text(
+                          s.creds!.email!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      ),
+                    if (s.creds!.email?.isNotEmpty == true) Text(' · ', style: theme.textTheme.bodySmall),
+                    Text(
+                      _planLabel(s.creds!.planLabel),
+                      maxLines: 1,
+                      style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w600),
+                    ),
+                  ],
+                ),
               ),
             ),
             if (!live)

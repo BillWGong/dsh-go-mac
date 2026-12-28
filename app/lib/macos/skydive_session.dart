@@ -208,7 +208,7 @@ class SkydiveLiveSession extends ChangeNotifier {
       if (status.screen != MacSkydivePermission.granted) {
         throw const SkydiveAuthException(
           'screen_permission_required',
-          '屏幕录制权限未开启：请先在第 1 步点「授权」，并在 系统设置 → 隐私与安全性 → 录屏与系统录音 中允许 DSH Go Mac（更改后需重启应用）。',
+          '屏幕录制权限未开启：请在 Skydive 页面点「授权」，并在 系统设置 → 隐私与安全性 → 录屏与系统录音 中允许 DSH Go Mac（更改后需重启应用）。',
         );
       }
       if (status.microphone == MacSkydivePermission.denied || status.microphone == MacSkydivePermission.restricted) {
@@ -232,6 +232,8 @@ class SkydiveLiveSession extends ChangeNotifier {
         throw SkydiveAuthException('plan_unsupported', '当前 ChatGPT 套餐（${creds.planLabel}）不支持 Skydive');
       }
       _target = target;
+      _captions.clear();
+      _annotationCount = 0;
       _status = '正在请求屏幕与麦克风…';
       _safeNotify();
 
