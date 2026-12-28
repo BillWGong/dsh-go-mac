@@ -290,7 +290,14 @@ void main() {
     await tester.pumpWidget(
       ProviderScope(
         overrides: [macSkydivePlatformProvider.overrideWithValue(fake)],
-        child: MaterialApp(home: MacSkydiveHost(child: const _Opener())),
+        // Mirror the app theme's 560pt dialog cap: the desktop sheet must
+        // override it rather than collapse to a single column.
+        child: MaterialApp(
+          theme: ThemeData(
+            dialogTheme: const DialogThemeData(constraints: BoxConstraints(minWidth: 280, maxWidth: 560)),
+          ),
+          home: MacSkydiveHost(child: const _Opener()),
+        ),
       ),
     );
     await tester.pumpAndSettle();
