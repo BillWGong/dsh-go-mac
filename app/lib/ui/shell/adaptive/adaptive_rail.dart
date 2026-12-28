@@ -7,7 +7,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../l10n/l10n.dart';
-import '../../../macos/macos_support.dart';
 import '../../../macos/window_chrome.dart';
 import '../../../state/connection_state.dart' show hostNameProvider;
 import '../../../state/hosts_state.dart' show activeHostProvider;
@@ -52,8 +51,10 @@ class AdaptiveRail extends ConsumerWidget {
 
   /// Top of the first key: centred on the chat header's bar.
   static double topOf(BuildContext context) {
-    final bar = isMacDesktop ? 44.0 : ChatHeader.barHeightOf(context);
-    final base = isMacDesktop ? MacWindowChrome.titleBarHeight : MediaQuery.paddingOf(context).top;
+    final bar = macDesktopUi ? 44.0 : ChatHeader.barHeightOf(context);
+    // MediaQuery.padding.top already carries the native traffic-light inset on
+    // macOS adaptive (MacWindowInsets) and is 0 in phone mode / full screen.
+    final base = MediaQuery.paddingOf(context).top;
     return base + (bar - AdaptiveMetrics.key) / 2;
   }
 

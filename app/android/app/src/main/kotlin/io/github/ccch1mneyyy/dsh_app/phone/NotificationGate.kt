@@ -11,6 +11,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
 import android.net.Uri
+import io.github.ccch1mneyyy.dsh_app.phone.a11y.injectGuard
 import io.github.ccch1mneyyy.dsh_app.R
 import io.github.ccch1mneyyy.dsh_app.shortcuts.EntryActivity
 import java.util.concurrent.CountDownLatch
@@ -20,7 +21,7 @@ import java.util.concurrent.atomic.AtomicReference
 
 /**
  * [UserGate] without the accessibility overlay: a heads-up notification with
- * 允许一次 / 拒绝 / 停止 (30 s → deny), and for `handoff` 继续 / 停止.
+ * 允许一次 / 拒绝 / 停止 (120 s → timeout), and for `handoff` 继续 / 停止.
  *
  * The buttons fire broadcasts to a receiver registered for this one question, under an action
  * name that carries a fresh random nonce. Shared presentations also bind that nonce to the
@@ -31,7 +32,7 @@ import java.util.concurrent.atomic.AtomicReference
 class NotificationGate(
     private val app: Context,
     /** The one-line status ("DSH 正在操作 · …"); the app shows it on the engine's notification. */
-    private val onStatus: (String?) -> Unit,
+    private val onStatus: (String?, (() -> Unit) -> Boolean) -> Unit,
 ) : UserGate, PhonePromptPresenter {
     private val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     private val ids = AtomicInteger(4200)
@@ -53,28 +54,27 @@ class NotificationGate(
     override fun confirm(request: ConfirmRequest): Decision {
         PhoneRegistry.promptGate?.let { return it.confirm(request) }
         if (!available()) return Decision.UNAVAILABLE
-        // Three buttons fit a heads-up: 本任务免确认 makes "allow" waive the rest of the task.
-        val allow = when {
-            request.offerTaskWaiver -> AppStrings.get(app, R.string.overlay_allow_task_no_ask)
-            request.firstInApp -> AppStrings.get(app, R.string.overlay_allow_task)
-            else -> AppStrings.get(app, R.string.overlay_allow_once)
+        // A heads-up fits three answers: 允许一次 / 本轮允许 / 取消. A visual scope only ever
+        // authorizes one step, so it gets the two-answer form instead of a 本轮 grant.
+        val round = request.allowRound && request.visualScope == null
+        val buttons = buildList {
+            if (request.appPackages.isEmpty()) add(AppStrings.get(app, R.string.overlay_allow_once) to "allow")
+            if (round) add(AppStrings.get(app, R.string.overlay_allow_round) to "round")
+            add(AppStrings.get(app, R.string.overlay_decline) to "deny")
         }
         val title = if (request.firstInApp) AppStrings.get(app, R.string.overlay_open_app, request.appLabel ?: AppStrings.get(app, R.string.overlay_this_app)) else AppStrings.get(app, R.string.overlay_confirm_title)
         val choice = ask(
             title = title,
             text = request.sentence,
-            buttons = listOf(allow to "allow", AppStrings.get(app, R.string.overlay_decline) to "deny", AppStrings.get(app, R.string.overlay_stop) to "stop"),
+            buttons = buttons,
             timeoutMs = request.timeoutMs.coerceIn(5_000, 120_000),
             dismissed = "deny",
             channel = CHANNEL_CONFIRM,
         )
         return when (choice) {
-            "allow" -> when {
-                request.offerTaskWaiver -> Decision.ALLOW_ALL_FOR_TASK
-                request.firstInApp -> Decision.ALLOW_APP_FOR_TASK
-                else -> Decision.ALLOW_ONCE
-            }
-            "stop" -> Decision.STOP
+            "allow" -> Decision.ALLOW_ONCE
+            "round" -> Decision.ALLOW_APP_FOR_TASK
+            null -> Decision.TIMEOUT
             else -> Decision.DENY
         }
     }
@@ -102,7 +102,23 @@ class NotificationGate(
         return HandoffResult.TIMEOUT
     }
 
-    override fun status(text: String?) = onStatus(text)
+    override fun status(text: String?) = onStatus(text) { update -> update(); true }
+
+    override fun status(text: String?, ifCurrent: (() -> Unit) -> Boolean) = onStatus(text, ifCurrent)
+
+    /** Announce an overlay/app prompt without duplicating its buttons or exposing request text. */
+    fun showWaiting(p: PromptPresentation) = p.showNotice {
+        if (!available()) return@showNotice null
+        val id = ids.incrementAndGet()
+        runCatching {
+            nm.notify(TAG, id, builder(CHANNEL_CONFIRM).setSmallIcon(R.drawable.ic_stat_dsh)
+                .setContentTitle(PhoneNotificationMarker.label(AppStrings.APP_NAME))
+                .setContentText(PhonePromptUi.title(app, p.ticket.content))
+                .setCategory(Notification.CATEGORY_REMINDER).setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setOngoing(true).setTimeoutAfter(p.ticket.remainingMs).build())
+            ({ runCatching { nm.cancel(TAG, id) }; Unit })
+        }.getOrNull()
+    }
 
     /** Non-blocking presentation for the shared arbiter. Open uses an Activity PendingIntent. */
     override fun showPrompt(presentation: PromptPresentation): (() -> Unit)? {
@@ -115,8 +131,9 @@ class NotificationGate(
             override fun onReceive(context: Context, intent: Intent) {
                 if (intent.action != action || !p.live) return
                 val raw = intent.getStringExtra(EXTRA_CHOICE)
-                if (raw == "dismiss") { p.ticket.dismiss(); return }
+                if (raw == "dismiss") { p.dismiss(); return }
                 val choice = PromptChoice.entries.firstOrNull { it.name == raw } ?: return
+                if (injectGuard.blocksNotificationChoice()) return
                 p.choose(choice)
             }
         }
@@ -138,20 +155,17 @@ class NotificationGate(
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_CANCEL_CURRENT).also { pendingIntents += it }
             val content = p.ticket.content
             val b = builder(CHANNEL_CONFIRM).setSmallIcon(R.drawable.ic_stat_dsh)
-                .setContentTitle(PhonePromptUi.title(app, content)).setContentText(content.text)
+                .setContentTitle(PhoneNotificationMarker.label(PhonePromptUi.title(app, content))).setContentText(content.text)
                 .setStyle(Notification.BigTextStyle().bigText(content.text))
                 .setCategory(Notification.CATEGORY_REMINDER).setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setPublicVersion(builder(CHANNEL_CONFIRM).setSmallIcon(R.drawable.ic_stat_dsh)
-                    .setContentTitle(PhonePromptUi.title(app, content.kind)).build())
+                    .setContentTitle(PhoneNotificationMarker.label(PhonePromptUi.title(app, content.kind))).build())
                 .setContentIntent(open).setDeleteIntent(broadcast("dismiss", 7)).setAutoCancel(false)
             if (Build.VERSION.SDK_INT >= 26) b.setTimeoutAfter(p.ticket.remainingMs)
-            // Native task/app waiver replaces its ordinary allow in the three notification slots.
-            val choices = content.choices.let { all ->
-                if (all.size > 3) all.filterNot { it == PromptChoice.ALLOW_ONCE } else all
-            }
+            val choices = content.notificationChoices
             choices.forEachIndexed { index, choice ->
                 val pi = if (choice == PromptChoice.OPEN) open else broadcast(choice.name, index)
-                b.addAction(Notification.Action.Builder(null, PhonePromptUi.label(app, choice), pi).build())
+                b.addAction(Notification.Action.Builder(null, PhoneNotificationMarker.label(PhonePromptUi.label(app, choice)), pi).build())
             }
             if (!p.live) { close(); return null }
             nm.notify(TAG, id, b.build())
@@ -160,17 +174,28 @@ class NotificationGate(
     }
 
     /** A distinct result notification, independent of ordinary chat notification preferences. */
-    fun notifyFinished(taskId: Long, sessionId: String?, host: String?): Boolean = runCatching {
-        if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(NotificationChannel(CHANNEL_RESULT,
-            AppStrings.get(app, R.string.phone_prompt_result_channel), NotificationManager.IMPORTANCE_HIGH))
-        if (!channelAvailable(CHANNEL_RESULT, NotificationManager.IMPORTANCE_MIN)) return false
-        val intent = if (sessionId != null) EntryActivity.openChat(app, sessionId, host) else EntryActivity.openApp(app)
-        intent.data = Uri.parse("dsh-phone-result://task/$taskId")
+    fun notifyFinished(taskId: Long, sessionId: String?, host: String?): Boolean =
+        notifyResult(taskId, sessionId, host, null)
+
+    fun notifyDraft(taskId: Long, sessionId: String, display: String, draftId: String): Boolean =
+        notifyResult(taskId, sessionId, null, display, draftId)
+
+    private fun notifyResult(taskId: Long, sessionId: String?, host: String?, display: String?, draftId: String? = null): Boolean = runCatching {
+        val channel = if (display == null) CHANNEL_RESULT else SystemActions.CHANNEL_NOTIFY
+        if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(NotificationChannel(channel,
+            AppStrings.get(app, if (display == null) R.string.phone_prompt_result_channel else R.string.phone_reminder_channel),
+            if (display == null) NotificationManager.IMPORTANCE_HIGH else NotificationManager.IMPORTANCE_DEFAULT))
+        if (!channelAvailable(channel, NotificationManager.IMPORTANCE_MIN)) return false
+        val intent = if (isChatSession(sessionId)) EntryActivity.openChat(app, sessionId!!, host, draftId) else EntryActivity.openApp(app)
+        val key = (if (display == null) "" else "skill-") + resultTag(taskId, sessionId, host)
+        // A replacement draft may have the same task and notification tag. Its tap has a new identity.
+        intent.data = Uri.fromParts("dsh-phone-result", key, draftId)
         val pi = PendingIntent.getActivity(app, RESULT_ID, intent,
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        nm.notify(RESULT_TAG, RESULT_ID, builder(CHANNEL_RESULT).setSmallIcon(R.drawable.ic_stat_dsh)
-            .setContentTitle(AppStrings.get(app, R.string.phone_prompt_result_title))
-            .setContentText(AppStrings.get(app, R.string.phone_prompt_result_text))
+        nm.notify(key, RESULT_ID, builder(channel).setSmallIcon(R.drawable.ic_stat_dsh)
+            .setContentTitle(PhoneNotificationMarker.label(if (display == null) AppStrings.get(app, R.string.phone_prompt_result_title)
+                else AppStrings.get(app, R.string.phone_skill_draft_title, display)))
+            .setContentText(AppStrings.get(app, if (display == null) R.string.phone_prompt_result_text else R.string.phone_skill_draft_open))
             .setContentIntent(pi).setAutoCancel(true).setVisibility(Notification.VISIBILITY_PRIVATE).build())
         true
     }.getOrDefault(false)
@@ -195,7 +220,10 @@ class NotificationGate(
         val latch = CountDownLatch(1)
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
-                if (answer.compareAndSet(null, intent.getStringExtra(EXTRA_CHOICE))) latch.countDown()
+                val raw = intent.getStringExtra(EXTRA_CHOICE) ?: return
+                if (raw != "dismiss" && injectGuard.blocksNotificationChoice()) return
+                val choice = if (raw == "dismiss") dismissed else raw
+                if (answer.compareAndSet(null, choice)) latch.countDown()
             }
         }
         if (Build.VERSION.SDK_INT >= 33) {
@@ -216,7 +244,7 @@ class NotificationGate(
                 @Suppress("DEPRECATION") Notification.Builder(app).setPriority(Notification.PRIORITY_HIGH)
             }
             b.setSmallIcon(R.drawable.ic_stat_dsh)
-                .setContentTitle(title)
+                .setContentTitle(PhoneNotificationMarker.label(title))
                 .setContentText(text)
                 .setStyle(Notification.BigTextStyle().bigText(text))
                 .setCategory(Notification.CATEGORY_REMINDER)
@@ -226,13 +254,13 @@ class NotificationGate(
                 .setPublicVersion(
                     (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) Notification.Builder(app, channel) else @Suppress("DEPRECATION") Notification.Builder(app))
                         .setSmallIcon(R.drawable.ic_stat_dsh)
-                        .setContentTitle(AppStrings.get(app, R.string.overlay_public_approval))
+                        .setContentTitle(PhoneNotificationMarker.label(AppStrings.get(app, R.string.overlay_public_approval)))
                         .build(),
                 )
-                .setDeleteIntent(pending(dismissed, 7))
+                .setDeleteIntent(pending("dismiss", 7))
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) b.setTimeoutAfter(timeoutMs)
             buttons.forEachIndexed { i, (label, choice) ->
-                b.addAction(Notification.Action.Builder(null, label, pending(choice, i)).build())
+                b.addAction(Notification.Action.Builder(null, PhoneNotificationMarker.label(label), pending(choice, i)).build())
             }
             nm.notify(TAG, id, b.build())
             latch.await(timeoutMs, TimeUnit.MILLISECONDS) // InterruptedException = stop: propagate
@@ -258,6 +286,13 @@ class NotificationGate(
         const val CHANNEL_CONFIRM = "dsh-phone-confirm"
         const val CHANNEL_RESULT = "dsh-phone-result"
         private const val RESULT_TAG = "dsh-phone-result"
+        // External agent runs use ext: session IDs that do not correspond to DSH chat sessions.
+        internal fun isChatSession(sessionId: String?): Boolean =
+            sessionId != null && !sessionId.startsWith("ext:")
+
+        // Keep the full Long identity: truncating to a notification Int id can collide.
+        internal fun resultTag(taskId: Long, sessionId: String?, host: String?): String =
+            "$RESULT_TAG:$taskId:${sessionId?.length ?: -1}:${sessionId.orEmpty()}:${host?.length ?: -1}:${host.orEmpty()}"
         private const val RESULT_ID = 4300
         private const val EXTRA_CHOICE = "choice"
     }

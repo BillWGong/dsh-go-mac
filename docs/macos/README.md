@@ -79,7 +79,7 @@ tooling/build-macos.sh        一条命令出 .app / .dmg
 ```
 runtime/
   node/          Node v24.22.1 darwin-arm64（含 npm、pnpm 11）
-  dsh/           npm ci 出来的 DSH 0.3.0-rc.1 依赖树 + runtime/patches/*.diff
+  dsh/           npm ci 出来的 DSH 0.3.0-rc.2 依赖树 + runtime/patches/*.diff
   bridge/        dsh-go-bridge（插件清单 / 原生插件协议）
   etc/dsh-app/   启动 overlay（每次启动由 App 重写，里面是绝对路径）
   home/          引擎的 HOME（.dsh、工作区、插件都在这）

@@ -17,6 +17,7 @@ const SECTIONS = [
   ['geo', '地区分布'],
   ['models', '模型偏好'],
   ['features', '功能使用'],
+  ['activation', '激活漏斗'],
   ['updates', '更新漏斗'],
   ['retention', '留存'],
   ['stability', '稳定性'],
@@ -156,7 +157,7 @@ function Dashboard({ onSignedOut }: { onSignedOut: () => void }) {
     );
   }
 
-  const { kpis, trends, versions, platforms, geo, models, features, updateFunnel, retention, stability, ingestion } =
+  const { kpis, trends, versions, platforms, geo, models, features, activation, updateFunnel, retention, stability, ingestion } =
     data;
   const labels = trends.map((t) => t.day);
 
@@ -284,9 +285,29 @@ function Dashboard({ onSignedOut }: { onSignedOut: () => void }) {
                 <BarList items={platforms.macos.map((p) => ({ label: `macOS ${p.name}`, value: p.installs, hint: pct(p.share) }))} />
               </div>
               <div>
-                <div className="sub" style={{ marginBottom: 8 }}>CPU 架构</div>
+                <div className="sub" style={{ marginBottom: 8 }}>CPU 架构（进程，旧客户端口径）</div>
                 <BarList items={platforms.arch.map((p) => ({ label: p.name, value: p.installs, hint: pct(p.share) }))} />
               </div>
+            </div>
+          </div>
+          <div className="grid-2" style={{ marginTop: 16 }}>
+            <div>
+              <div className="sub" style={{ marginBottom: 8 }}>硬件架构（原生检测，历史未上报记 unknown）</div>
+              <BarList
+                items={(platforms.hardware_arch ?? []).map((p) => ({ label: p.name, value: p.installs, hint: pct(p.share) }))}
+              />
+            </div>
+            <div>
+              <div className="sub" style={{ marginBottom: 8 }}>运行环境</div>
+              <BarList
+                items={(platforms.runtime ?? []).map((p) => ({ label: p.name, value: p.installs, hint: pct(p.share) }))}
+              />
+            </div>
+            <div>
+              <div className="sub" style={{ marginBottom: 8 }}>转译状态</div>
+              <BarList
+                items={(platforms.translation ?? []).map((p) => ({ label: p.name, value: p.installs, hint: pct(p.share) }))}
+              />
             </div>
           </div>
         </section>
@@ -342,6 +363,44 @@ function Dashboard({ onSignedOut }: { onSignedOut: () => void }) {
                       <td>{f.installs.toLocaleString()}</td>
                       <td>{pct(f.share)}</td>
                       <td>{f.uses.toLocaleString()}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+
+        <section id="activation" className="section">
+          <div className="section-head">
+            <h2>激活漏斗与任务结果</h2>
+            <span className="sub">匿名聚合 · 近 30 日 · 首次任务完成率、任务成功率与后续复用</span>
+          </div>
+          <div className="stats" style={{ marginBottom: 14 }}>
+            <Stat label="首次任务完成率" value={pct(activation.firstTaskCompletionRate)} sub="首次发送安装中有首个成功任务" />
+            <Stat label="任务成功率" value={pct(activation.taskSuccessRate)} sub="成功 / (成功 + 失败 + 取消)" />
+            <Stat label="首次发送后复用" value={pct(activation.revisitAfterFirstSendRate)} sub="首次发送后在更晚日期再次活跃" />
+          </div>
+          {activation.stages.length === 0 ? (
+            <p className="empty">暂无激活数据</p>
+          ) : (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>阶段</th>
+                    <th>安装数</th>
+                    <th>占累计安装</th>
+                    <th>累计次数</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {activation.stages.map((s) => (
+                    <tr key={s.stage}>
+                      <td>{s.stage}</td>
+                      <td>{s.installs.toLocaleString()}</td>
+                      <td>{pct(s.share)}</td>
+                      <td>{s.uses.toLocaleString()}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -455,8 +514,8 @@ function Dashboard({ onSignedOut }: { onSignedOut: () => void }) {
                     <thead>
                       <tr>
                         <th>版本</th>
-                        <th>会话数</th>
-                        <th>异常退出安装</th>
+                        <th>会话数（安装日）</th>
+                        <th>异常退出会话（安装日）</th>
                         <th>会话稳定率</th>
                       </tr>
                     </thead>
@@ -465,7 +524,7 @@ function Dashboard({ onSignedOut }: { onSignedOut: () => void }) {
                         <tr key={v.version}>
                           <td>{v.version || '未知'}</td>
                           <td>{v.sessions.toLocaleString()}</td>
-                          <td>{v.abnormalInstalls.toLocaleString()}</td>
+                          <td>{v.abnormalSessions.toLocaleString()}</td>
                           <td>{pct(v.sessionCrashFreeRate)}</td>
                         </tr>
                       ))}

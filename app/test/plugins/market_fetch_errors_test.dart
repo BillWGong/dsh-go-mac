@@ -13,7 +13,6 @@ import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../chat/support/harness.dart';
 import 'support/fake_plugin_host.dart';
@@ -46,16 +45,6 @@ class _Overrides extends HttpOverrides {
 
 /// HttpOverrides' own client is the real one.
 class _RealHttp extends HttpOverrides {}
-
-class _CommunityBrowse extends MarketBrowseController {
-  @override
-  MarketBrowseState build() => const MarketBrowseState(view: MarketView.community);
-}
-
-class _AcceptedDisclaimer extends MarketDisclaimer {
-  @override
-  Future<bool> build() async => true;
-}
 
 void main() {
   test('a server that does not speak TLS: a network error, not a format error', () async {
@@ -101,7 +90,6 @@ void main() {
 
   testWidgets('the market tab says so and offers 重试', (tester) async {
     usePhoneView(tester);
-    SharedPreferences.setMockInitialValues({marketDisclaimerAcceptedKey: true});
     final carrier = FakePluginCarrier();
     carrier.handlers['pluginManager/listBundles'] = (_) => sampleBundles;
     final client = DshClient.withCarrier(carrier);
@@ -111,10 +99,10 @@ void main() {
       testApp(
         const PluginsScreen(initialTab: PluginsTab.market),
         overrides: [
+          marketDisclaimerProvider.overrideWithBuild((ref, notifier) => true),
           activeConnectionProvider.overrideWithValue(AsyncData(fakeHost(client))),
           localSafeModeProvider.overrideWithValue(false),
-          marketDisclaimerProvider.overrideWith(_AcceptedDisclaimer.new),
-          marketBrowseProvider.overrideWith(_CommunityBrowse.new),
+          officialMarketFetcherProvider.overrideWithValue(() async => emptyOfficialMarket),
           marketIndexFetcherProvider.overrideWithValue((url) async {
             attempts++;
             return HttpOverrides.runZoned(
@@ -126,13 +114,16 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await tester.tap(find.text('社区目录'));
+    await tester.pumpAndSettle();
     expect(find.text('插件目录没打开'), findsOneWidget);
     expect(find.text(_insecure), findsOneWidget);
     expect(find.text('目录格式有误'), findsNothing);
-    final before = attempts;
+    final mirrors = CommunityMarketSource.dshMarketPro.urls.length;
+    expect(attempts, mirrors);
     await tester.tap(find.widgetWithText(OutlinedButton, '重试'));
     await tester.pumpAndSettle();
-    expect(attempts, greaterThan(before));
+    expect(attempts, mirrors * 2);
     expect(find.text(_insecure), findsOneWidget);
   });
 }

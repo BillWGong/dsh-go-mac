@@ -16,6 +16,8 @@ import 'package:dsh_app/ui/terminal/terminal_page.dart';
 import 'package:dsh_app/ui/web/web_target.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:timezone/data/latest.dart' as tzdata;
+import 'package:timezone/timezone.dart' as tz;
 
 ScheduleTask task(
   String kind, {
@@ -206,6 +208,32 @@ void main() {
       );
     });
 
+    test('relative times follow calendar dates across daylight saving changes', () {
+      if (!tz.timeZoneDatabase.isInitialized) tzdata.initializeTimeZones();
+      final previous = tz.local;
+      addTearDown(() => tz.setLocalLocation(previous));
+      final zone = tz.getLocation('America/New_York');
+      tz.setLocalLocation(zone);
+      DateTime at(int year, int month, int day, [int hour = 9, int minute = 5]) =>
+          tz.TZDateTime(zone, year, month, day, hour, minute);
+
+      expect(at(2026, 3, 9, 0, 0).difference(at(2026, 3, 8, 0, 0)).inHours, 23);
+      expect(at(2026, 11, 2, 0, 0).difference(at(2026, 11, 1, 0, 0)).inHours, 25);
+      for (final (now, value, expected) in [
+        (at(2026, 3, 9), at(2026, 3, 8), '昨天 09:05'),
+        (at(2026, 3, 9), at(2026, 3, 7), '3月7日 09:05'),
+        (at(2026, 3, 8), at(2026, 3, 9), '明天 09:05'),
+        (at(2026, 3, 7), at(2026, 3, 9), '3月9日 09:05'),
+        (at(2026, 11, 2), at(2026, 11, 1), '昨天 09:05'),
+        (at(2026, 11, 1), at(2026, 11, 2), '明天 09:05'),
+        (at(2026, 1, 1), at(2025, 12, 31), '昨天 09:05'),
+        (at(2028, 3, 1), at(2028, 2, 29), '昨天 09:05'),
+      ]) {
+        expect(value.toLocal(), same(value));
+        expect(formatWhen(value, now: now), expected, reason: '$now / $value');
+      }
+    });
+
     test('job states', () {
       final now = DateTime(2026, 10, 24, 15);
       final running = JobInfo(
@@ -259,7 +287,7 @@ void main() {
 
     test('skills come last and never shadow app or host commands', () {
       final all = mergeSlashCommands(host, skills: const [skill, clash]);
-      expect(all.map((c) => c.name), ['new', 'model', 'compact', 'export', 'features', 'deploy', 'code-review']);
+      expect(all.map((c) => c.name), ['new', 'model', 'compact', 'export', 'terminal', 'features', 'deploy', 'code-review']);
       expect(all.firstWhere((c) => c.name == 'compact').kind, SlashCommandKind.host);
       expect(all.firstWhere((c) => c.name == 'features').label, '全部功能');
     });
@@ -267,8 +295,7 @@ void main() {
     test('a skill takes free text and gets its own icon', () {
       final all = mergeSlashCommands(host, skills: const [skill]);
       expect(resolveSlashCommand(all, 'code-review')?.kind, SlashCommandKind.skill);
-      final hint = PaletteContent.of(all, '/code-review 看看 auth 模块');
-      expect((hint! as PaletteHint).command.name, 'code-review');
+      expect(PaletteContent.of(all, '/code-review 看看 auth 模块'), isNull, reason: 'the argument is already there');
       expect(slashIcon(skill), isNot(slashIconFor('code-review')));
       expect(resolveSlashCommand(all, '全部功能')?.name, 'features');
     });

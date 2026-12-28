@@ -11,12 +11,16 @@ import 'package:dsh_app/pets/pet_pack.dart';
 import 'package:dsh_app/pets/pet_sheets.dart';
 import 'package:dsh_app/state/locale_state.dart';
 import 'package:dsh_app/state/ui_mode_state.dart';
+import 'package:dsh_app/ui/common/app_sheet.dart';
 import 'package:dsh_app/ui/common/display_image.dart';
 import 'package:dsh_app/ui/onboarding/runtime_choice.dart';
 import 'package:dsh_app/runtime/local_footprint.dart';
+import 'package:dsh_app/runtime/runtime_state.dart';
 import 'package:dsh_app/ui/pets/pet_sprite.dart';
 import 'package:dsh_app/ui/plugins/plugin_widgets.dart';
+import 'package:dsh_app/ui/settings/index/spot_anchor.dart';
 import 'package:dsh_app/ui/settings/performance_page.dart';
+import 'package:dsh_app/ui/settings/settings_widgets.dart';
 import 'package:dsh_app/ui/theme/theme.dart';
 import 'package:dsh_app/ui/web/mode_home.dart';
 import 'package:dsh_app/ui/web/web_view_page.dart';
@@ -38,6 +42,11 @@ class _Language extends AppLanguageController {
   AppLanguage build() => language;
 }
 
+class _AvailableRuntime extends LocalRuntimeController {
+  @override
+  LocalRuntimeState build() => const LocalRuntimeState(loaded: true);
+}
+
 Future<ProviderContainer> mount(
   WidgetTester tester,
   Widget home, {
@@ -51,6 +60,7 @@ Future<ProviderContainer> mount(
     overrides: [
       performanceChannelProvider.overrideWithValue(native),
       appLanguageProvider.overrideWith(() => _Language(language)),
+      noUiJson,
       ...overrides,
     ],
   );
@@ -157,6 +167,121 @@ void main() {
     expect(DshSurfaces.of(context).blurEnabled, isTrue);
   });
 
+  testWidgets('remove animations turned on with the app open takes the transition off pages', (tester) async {
+    window(tester);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    SharedPreferences.setMockInitialValues({'performance.mode': 'full'});
+    await mount(
+      tester,
+      Builder(
+        builder: (context) => Scaffold(
+          body: Center(
+            child: TextButton(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const Scaffold(body: Center(child: Text('page'))),
+                ),
+              ),
+              child: const Text('push'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(AppMotion.reduced(tester.element(find.text('push'))), isFalse);
+
+    tester.platformDispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(disableAnimations: true);
+    await tester.pump();
+    expect(AppMotion.reduced(tester.element(find.text('push'))), isTrue);
+    await tester.tap(find.text('push'));
+    await tester.pump();
+    expect(tester.getCenter(find.text('page')).dx, 195);
+    Navigator.of(tester.element(find.text('page'))).pop();
+    await tester.pumpAndSettle();
+
+    // And off again: the transition is back.
+    tester.platformDispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures();
+    await tester.pump();
+    expect(AppMotion.reduced(tester.element(find.text('push'))), isFalse);
+    await tester.tap(find.text('push'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(tester.getCenter(find.text('page')).dx, greaterThan(195));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('the animation switch takes the transition off pages and sheets', (tester) async {
+    window(tester);
+    SharedPreferences.setMockInitialValues({'performance.mode': 'full'});
+    final c = await mount(
+      tester,
+      Builder(
+        builder: (context) => Scaffold(
+          body: Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextButton(
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const Scaffold(body: Center(child: Text('page'))),
+                    ),
+                  ),
+                  child: const Text('push'),
+                ),
+                TextButton(
+                  onPressed: () => showAppSheet<void>(context, builder: (_) => const Text('sheet')),
+                  child: const Text('open'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    NavigatorState navigator() => tester.state<NavigatorState>(find.byType(Navigator).first);
+
+    // On: both take their time.
+    await tester.tap(find.text('push'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(tester.getCenter(find.text('page')).dx, greaterThan(195));
+    await tester.pumpAndSettle();
+    navigator().pop();
+    await tester.pump();
+    expect(find.text('page'), findsOneWidget, reason: 'still on its way out');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('open'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    final rising = tester.getTopLeft(find.text('sheet')).dy;
+    await tester.pumpAndSettle();
+    final resting = tester.getTopLeft(find.text('sheet')).dy;
+    expect(rising, greaterThan(resting));
+    navigator().pop();
+    await tester.pumpAndSettle();
+
+    // Off, the switch from the settings page: the first frame is the last one.
+    await c.read(performancePrefsProvider.notifier).setAnimations(false);
+    await tester.pumpAndSettle();
+    expect(AppMotion.reduced(tester.element(find.text('push'))), isTrue);
+    await tester.tap(find.text('push'));
+    await tester.pump();
+    expect(tester.getCenter(find.text('page')).dx, 195);
+    navigator().pop();
+    await tester.pump();
+    expect(find.text('page'), findsNothing);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('open'));
+    await tester.pump();
+    expect(tester.getTopLeft(find.text('sheet')).dy, resting);
+    navigator().pop();
+    await tester.pump();
+    expect(find.text('sheet'), findsNothing);
+  });
+
   for (final brightness in Brightness.values) {
     for (final language in [AppLanguage.zh, AppLanguage.en]) {
       for (final scale in [1.0, 2.0]) {
@@ -196,6 +321,147 @@ void main() {
     }
   }
 
+  group('fluid motion', () {
+    bool scoped(WidgetTester tester) => tester.widget<AppMotionScope>(find.byType(AppMotionScope)).fluid;
+
+    testWidgets('reaches the whole app, and the switch turns it off', (tester) async {
+      window(tester);
+      final c = await mount(tester, const PerformancePage());
+      await tester.pumpAndSettle();
+      expect(scoped(tester), isTrue);
+      expect(FrameClock.instance.enabled, isTrue);
+      final fluid = find.byKey(const ValueKey('performance-fluid'));
+      await tester.ensureVisible(fluid);
+      await tester.tap(fluid);
+      await tester.pumpAndSettle();
+      expect(c.read(performancePrefsProvider).fluid, isFalse);
+      expect(scoped(tester), isFalse);
+      expect(FrameClock.instance.enabled, isFalse);
+      expect(Theme.of(tester.element(fluid)).splashFactory, isNot(AppInkGlow.splashFactory));
+    });
+
+    testWidgets('with animations off in the system there is no switch to offer', (tester) async {
+      window(tester);
+      tester.platformDispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(
+        disableAnimations: true,
+      );
+      addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+      await mount(tester, const PerformancePage());
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('performance-fluid')), findsNothing);
+    });
+
+    testWidgets('a low device starts without it, and its switch comes with animations', (tester) async {
+      window(tester);
+      final c = await mount(tester, const PerformancePage(), tier: DeviceTier.low);
+      await tester.pumpAndSettle();
+      expect(scoped(tester), isFalse);
+      final fluid = find.byKey(const ValueKey('performance-fluid'));
+      expect(fluid, findsNothing);
+      // Light mode leaves animations off; asking for them brings the finer choice.
+      await c.read(performancePrefsProvider.notifier).setAnimations(true);
+      await c.read(performancePrefsProvider.notifier).setFluid(true);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(fluid);
+      await tester.pumpAndSettle();
+      expect(tester.widget<SettingsSwitchTile>(fluid).value, isTrue);
+      expect(scoped(tester), isTrue);
+      await tester.tap(fluid);
+      await tester.pumpAndSettle();
+      expect(c.read(performancePrefsProvider).fluid, isFalse);
+      expect(scoped(tester), isFalse);
+    });
+
+    testWidgets('going back to the mode forgets the choice', (tester) async {
+      window(tester);
+      final c = await mount(tester, const PerformancePage());
+      await tester.pumpAndSettle();
+      await c.read(performancePrefsProvider.notifier).setFluid(false);
+      await tester.pumpAndSettle();
+      final reset = find.byKey(const ValueKey('performance-reset-effects'));
+      await tester.ensureVisible(reset);
+      await tester.tap(reset);
+      await tester.pumpAndSettle();
+      expect(c.read(performancePrefsProvider).fluid, isNull);
+      expect(scoped(tester), isTrue);
+    });
+  });
+
+  group('motion details', () {
+    AppMotionScope scope(WidgetTester tester) => tester.widget<AppMotionScope>(find.byType(AppMotionScope));
+
+    testWidgets('folds by default, expands 4 switches, updates AppMotionScope, and resets', (tester) async {
+      window(tester);
+      final c = await mount(tester, const PerformancePage());
+      await tester.pumpAndSettle();
+
+      expect(scope(tester).progressiveBlur, isTrue);
+      expect(scope(tester).textShimmer, isTrue);
+      expect(scope(tester).textScramble, isFalse);
+      expect(scope(tester).dynamicToolbar, isTrue);
+
+      final details = find.byKey(const ValueKey('performance-motion-details'));
+      await tester.ensureVisible(details);
+      await tester.pumpAndSettle();
+      expect(find.descendant(of: details, matching: find.text('3/4')), findsOneWidget);
+      expect(find.byKey(const ValueKey('performance-text-scramble')), findsNothing);
+
+      // Expand and toggle text scramble on.
+      await tester.tap(details);
+      await tester.pumpAndSettle();
+      final scramble = find.byKey(const ValueKey('performance-text-scramble'));
+      expect(scramble, findsOneWidget);
+      await tester.ensureVisible(scramble);
+      await tester.tap(scramble);
+      await tester.pumpAndSettle();
+
+      expect(c.read(performancePrefsProvider).textScramble, isTrue);
+      expect(scope(tester).textScramble, isTrue);
+      expect(find.descendant(of: details, matching: find.text('4/4')), findsOneWidget);
+
+      // Turning blur off also disables progressiveBlur.
+      final blur = find.byKey(const ValueKey('performance-blur'));
+      await tester.ensureVisible(blur);
+      await tester.tap(blur);
+      await tester.pumpAndSettle();
+      expect(scope(tester).progressiveBlur, isFalse);
+      expect(find.descendant(of: details, matching: find.text('3/4')), findsOneWidget);
+
+      // Reset returns to profile defaults.
+      final reset = find.byKey(const ValueKey('performance-reset-effects'));
+      await tester.ensureVisible(reset);
+      await tester.tap(reset);
+      await tester.pumpAndSettle();
+      expect(c.read(performancePrefsProvider).hasEffectOverrides, isFalse);
+      expect(scope(tester).progressiveBlur, isTrue);
+      expect(scope(tester).textScramble, isFalse);
+      expect(find.descendant(of: details, matching: find.text('3/4')), findsOneWidget);
+    });
+
+    testWidgets('system disableAnimations hides motion details and clears all 4 scope flags', (tester) async {
+      window(tester);
+      tester.platformDispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(
+        disableAnimations: true,
+      );
+      addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+      await mount(tester, const PerformancePage());
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('performance-motion-details')), findsNothing);
+      expect(scope(tester).progressiveBlur, isFalse);
+      expect(scope(tester).textShimmer, isFalse);
+      expect(scope(tester).textScramble, isFalse);
+      expect(scope(tester).dynamicToolbar, isFalse);
+    });
+
+    testWidgets('SpotFocus targeting a detail switch opens motion details automatically', (tester) async {
+      window(tester);
+      await mount(tester, const SpotFocus(target: 'text-scramble', child: PerformancePage()));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('performance-text-scramble')), findsOneWidget);
+    });
+  });
+
   testWidgets('a low device recommends remote but keeps a deliberate local selection', (tester) async {
     window(tester);
     var local = 0;
@@ -205,7 +471,10 @@ void main() {
       tester,
       RuntimeChoiceView(onLocal: () => local++, onRemote: () => remote++),
       channel: channel,
-      overrides: [localFootprintProvider.overrideWith((ref) async => const LocalFootprint(totalMemoryMb: 8192))],
+      overrides: [
+        localFootprintProvider.overrideWith((ref) async => const LocalFootprint(totalMemoryMb: 8192)),
+        localRuntimeProvider.overrideWith(_AvailableRuntime.new),
+      ],
     );
     await tester.pumpAndSettle();
     expect(find.text(appL10n.performanceRemoteHint), findsOneWidget);

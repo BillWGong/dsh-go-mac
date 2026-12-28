@@ -9,6 +9,7 @@ import 'dart:io';
 import 'package:dsh_app/remote/link_status.dart';
 import 'package:dsh_app/remote/ssh/remote_bootstrap.dart';
 import 'package:dsh_app/remote/ssh/remote_shell.dart';
+import 'package:dsh_app/remote/ssh/windows_shell.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// A stand-in `dsh`: records its args and normally delays the launch line.
@@ -20,6 +21,8 @@ case "$FAKE_DSH_MODE" in
   crash) echo "Error: listen EACCES" >&2; exit 3 ;;
   silent) i=0; while [ $i -lt 30 ]; do sleep 1; i=$((i+1)); done; exit 0 ;;
   fast) ;;
+  # Git Bash: after the npm shim execs node, the same pid reports a new start time.
+  restamp) sleep 1; printf 'before-exec\n' > "$HOME/.dsh-app-remote/web.st" ;;
   *) sleep 1 ;;
 esac
 echo "dsh web: http://127.0.0.1:4${FAKE_DSH_PORT:-1234}/?token=tok-$$"
@@ -28,7 +31,7 @@ i=0; while [ $i -lt 30 ]; do sleep 1; i=$((i+1)); done
 
 /// Only the tools the scripts use, so a dsh installed on this machine (in
 /// /usr/bin) can't leak into the test.
-const _tools = ['cat', 'grep', 'tail', 'sed', 'sleep', 'mkdir', 'chmod', 'rm', 'ps', 'pkill', 'nohup'];
+const _tools = ['cat', 'grep', 'tail', 'sed', 'sleep', 'mkdir', 'chmod', 'rm', 'mv', 'ps', 'pkill', 'nohup'];
 
 void main() {
   group('parsing', () {
@@ -145,6 +148,77 @@ DSHAPP url dsh web: http://127.0.0.1:51234/?token=launch-tok
       expect(script, contains('nohup'));
       expect(script, contains(r'$HOME/.dsh-app-remote'));
     });
+
+    test('managed SSH uses the installed hive patch only on opted-in default launches', () async {
+      final shell = LocalProcessShell();
+      final script = RemoteDshBootstrap(shell, joinHive: true).startScript();
+      final home = Directory.systemTemp.createTempSync('hive with spaces ');
+      addTearDown(() => home.deleteSync(recursive: true));
+      final file = File('${home.path}/start.sh');
+      file.writeAsStringSync(
+        r'''
+HOME="$PWD"
+nohup() { "$@"; }
+dsh() {
+  printf '%s\n' "$@" > "$HOME/args"
+  echo "dsh web: http://127.0.0.1:41234/?token=fixture"
+}
+''' +
+            script,
+      );
+      Future<List<String>> launch() async {
+        final result = await Process.run('sh', ['start.sh'], workingDirectory: home.path);
+        expect(result.exitCode, 0);
+        return File('${home.path}/args').readAsLinesSync();
+      }
+
+      final without = await launch();
+      expect(without, isNot(contains('--patch')));
+      File('${home.path}/.dsh-go/agents/dsh/hive.yml').createSync(recursive: true);
+      final withPatch = await launch();
+      expect(withPatch.take(without.length), without);
+      expect(withPatch.skip(without.length), ['--patch', endsWith('/.dsh-go/agents/dsh/hive.yml')]);
+      expect(RemoteDshBootstrap(shell).startScript(), isNot(contains('hive.yml')));
+      expect(
+        RemoteDshBootstrap(shell, joinHive: true, launchCommand: 'custom').startScript(),
+        isNot(contains('hive.yml')),
+      );
+    });
+
+    test('only Win32-OpenSSH counts as a Windows host', () {
+      expect(isWindowsSshServer('SSH-2.0-OpenSSH_for_Windows_9.5'), isTrue);
+      expect(isWindowsSshServer('SSH-2.0-OpenSSH_for_Windows_8.1'), isTrue);
+      expect(isWindowsSshServer('SSH-2.0-OpenSSH_9.6p1 Ubuntu-3ubuntu13.5'), isFalse);
+      // macOS, and Cygwin/MSYS2 sshd, which run commands with a POSIX shell.
+      expect(isWindowsSshServer('SSH-2.0-OpenSSH_9.8'), isFalse);
+      expect(isWindowsSshServer(null), isFalse);
+    });
+
+    test('only a Windows host reports its home as a Windows path', () {
+      final posix = RemoteDshBootstrap(LocalProcessShell());
+      for (final script in [posix.probeScript(), posix.startScript()]) {
+        expect(script, contains('printf \'DSHAPP home %s\\n\' "\$HOME"\n'));
+        expect(script, isNot(contains('cygpath')));
+      }
+      final windows = RemoteDshBootstrap(_WindowsShell());
+      for (final script in [windows.probeScript(), windows.startScript()]) {
+        expect(script, contains('cygpath -m "\$HOME"'));
+      }
+      expect(RemoteDshBootstrap.absolutePath('~/Documents/dsh', 'C:/Users/me'), 'C:/Users/me/Documents/dsh');
+      expect(RemoteDshBootstrap.absolutePath('/c/Users/me/proj', 'C:/Users/me'), 'C:/Users/me/proj');
+      expect(RemoteDshBootstrap.absolutePath('/d', 'C:/Users/me'), 'D:/');
+      expect(RemoteDshBootstrap.absolutePath('C:/work', 'C:/Users/me'), 'C:/work');
+      expect(RemoteDshBootstrap.absolutePath('/c/x', '/home/me'), '/c/x', reason: 'POSIX hosts unchanged');
+    });
+
+    test('only a Windows host records the start time again once the URL is up', () {
+      const url = "printf 'DSHAPP url %s\\n' \"\$L\"; exit 0; fi\n";
+      expect(RemoteDshBootstrap(LocalProcessShell()).startScript(), contains('; then $url'));
+      expect(
+        RemoteDshBootstrap(_WindowsShell()).startScript(),
+        contains('; then _st "\$P" > "\$D/web.st.new" && mv -f "\$D/web.st.new" "\$D/web.st"; $url'),
+      );
+    });
   });
 
   group('scripts against /bin/sh', () {
@@ -205,16 +279,40 @@ DSHAPP url dsh web: http://127.0.0.1:51234/?token=launch-tok
       expect(File('${home.path}/dsh-args.txt').readAsLinesSync(), hasLength(1));
     });
 
-    test('a changed launch command restarts the managed instance', () async {
+    test('a changed launch command needs explicit consent before restarting', () async {
       // Only initial empty-state setup is fast. The replacement still delays
       // its URL, so returning a stale old log entry remains observable.
       final first = await bootstrap(extra: {'FAKE_DSH_MODE': 'fast'}).ensureRunning();
-      final second = await bootstrap(command: '${bin.path}/dsh web').ensureRunning();
+      final changed = bootstrap(command: '${bin.path}/dsh web');
+      await expectLater(
+        changed.ensureRunning(),
+        throwsA(isA<HostLinkError>().having((e) => e.retryable, 'retryable', isFalse)),
+      );
+      expect(Process.runSync('kill', ['-0', '${first.pid}']).exitCode, 0);
+      expect(File('${home.path}/dsh-args.txt').readAsLinesSync(), hasLength(1));
+      final second = await changed.ensureRunning(forceRestart: true);
       expect(second.reused, isFalse);
       expect(second.token, isNot(first.token));
       // The old process was stopped.
       await Future<void>.delayed(const Duration(milliseconds: 300));
       expect(Process.runSync('kill', ['-0', '${first.pid}']).exitCode, isNot(0));
+    });
+
+    test('a missing launch log leaves the live instance alone', () async {
+      final b = bootstrap(extra: {'FAKE_DSH_MODE': 'fast'});
+      final first = await b.ensureRunning();
+      File('${home.path}/.dsh-app-remote/web.log').deleteSync();
+      await expectLater(b.ensureRunning(), throwsA(isA<HostLinkError>()));
+      expect(Process.runSync('kill', ['-0', '${first.pid}']).exitCode, 0);
+      expect(File('${home.path}/dsh-args.txt').readAsLinesSync(), hasLength(1));
+    });
+
+    test('a process appearing after probe is protected by the start script', () async {
+      final b = bootstrap(extra: {'FAKE_DSH_MODE': 'fast'});
+      final first = await b.ensureRunning();
+      await expectLater(b.start(), throwsA(isA<HostLinkError>()));
+      expect(Process.runSync('kill', ['-0', '${first.pid}']).exitCode, 0);
+      expect(File('${home.path}/dsh-args.txt').readAsLinesSync(), hasLength(1));
     });
 
     test('finds dsh outside PATH (nvm layout)', () async {
@@ -313,5 +411,34 @@ DSHAPP url dsh web: http://127.0.0.1:51234/?token=launch-tok
       await b.stop();
       expect(File('${alt.path}/.dsh-app-remote/web.pid').existsSync(), isFalse);
     });
+
+    test('a Windows host reports the cygpath form of its home', () async {
+      final windows = RemoteDshBootstrap(_WindowsShell(environment: env));
+      expect((await windows.probe()).home, home.path, reason: r'no cygpath: plain $HOME');
+      final cygpath = File('${bin.path}/cygpath')
+        ..writeAsStringSync('#!/bin/sh\n[ "\$1" = -m ] && printf \'C:/Users/me\\n\'\n');
+      Process.runSync('chmod', ['+x', cygpath.path]);
+      expect((await windows.probe()).home, 'C:/Users/me');
+    });
+
+    test('a Windows host still reuses its instance after the launcher execs node', () async {
+      RemoteDshBootstrap windows() => RemoteDshBootstrap(
+        _WindowsShell(environment: {...env, 'FAKE_DSH_MODE': 'restamp'}),
+        startTimeout: const Duration(seconds: 8),
+      );
+      final first = await windows().ensureRunning();
+      expect(first.reused, isFalse);
+      final second = await windows().ensureRunning();
+      expect(second.reused, isTrue);
+      expect(second.pid, first.pid);
+      expect(File('${home.path}/dsh-args.txt').readAsLinesSync(), hasLength(1));
+    });
   });
+}
+
+class _WindowsShell extends LocalProcessShell implements RemotePlatformShell {
+  _WindowsShell({super.environment});
+
+  @override
+  bool get windowsHost => true;
 }

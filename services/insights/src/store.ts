@@ -79,6 +79,41 @@ const MIGRATIONS: Migration[] = [
       CREATE INDEX IF NOT EXISTS idx_sessions_expires ON admin_sessions(expires_at);
     `,
   },
+  {
+    // Events are identified by (install, key, UTC day): the same key on a
+    // different day is a different row that accumulates instead of colliding.
+    version: 2,
+    sql: `
+      CREATE TABLE IF NOT EXISTS events_v2 (
+        install_id TEXT NOT NULL,
+        event_key TEXT NOT NULL,
+        day TEXT NOT NULL,
+        type TEXT NOT NULL,
+        name TEXT NOT NULL,
+        version TEXT NOT NULL DEFAULT '',
+        count INTEGER NOT NULL DEFAULT 1,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (install_id, event_key, day)
+      );
+      INSERT INTO events_v2(install_id, event_key, day, type, name, version, count, updated_at)
+        SELECT install_id, event_key, day, type, name, version, count, updated_at FROM events;
+      DROP TABLE events;
+      ALTER TABLE events_v2 RENAME TO events;
+      CREATE INDEX IF NOT EXISTS idx_events_day_type ON events(day, type);
+      CREATE INDEX IF NOT EXISTS idx_events_type_name_day ON events(type, name, day);
+    `,
+  },
+  {
+    // Native-detected architecture facts (hardware vs process vs Rosetta
+    // translation). Nullable: older clients only reported the process `arch`,
+    // and their rows must stay "unknown" hardware instead of being read as Intel.
+    version: 3,
+    sql: `
+      ALTER TABLE daily_active ADD COLUMN hardware_arch TEXT;
+      ALTER TABLE daily_active ADD COLUMN process_arch TEXT;
+      ALTER TABLE daily_active ADD COLUMN translation TEXT;
+    `,
+  },
 ];
 
 export interface IngestResult {
@@ -267,31 +302,46 @@ export class InsightsStore {
           .get(active.day, batch.installId);
         this.db
           .prepare(
-            `INSERT INTO daily_active(day, install_id, version, macos, arch, country, first_seen_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            `INSERT INTO daily_active(day, install_id, version, macos, arch, hardware_arch, process_arch, translation, country, first_seen_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
              ON CONFLICT(day, install_id) DO UPDATE SET
                version = excluded.version,
                macos = excluded.macos,
                arch = excluded.arch,
+               hardware_arch = COALESCE(excluded.hardware_arch, daily_active.hardware_arch),
+               process_arch = COALESCE(excluded.process_arch, daily_active.process_arch),
+               translation = COALESCE(excluded.translation, daily_active.translation),
                country = CASE WHEN excluded.country != 'ZZ' THEN excluded.country ELSE daily_active.country END,
                updated_at = excluded.updated_at`,
           )
-          .run(active.day, batch.installId, active.version, active.macos, active.arch, country, nowMs, nowMs);
+          .run(
+            active.day,
+            batch.installId,
+            active.version,
+            active.macos,
+            active.arch,
+            active.hardwareArch ?? null,
+            active.processArch ?? null,
+            active.translation ?? null,
+            country,
+            nowMs,
+            nowMs,
+          );
         accepted += 1;
         if (prior) duplicates += 1;
       }
 
       for (const event of batch.events ?? []) {
         const prior = this.db
-          .prepare('SELECT 1 AS x FROM events WHERE install_id = ? AND event_key = ?')
-          .get(batch.installId, event.key);
+          .prepare('SELECT 1 AS x FROM events WHERE install_id = ? AND event_key = ? AND day = ?')
+          .get(batch.installId, event.key, event.day);
         this.db
           .prepare(
             `INSERT INTO events(install_id, event_key, day, type, name, version, count, updated_at)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-             ON CONFLICT(install_id, event_key) DO UPDATE SET
+             ON CONFLICT(install_id, event_key, day) DO UPDATE SET
                count = MAX(events.count, excluded.count),
-               version = excluded.version,
+               version = CASE WHEN excluded.version != '' THEN excluded.version ELSE events.version END,
                updated_at = excluded.updated_at`,
           )
           .run(batch.installId, event.key, event.day, event.type, event.name, event.version ?? '', event.count ?? 1, nowMs);
@@ -417,7 +467,7 @@ export class InsightsStore {
     const latestRows = this.db
       .prepare(
         `WITH latest AS (
-           SELECT install_id, version, macos, arch, country,
+           SELECT install_id, version, macos, arch, hardware_arch, process_arch, translation, country,
                   ROW_NUMBER() OVER (PARTITION BY install_id ORDER BY day DESC) AS rn
            FROM daily_active WHERE day >= ? AND day <= ?
          )
@@ -428,6 +478,10 @@ export class InsightsStore {
     const versionCounts = new Map<string, number>();
     const macosCounts = new Map<string, number>();
     const archCounts = new Map<string, number>();
+    const hardwareArchCounts = new Map<string, number>();
+    const processArchCounts = new Map<string, number>();
+    const translationCounts = new Map<string, number>();
+    const runtimeCounts = new Map<string, number>();
     const countryCounts = new Map<string, number>();
     let latestVersion = '';
     for (const row of latestRows) {
@@ -437,6 +491,22 @@ export class InsightsStore {
       macosCounts.set(macos, (macosCounts.get(macos) ?? 0) + 1);
       const arch = str(row.arch) || 'unknown';
       archCounts.set(arch, (archCounts.get(arch) ?? 0) + 1);
+      // Rows from clients that predate native detection have no hardware facts: "unknown", never Intel.
+      const hardwareArch = str(row.hardware_arch) || 'unknown';
+      const processArch = str(row.process_arch) || 'unknown';
+      const translation = str(row.translation) || 'unknown';
+      hardwareArchCounts.set(hardwareArch, (hardwareArchCounts.get(hardwareArch) ?? 0) + 1);
+      processArchCounts.set(processArch, (processArchCounts.get(processArch) ?? 0) + 1);
+      translationCounts.set(translation, (translationCounts.get(translation) ?? 0) + 1);
+      const runtime =
+        hardwareArch === 'arm64' && translation === 'native'
+          ? 'appleSiliconNative'
+          : hardwareArch === 'arm64' && translation === 'rosetta'
+            ? 'appleSiliconRosetta'
+            : hardwareArch === 'x64' && translation === 'native'
+              ? 'intelNative'
+              : 'unknown';
+      runtimeCounts.set(runtime, (runtimeCounts.get(runtime) ?? 0) + 1);
       const country = str(row.country) || 'ZZ';
       countryCounts.set(country, (countryCounts.get(country) ?? 0) + 1);
       if (version && (!latestVersion || compareVersions(version, latestVersion) > 0)) latestVersion = version;
@@ -521,6 +591,66 @@ export class InsightsStore {
       share: activeInstalls ? Math.round((num(row.installs) / activeInstalls) * 1000) / 1000 : 0,
     }));
 
+    // Activation funnel and task outcomes (last 30 days, installs and uses).
+    const featureStat = (name: string): { installs: number; uses: number } => {
+      const row = this.db
+        .prepare(
+          `SELECT COUNT(DISTINCT install_id) AS installs, SUM(count) AS uses FROM events
+           WHERE type = 'feature_use' AND name = ? AND day >= ? AND day <= ?`,
+        )
+        .get(name, activeStart, today) as Row | undefined;
+      return { installs: num(row?.installs), uses: num(row?.uses) };
+    };
+    const activationStages = [
+      'first_send',
+      'engine_install_ok',
+      'engine_start_ok',
+      'model_configured',
+      'first_reply',
+      'first_task_done',
+      'remote_try',
+      'remote_ok',
+      'remote_task_ok',
+      'cua_auth',
+      'cua_exec',
+      'cua_ok',
+      'quick_task',
+      'menu_bar',
+      'deliverable_verified',
+    ].map((name) => {
+      const stat = featureStat(name);
+      return {
+        stage: name,
+        installs: stat.installs,
+        uses: stat.uses,
+        share: installsTotal ? Math.round((stat.installs / installsTotal) * 1000) / 1000 : 0,
+      };
+    });
+    const sentInstalls = featureStat('first_send').installs;
+    const done = featureStat('task_done');
+    const failed = featureStat('task_failed');
+    const cancelled = featureStat('task_cancelled');
+    const taskTotal = done.uses + failed.uses + cancelled.uses;
+    const returnedAfterFirstSend = num(
+      (
+        this.db
+          .prepare(
+            `SELECT COUNT(DISTINCT e.install_id) AS n FROM events e
+             JOIN daily_active da ON da.install_id = e.install_id AND da.day > e.day
+             WHERE e.type = 'feature_use' AND e.name = 'first_send' AND e.day >= ? AND e.day <= ?`,
+          )
+          .get(activeStart, today) as Row | undefined
+      )?.n,
+    );
+    const activation = {
+      stages: activationStages,
+      firstSendInstalls: sentInstalls,
+      firstTaskCompletionRate: sentInstalls ? Math.round((featureStat('first_task_done').installs / sentInstalls) * 1000) / 1000 : null,
+      taskSuccessRate: taskTotal ? Math.round((done.uses / taskTotal) * 1000) / 1000 : null,
+      revisitAfterFirstSendRate: sentInstalls ? Math.round((returnedAfterFirstSend / sentInstalls) * 1000) / 1000 : null,
+      tasks: { done: done.uses, failed: failed.uses, cancelled: cancelled.uses },
+    };
+
     // Update funnel per target version (last 90 days).
     const funnelStart = addDays(today, -89);
     const funnelMap = new Map<string, Record<string, number>>();
@@ -573,7 +703,9 @@ export class InsightsStore {
     const d30 = retainedFor(30);
     const retentionWindow = (cohort: string, n: number, retainedMap: Map<string, number>) => {
       const size = cohortMap.get(cohort) ?? 0;
-      const eligible = addDays(cohort, n) <= today;
+      // A retention day only counts once that UTC day has fully elapsed: a
+      // cohort from yesterday has not settled its D1 while today is still open.
+      const eligible = addDays(cohort, n) < today;
       if (!eligible) return { retained: null, eligible: size, rate: null, pending: true };
       const retained = retainedMap.get(cohort) ?? 0;
       return {
@@ -611,13 +743,15 @@ export class InsightsStore {
          WHERE type = 'stability' AND name = 'session_start' AND day >= ? AND day <= ? GROUP BY version`,
       )
       .all(activeStart, today) as Row[];
+    // Sessions and abnormal exits are both counted as install-days so the
+    // numerator and denominator describe the same unit.
     const abnormalRows = this.db
       .prepare(
-        `SELECT version, COUNT(DISTINCT install_id) AS installs FROM events
+        `SELECT version, COUNT(DISTINCT install_id || '|' || day) AS sessions FROM events
          WHERE type = 'stability' AND name = 'abnormal_exit' AND day >= ? AND day <= ? GROUP BY version`,
       )
       .all(activeStart, today) as Row[];
-    const abnormalMap = new Map(abnormalRows.map((row) => [str(row.version), num(row.installs)]));
+    const abnormalMap = new Map(abnormalRows.map((row) => [str(row.version), num(row.sessions)]));
     const stabilityByVersion = sessionRows
       .map((row) => {
         const version = str(row.version);
@@ -626,8 +760,8 @@ export class InsightsStore {
         return {
           version,
           sessions,
-          abnormalInstalls: abnormal,
-          sessionCrashFreeRate: sessions ? Math.round((1 - abnormal / sessions) * 1000) / 1000 : null,
+          abnormalSessions: abnormal,
+          sessionCrashFreeRate: sessions ? Math.round((1 - Math.min(abnormal, sessions) / sessions) * 1000) / 1000 : null,
         };
       })
       .sort((a, b) => compareVersions(b.version, a.version));
@@ -684,7 +818,12 @@ export class InsightsStore {
       versions,
       platforms: {
         macos: sortedCounts(macosCounts),
+        // `arch` is the legacy process architecture older clients reported.
         arch: sortedCounts(archCounts),
+        hardware_arch: sortedCounts(hardwareArchCounts),
+        process_arch: sortedCounts(processArchCounts),
+        translation: sortedCounts(translationCounts),
+        runtime: sortedCounts(runtimeCounts),
       },
       geo: {
         minSample: geoMinSample,
@@ -692,6 +831,7 @@ export class InsightsStore {
       },
       models,
       features,
+      activation,
       updateFunnel,
       retention,
       stability: {

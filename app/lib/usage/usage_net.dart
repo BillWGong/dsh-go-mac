@@ -43,7 +43,7 @@ Uri? usageEndpointFrom(String text) {
 /// (tests switch it on where they check it).
 ///
 /// The Mac port is suspended: its telemetry version is [AppInfo.telemetryVersion]
-/// (`2.1.1-mac`), while the app version stays [AppInfo.version]. The upstream
+/// (`2.4.0-mac`), while the app version stays [AppInfo.version]. The upstream
 /// collector requires an Android SDK range and ABI whitelist that a Mac port
 /// cannot honestly provide, so no request is made until a compatible protocol
 /// exists. The switch and stored preference remain in 设置 › 隐私与分享.
@@ -51,7 +51,7 @@ abstract final class UsageBuild {
   static bool active = (kReleaseMode || usageEndpointFrom(_endpointOverride) != null) && !AppInfo.isMacPort;
 }
 
-/// Telemetry label for this build (`2.1.1-mac`); the app version is unchanged.
+/// Telemetry label for this build (`2.4.0-mac`); the app version is unchanged.
 const usageTelemetryVersion = AppInfo.telemetryVersion;
 
 /// One POST; a seam so tests never touch the network.

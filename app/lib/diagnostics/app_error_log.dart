@@ -47,6 +47,11 @@ class AppErrorLog {
   bool _notifying = false;
   final Queue<AppErrorRecord> _records = Queue();
   bool _recording = false;
+  final Map<InsightsErrorCategory, DateTime> _lastReported = <InsightsErrorCategory, DateTime>{};
+
+  /// Identical categories reported in a tight loop (a broken rebuild, a
+  /// retrying stream) count once per window instead of inflating error totals.
+  static const reportWindow = Duration(seconds: 60);
 
   List<AppErrorRecord> snapshot() => List.unmodifiable(_records);
 
@@ -66,7 +71,7 @@ class AppErrorLog {
       _records.addLast(record);
       // Only the standardized category leaves this collector (no-op unless
       // the person joined DSH Insights).
-      InsightsErrorBus.report(InsightsErrorCategory.unknown);
+      _reportCategory(source, error);
       _changed();
       unawaited(_persist(record, error));
     } catch (_) {
@@ -74,6 +79,19 @@ class AppErrorLog {
     } finally {
       _recording = false;
     }
+  }
+
+  void _reportCategory(AppErrorSource source, Object error) {
+    final category = insightsClassifyError(
+      error,
+      flutter: source == AppErrorSource.flutter,
+      platform: source == AppErrorSource.platform,
+    );
+    final now = _clock();
+    final last = _lastReported[category];
+    if (last != null && now.difference(last) >= Duration.zero && now.difference(last) < reportWindow) return;
+    _lastReported[category] = now;
+    InsightsErrorBus.report(category);
   }
 
   void _changed() {

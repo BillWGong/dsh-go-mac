@@ -63,10 +63,25 @@ export interface Analytics {
   };
   trends: TrendPoint[];
   versions: VersionBucket[];
-  platforms: { macos: NamedCount[]; arch: NamedCount[] };
+  platforms: {
+    macos: NamedCount[];
+    arch: NamedCount[];
+    hardware_arch?: NamedCount[];
+    process_arch?: NamedCount[];
+    translation?: NamedCount[];
+    runtime?: NamedCount[];
+  };
   geo: { minSample: number; buckets: GeoBucket[] };
   models: { model: string; installs: number; share: number }[];
   features: { feature: string; installs: number; uses: number; share: number }[];
+  activation: {
+    stages: { stage: string; installs: number; uses: number; share: number }[];
+    firstSendInstalls: number;
+    firstTaskCompletionRate: number | null;
+    taskSuccessRate: number | null;
+    revisitAfterFirstSendRate: number | null;
+    tasks: { done: number; failed: number; cancelled: number };
+  };
   updateFunnel: {
     targetVersion: string;
     detected: number;
@@ -78,7 +93,7 @@ export interface Analytics {
   retention: CohortRow[];
   stability: {
     errorCategories: { category: string; uses: number; installs: number }[];
-    byVersion: { version: string; sessions: number; abnormalInstalls: number; sessionCrashFreeRate: number | null }[];
+    byVersion: { version: string; sessions: number; abnormalSessions: number; sessionCrashFreeRate: number | null }[];
     abnormalInstalls: number;
     crashFreeRate: number | null;
   };

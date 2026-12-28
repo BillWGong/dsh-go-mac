@@ -17,26 +17,26 @@ void main() {
     // 干净 clone 里没有运行时包（manifest 是生成物）；跑过
     // runtime/build-runtime-macos.sh 后才会出现。
     if (status.bundledVersion != null) {
-      expect(status.bundledVersion, 'macos-r8');
-      expect(status.dshVersion, '0.3.0-rc.1');
+      expect(status.bundledVersion, 'macos-r9');
+      expect(status.dshVersion, '0.3.0-rc.2');
     }
   });
 
   test('an installed older runtime is marked as outdated', () {
     const current = RuntimeStatus(
       phase: RuntimePhase.installed,
-      installedVersion: 'macos-r8',
-      bundledVersion: 'macos-r8',
+      installedVersion: 'macos-r9',
+      bundledVersion: 'macos-r9',
     );
     const outdated = RuntimeStatus(
       phase: RuntimePhase.installed,
-      installedVersion: 'macos-r5',
-      bundledVersion: 'macos-r8',
+      installedVersion: 'macos-r8',
+      bundledVersion: 'macos-r9',
     );
     const official = RuntimeStatus(
       phase: RuntimePhase.installed,
       installedVersion: 'macos-r5',
-      bundledVersion: 'macos-r8',
+      bundledVersion: 'macos-r9',
       official: true,
     );
     expect(current.runtimeOutdated, isFalse);

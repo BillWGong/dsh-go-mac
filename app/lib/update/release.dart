@@ -1,3 +1,7 @@
+import 'dart:ffi' show Abi;
+
+import 'package:flutter/foundation.dart' show visibleForTesting;
+
 import 'update_config.dart';
 import 'version.dart';
 
@@ -26,8 +30,32 @@ enum ApkFlavor {
 /// No build number: GitHub rewrites `+` in asset names.
 String apkAssetName(AppVersion version, ApkFlavor flavor) => 'dsh-go-${version.name}-${flavor.name}.apk';
 
+/// Asset key in `update.json` for the desktop build this one updates to.
+String get desktopAssetKey =>
+    debugDesktopAssetKey ??
+    switch (Abi.current()) {
+      Abi.macosArm64 => 'macos-arm64',
+      Abi.macosX64 => 'macos-x64',
+      _ => 'windows-x64',
+    };
+
+@visibleForTesting
+String? debugDesktopAssetKey;
+
 final _apkAssetPattern = RegExp(r'^dsh-go-(.+)-(arm64|x64)\.apk$');
-final _dmgAssetPattern = RegExp(r'^dsh-go-mac-(.+)-macos-arm64\.dmg$');
+
+/// The files a release has for [desktopAssetKey], the one to prefer first.
+List<RegExp> get _desktopAssetPatterns => desktopAssetKey.startsWith('macos-')
+    ? [
+        // DSH Go Mac release assets use the dsh-go-mac-<version>-macos-<arch>.dmg name.
+        RegExp('^dsh-go-mac-(.+)-${RegExp.escape(desktopAssetKey)}\\.dmg\$'),
+        RegExp('^dsh-go-${RegExp.escape(desktopAssetKey)}-(.+)\\.dmg\$'),
+      ]
+    : [RegExp(r'^dsh-go-windows-x64-(.+)-setup\.exe$'), RegExp(r'^dsh-go-windows-x64-(.+)\.zip$')];
+
+/// What a manifest may name a file: it becomes a path in the download
+/// directory, so nothing that climbs out of it.
+final _fileName = RegExp(r'^[0-9A-Za-z][0-9A-Za-z._+-]*$');
 
 /// One downloadable APK.
 class ReleaseAsset {
@@ -42,9 +70,59 @@ class ReleaseAsset {
   /// Lowercase hex; null until resolved (GitHub API without a digest).
   final String? sha256;
 
-  bool get isDiskImage => name.endsWith('.dmg');
-
   ReleaseAsset withSha256(String sha256) => ReleaseAsset(name: name, url: url, size: size, sha256: sha256);
+
+  /// The macOS disk image.
+  bool get isDiskImage => name.endsWith('.dmg');
+}
+
+/// A `DSHDLT01` patch (lib/update/delta.dart) that builds a release's APK from
+/// one installed APK. It sits next to that APK: same release, same mirrors.
+class ReleasePatch {
+  const ReleasePatch({
+    required this.from,
+    required this.name,
+    required this.size,
+    required this.sha256,
+    this.fromVersion,
+  });
+
+  /// SHA-256 of the APK it applies to (the installed `base.apk`).
+  final String from;
+
+  /// What version that APK is; nothing depends on it.
+  final String? fromVersion;
+  final String name;
+
+  /// Bytes of the patch file, and its SHA-256.
+  final int size;
+  final String sha256;
+
+  Map<String, Object?> toJson() => {
+    'from': from,
+    'fromVersion': ?fromVersion,
+    'name': name,
+    'size': size,
+    'sha256': sha256,
+  };
+
+  /// An entry of `update.json`'s `patches`; null when it is incomplete.
+  static ReleasePatch? tryParse(Object? json) {
+    if (json is! Map) return null;
+    final from = normalizeSha256(json['from']);
+    final sha256 = normalizeSha256(json['sha256']);
+    final name = json['name'];
+    final size = json['size'];
+    if (from == null || sha256 == null || name is! String || !_fileName.hasMatch(name) || size is! int) return null;
+    final version = json['fromVersion'];
+    return ReleasePatch(
+      from: from,
+      name: name,
+      size: size,
+      sha256: sha256,
+      fromVersion: version is String ? version : null,
+    );
+  }
 }
 
 /// The latest release as one source described it.
@@ -53,21 +131,23 @@ class ReleaseInfo {
     required this.version,
     required this.tag,
     required this.apks,
-    this.diskImage,
+    this.desktopAsset,
     this.notes = '',
     this.notesByLocale = const {},
     this.title,
     this.publishedAt,
     this.pageUrl,
     this.checksumsUrl,
+    this.patches = const {},
   });
 
   final AppVersion version;
   final String tag;
   final Map<ApkFlavor, ReleaseAsset> apks;
 
-  /// The macOS disk image, when the release carries one.
-  final ReleaseAsset? diskImage;
+  /// The desktop build for this computer: Windows' installer (`-setup.exe`, preferred) or portable
+  /// `.zip`, a Mac's `.dmg`.
+  final ReleaseAsset? desktopAsset;
 
   /// Markdown.
   final String notes;
@@ -82,42 +162,57 @@ class ReleaseInfo {
   /// `SHA256SUMS` of this release, used when an asset carries no digest.
   final Uri? checksumsUrl;
 
+  /// Deltas to each flavor's APK, by the installed APK they start from.
+  final Map<ApkFlavor, List<ReleasePatch>> patches;
+
   ReleaseAsset? apkFor(ApkFlavor? flavor) => flavor == null ? null : apks[flavor];
 
-  /// The installer this build can use: macOS DMG first, otherwise its APK.
-  ReleaseAsset? assetFor(ApkFlavor? flavor) => diskImage ?? apkFor(flavor);
+  /// The macOS disk image, when the release carries one.
+  ReleaseAsset? get diskImage => desktopAsset;
 
-  /// This release with [name]'s asset under [sha256]; unchanged when no such
-  /// asset is known.
-  ReleaseInfo withAssetSha256(String name, String sha256) {
-    if (diskImage?.name == name) {
-      return _copy(diskImage: diskImage!.withSha256(sha256));
-    }
-    for (final MapEntry(key: flavor, value: asset) in apks.entries) {
-      if (asset.name == name) return _copy(apks: {...apks, flavor: asset.withSha256(sha256)});
-    }
-    return this;
-  }
+  /// The asset for [flavor], or the desktop disk image on a Mac release.
+  ReleaseAsset? assetFor(ApkFlavor? flavor) => desktopAsset ?? apkFor(flavor);
 
-  ReleaseInfo _copy({Map<ApkFlavor, ReleaseAsset>? apks, ReleaseAsset? diskImage}) => ReleaseInfo(
-    version: version,
-    tag: tag,
-    apks: apks ?? this.apks,
-    diskImage: diskImage ?? this.diskImage,
-    notes: notes,
-    notesByLocale: notesByLocale,
-    title: title,
-    publishedAt: publishedAt,
-    pageUrl: pageUrl,
-    checksumsUrl: checksumsUrl,
-  );
+  /// [flavor]'s patch from the installed APK hashing to [installed].
+  ReleasePatch? patchFor(ApkFlavor? flavor, String? installed) =>
+      installed == null ? null : patches[flavor]?.where((p) => p.from == installed).firstOrNull;
 
   /// This release with [flavor]'s APK under [sha256] (one taken from
   /// `SHA256SUMS`, or kept from an earlier answer). Unchanged without that APK.
   ReleaseInfo withApkSha256(ApkFlavor flavor, String sha256) {
     final apk = apks[flavor];
     if (apk == null) return this;
-    return _copy(apks: {...apks, flavor: apk.withSha256(sha256)});
+    return ReleaseInfo(
+      version: version,
+      tag: tag,
+      apks: {...apks, flavor: apk.withSha256(sha256)},
+      desktopAsset: desktopAsset,
+      notes: notes,
+      notesByLocale: notesByLocale,
+      title: title,
+      publishedAt: publishedAt,
+      pageUrl: pageUrl,
+      checksumsUrl: checksumsUrl,
+      patches: patches,
+    );
+  }
+
+  ReleaseInfo withDesktopSha256(String sha256) {
+    final desk = desktopAsset;
+    if (desk == null) return this;
+    return ReleaseInfo(
+      version: version,
+      tag: tag,
+      apks: apks,
+      desktopAsset: desk.withSha256(sha256),
+      notes: notes,
+      notesByLocale: notesByLocale,
+      title: title,
+      publishedAt: publishedAt,
+      pageUrl: pageUrl,
+      checksumsUrl: checksumsUrl,
+      patches: patches,
+    );
   }
 
   /// `update.json` (schema 1): what the release script writes and what a
@@ -134,9 +229,14 @@ class ReleaseInfo {
     'assets': {
       for (final MapEntry(key: flavor, value: asset) in apks.entries)
         flavor.name: {'name': asset.name, 'url': asset.url.toString(), 'size': ?asset.size, 'sha256': ?asset.sha256},
-      if (diskImage case final asset?)
-        'macos-arm64': {'name': asset.name, 'url': asset.url.toString(), 'size': ?asset.size, 'sha256': ?asset.sha256},
+      if (desktopAsset case final desk?)
+        desktopAssetKey: {'name': desk.name, 'url': desk.url.toString(), 'size': ?desk.size, 'sha256': ?desk.sha256},
     },
+    if (patches.isNotEmpty)
+      'patches': {
+        for (final MapEntry(key: flavor, value: list) in patches.entries)
+          flavor.name: [for (final p in list) p.toJson()],
+      },
   };
 }
 
@@ -158,7 +258,8 @@ ReleaseInfo parseGithubRelease(Object? json) {
   final version = tag is String ? AppVersion.tryParse(tag) : null;
   if (version == null) throw FormatException('unrecognised tag: $tag');
   final apks = <ApkFlavor, ReleaseAsset>{};
-  ReleaseAsset? diskImage;
+  final desktopPatterns = _desktopAssetPatterns;
+  final desktopAssets = List<ReleaseAsset?>.filled(desktopPatterns.length, null);
   Uri? checksums;
   for (final asset in (json['assets'] as List?)?.whereType<Map>() ?? const <Map>[]) {
     final name = asset['name'];
@@ -168,9 +269,9 @@ ReleaseInfo parseGithubRelease(Object? json) {
       checksums = url;
       continue;
     }
-    final dmg = _dmgAssetPattern.firstMatch(name);
-    if (dmg != null) {
-      diskImage = ReleaseAsset(
+    final desktop = desktopPatterns.indexWhere((pattern) => pattern.hasMatch(name));
+    if (desktop >= 0) {
+      desktopAssets[desktop] = ReleaseAsset(
         name: name,
         url: url,
         size: (asset['size'] as num?)?.toInt(),
@@ -193,7 +294,7 @@ ReleaseInfo parseGithubRelease(Object? json) {
     version: version,
     tag: tag as String,
     apks: apks,
-    diskImage: diskImage,
+    desktopAsset: desktopAssets.nonNulls.firstOrNull,
     // Release bodies edited on github.com come with CRLF line ends.
     notes: (json['body'] as String? ?? '').replaceAll('\r\n', '\n'),
     title: title is String && title.trim().isNotEmpty ? title.trim() : null,
@@ -205,7 +306,8 @@ ReleaseInfo parseGithubRelease(Object? json) {
 
 /// Parses an `update.json` manifest ([ReleaseInfo.toManifestJson]). Relative
 /// asset URLs resolve against [base] (the manifest's own URL); a missing URL
-/// means the GitHub release asset for the tag.
+/// means the GitHub release asset for the tag. Files named anything but a
+/// plain file name, and incomplete patch entries, are left out.
 ReleaseInfo parseUpdateManifest(Object? json, {Uri? base}) {
   if (json is! Map) throw const FormatException('manifest is not an object');
   final schema = json['schema'];
@@ -214,31 +316,37 @@ ReleaseInfo parseUpdateManifest(Object? json, {Uri? base}) {
   if (version == null) throw FormatException('unrecognised version: ${json['version']}');
   final tag = json['tag'] as String? ?? 'v${version.name}';
   final apks = <ApkFlavor, ReleaseAsset>{};
-  ReleaseAsset? diskImage;
+  ReleaseAsset? desktopAsset;
   final assets = json['assets'];
   if (assets is Map) {
     for (final MapEntry(:key, :value) in assets.entries) {
       if (value is! Map) continue;
-      final keyName = key is String ? key : '';
-      final rawName = value['name'] as String?;
-      final isDmg = keyName == 'macos-arm64' || (rawName?.endsWith('.dmg') ?? false);
-      final flavor = isDmg ? null : ApkFlavor.fromName(keyName);
-      if (!isDmg && flavor == null) continue;
-      final name = rawName ?? (isDmg ? 'dsh-go-mac-${version.name}-macos-arm64.dmg' : apkAssetName(version, flavor!));
+      if (key == desktopAssetKey) {
+        final name = value['name'] as String?;
+        if (name == null || !_fileName.hasMatch(name)) continue;
+        final raw = value['url'] as String?;
+        final url = raw == null ? githubReleaseAsset(tag, name) : (base?.resolve(raw) ?? Uri.tryParse(raw));
+        if (url == null || !url.hasScheme) continue;
+        desktopAsset = ReleaseAsset(
+          name: name,
+          url: url,
+          size: (value['size'] as num?)?.toInt(),
+          sha256: normalizeSha256(value['sha256']),
+        );
+        continue;
+      }
+      final flavor = ApkFlavor.fromName(key as String?);
+      if (flavor == null) continue;
+      final name = value['name'] as String? ?? apkAssetName(version, flavor);
       final raw = value['url'] as String?;
       final url = raw == null ? githubReleaseAsset(tag, name) : (base?.resolve(raw) ?? Uri.tryParse(raw));
-      if (url == null || !url.hasScheme) continue;
-      final parsed = ReleaseAsset(
+      if (url == null || !url.hasScheme || !_fileName.hasMatch(name)) continue;
+      apks[flavor] = ReleaseAsset(
         name: name,
         url: url,
         size: (value['size'] as num?)?.toInt(),
         sha256: normalizeSha256(value['sha256']),
       );
-      if (isDmg) {
-        diskImage = parsed;
-      } else {
-        apks[flavor!] = parsed;
-      }
     }
   }
   final page = json['page'] as String?;
@@ -246,7 +354,7 @@ ReleaseInfo parseUpdateManifest(Object? json, {Uri? base}) {
     version: version,
     tag: tag,
     apks: apks,
-    diskImage: diskImage,
+    desktopAsset: desktopAsset,
     notes: json['notes'] as String? ?? '',
     notesByLocale: {
       if (json['notesByLocale'] case final Map<String, Object?> byLocale)
@@ -256,6 +364,12 @@ ReleaseInfo parseUpdateManifest(Object? json, {Uri? base}) {
     title: json['title'] as String?,
     publishedAt: DateTime.tryParse(json['publishedAt'] as String? ?? ''),
     pageUrl: page == null ? null : Uri.tryParse(page),
+    patches: {
+      if (json['patches'] case final Map byFlavor)
+        for (final MapEntry(:key, :value) in byFlavor.entries)
+          if (ApkFlavor.fromName(key as String?) case final flavor? when value is List)
+            flavor: [for (final entry in value) ?ReleasePatch.tryParse(entry)],
+    },
   );
 }
 
@@ -264,22 +378,19 @@ Map<String, String> parseSha256Sums(String text) {
   final out = <String, String>{};
   for (final line in text.split('\n')) {
     final m = RegExp(r'^\s*([0-9a-fA-F]{64})\s+\*?(.+?)\s*$').firstMatch(line);
-    if (m != null) {
-      var name = m.group(2)!;
-      if (name.startsWith('./')) name = name.substring(2);
-      out[name] = m.group(1)!.toLowerCase();
-    }
+    if (m != null) out[m.group(2)!.replaceFirst(RegExp(r'^\./'), '')] = m.group(1)!.toLowerCase();
   }
   return out;
 }
 
-/// The release notes in [language] (`zh`, `en`): the source's own split
-/// first, else that language's section of notes written as
-/// `### 中文 … ### English …` (the changelog's form); Chinese when there is
-/// nothing in [language]; the notes as they are when they have no sections.
+/// The release notes in [language]: exact `notesByLocale` entry first, then
+/// `zh` for Chinese or `en` for all other locales (from `notesByLocale` or
+/// `### 中文 … ### English …` changelog sections), falling back to Chinese
+/// or the raw notes when no matching section exists.
 String releaseNotesFor(ReleaseInfo release, String language) {
-  final lang = language == 'en' ? 'en' : 'zh';
+  final lang = language.startsWith('zh') ? 'zh' : 'en';
   final split = release.notesByLocale;
+  if (split[language]?.trim() case final text? when text.isNotEmpty) return text;
   if (split[lang]?.trim() case final text? when text.isNotEmpty) return text;
   if (split['zh']?.trim() case final text? when text.isNotEmpty) return text;
   final sections = _notesSections(release.notes);

@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # 构建 macOS 版 DSH Go（Apple Silicon）。
 #
-#   bash tooling/build-macos.sh              # release .app
+#   bash tooling/build-macos.sh              # release .app（arm64 裁剪 + 显式签名）
 #   bash tooling/build-macos.sh --dmg        # 再打一个 DMG
-#   bash tooling/build-macos.sh --debug      # debug 构建
+#   bash tooling/build-macos.sh --slim       # 不内置运行时归档（首次安装时按需下载）
+#   bash tooling/build-macos.sh --debug      # debug 构建（不裁剪、不重签）
 #
 # 前置：
 #   - 完整 Xcode（不是只有 Command Line Tools）：sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
@@ -15,13 +16,15 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APP="$ROOT/app"
 mode=release
 dmg=0
+slim=0
 
 for arg in "$@"; do
   case "$arg" in
     --debug) mode=debug ;;
     --release) mode=release ;;
     --dmg) dmg=1 ;;
-    -h | --help) sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --slim) slim=1 ;;
+    -h | --help) sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
     *) echo "build-macos: 未知参数 $arg" >&2; exit 2 ;;
   esac
 done
@@ -57,12 +60,16 @@ else
 fi
 
 # 3. 运行时（首次，或版本变了：缓存可能还是旧的 tar）
-runtime_version="$(sed -n 's/.*"runtimeVersion": "\([^"]*\)".*/\1/p' "$ROOT/runtime/build-runtime-macos.sh" | head -1)"
-manifest_version="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("runtimeVersion",""))' "$APP/assets/runtime-macos/manifest.json" 2>/dev/null || true)"
-if [[ ! -f "$APP/assets/runtime-macos/runtime-arm64.tar.gz" || ! -f "$APP/assets/runtime-macos/manifest.json" || "$manifest_version" != "$runtime_version" ]]; then
+runtime_version="$(grep -m1 '^RUNTIME_VERSION=' "$ROOT/runtime/build-runtime-macos.sh" | sed -E 's/.*:-([^}]+)\}.*/\1/')"
+manifest="$APP/assets/runtime-macos/manifest.json"
+manifest_version="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("runtimeVersion",""))' "$manifest" 2>/dev/null || true)"
+archive_name="$(python3 -c 'import json,os,sys;print(os.path.basename(json.load(open(sys.argv[1])).get("archive","")))' "$manifest" 2>/dev/null || true)"
+if [[ -z "$archive_name" || ! -f "$APP/assets/runtime-macos/$archive_name" || ! -f "$manifest" || "$manifest_version" != "$runtime_version" ]]; then
   echo "== 生成本机引擎运行时（版本 ${runtime_version:-?}，约 2–5 分钟）"
-  rm -f "$APP/assets/runtime-macos/runtime-arm64.tar.gz" "$APP/assets/runtime-macos/manifest.json"
+  rm -f "$APP/assets/runtime-macos"/runtime-arm64.tar.* "$manifest"
   bash "$ROOT/runtime/build-runtime-macos.sh"
+  manifest_version="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1])).get("runtimeVersion",""))' "$manifest")"
+  archive_name="$(python3 -c 'import json,os,sys;print(os.path.basename(json.load(open(sys.argv[1])).get("archive","")))' "$manifest")"
 fi
 
 # 4. 构建
@@ -70,30 +77,68 @@ cd "$APP"
 "$flutter" pub get
 "$flutter" build macos "--$mode"
 
-out="$APP/build/macos/Build/Products/$(tr '[:lower:]' '[:upper:]' <<<"${mode:0:1}")${mode:1}/dsh_go.app"
+products="$APP/build/macos/Build/Products"
+out="$products/Release/dsh_go.app"
+[[ "$mode" == debug ]] && out="$products/Debug/dsh_go.app"
 [[ -d "$out" ]] || die "构建完成但没找到 $out"
 
-# 运行时要完整：tar 和 manifest 必须都在 App 里，否则装上后「安装运行环境」会失败。
-runtime_assets="$out/Contents/Frameworks/App.framework/Resources/flutter_assets/assets/runtime-macos"
-for f in runtime-arm64.tar.gz manifest.json; do
-  [[ -f "$runtime_assets/$f" ]] || die "运行时不完整：App 里缺少 $f（先跑 runtime/build-runtime-macos.sh）"
-done
+# 5. Release：按 arm64 裁剪（与上游一致，去掉 Intel 冗余切片），显式重签。
+#    Xcode 用 ad-hoc 身份签的 App 会被注入 get-task-allow；这里按 Release.entitlements 重签。
+if [[ "$mode" == release ]]; then
+  app="$products/Release-arm64/DSH Go Mac.app"
+  rm -rf "$products/Release-arm64"
+  mkdir -p "$products/Release-arm64"
+  ditto --arch arm64 "$out" "$app"
+else
+  app="$out"
+fi
 
-# 自动电脑操作的签名 helper 在运行时包里，Xcode 签完 App 后没有再改动它。
-codesign --verify --deep --strict "$out" || die "签名校验失败：$out"
+# 运行时要完整：manifest 必须在；完整版还要归档，精简版（--slim）去掉归档、首次安装时下载。
+runtime_assets="$app/Contents/Frameworks/App.framework/Resources/flutter_assets/assets/runtime-macos"
+[[ -f "$runtime_assets/manifest.json" ]] || die "运行时不完整：App 里缺少 manifest.json（先跑 runtime/build-runtime-macos.sh）"
+if ((slim)); then
+  rm -f "$runtime_assets"/runtime-arm64.tar.*
+else
+  [[ -f "$runtime_assets/$archive_name" ]] || die "运行时不完整：App 里缺少 $archive_name（先跑 runtime/build-runtime-macos.sh，或加 --slim 构建按需下载版）"
+fi
+
+if [[ "$mode" == release ]]; then
+  # 每个 Mach-O 都必须是 arm64-only。
+  while IFS= read -r -d '' bin; do
+    if file -b "$bin" | grep -q 'Mach-O'; then
+      archs="$(lipo -archs "$bin" 2>/dev/null || true)"
+      [[ "$archs" == "arm64" ]] || die "$bin 的架构是 [$archs]，应为 arm64-only"
+    fi
+  done < <(find "$app" -type f -print0)
+
+  sign_identity="${DSH_MAC_IDENTITY:--}"
+  sign_args=(--force --sign "$sign_identity")
+  # Developer ID 才加 hardened runtime（ad-hoc 没有团队标识，开了会拒签自己的框架）。
+  if [[ "$sign_identity" == "Developer ID Application"* ]]; then
+    sign_args+=(--options runtime --timestamp)
+  fi
+  while IFS= read -r -d '' part; do
+    codesign "${sign_args[@]}" "$part"
+  done < <(find "$app/Contents/Frameworks" -maxdepth 1 \( -name '*.dylib' -o -name '*.framework' \) -print0)
+  codesign "${sign_args[@]}" --entitlements "$APP/macos/Runner/Release.entitlements" "$app"
+  codesign --verify --strict --deep "$app" || die "签名校验失败：$app"
+  echo "== 签名：${sign_identity}（arm64-only）"
+fi
+
 echo
-echo "App: $out"
-echo "运行：open \"$out\""
+echo "App: $app"
+echo "运行：open \"$app\""
 
-# 5. 可选 DMG
+# 6. 可选 DMG
 if ((dmg)); then
   version="$(grep -m1 '^version:' "$APP/pubspec.yaml" | awk '{print $2}' | cut -d+ -f1)"
-  target="$APP/build/macos/dsh-go-mac-$version-macos-arm64.dmg"
+  suffix=""; ((slim)) && suffix="-slim"
+  target="$APP/build/macos/dsh-go-mac-$version-macos-arm64$suffix.dmg"
   rm -f "$target"
   stage="$(mktemp -d)"
   # Finder / 安装路径都用显示名，DMG 里也放「DSH Go Mac.app」：
   # 拖进 Applications 会直接覆盖旧版本，而不是并排多出一个 dsh_go.app。
-  cp -R "$out" "$stage/DSH Go Mac.app"
+  cp -R "$app" "$stage/DSH Go Mac.app"
   ln -s /Applications "$stage/Applications"
   codesign --verify --deep --strict "$stage/DSH Go Mac.app" || die "DMG 里的签名校验失败"
   hdiutil create -volname "DSH Go Mac" -srcfolder "$stage" -ov -format UDZO "$target" >/dev/null

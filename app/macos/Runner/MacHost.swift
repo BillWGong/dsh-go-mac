@@ -16,6 +16,15 @@ enum MacWindowMode: String {
 final class MacHost: NSObject {
   static let shared = MacHost()
 
+  /// Build-time Skydive switch. v2.4.0 ships with Skydive off (`DSHSkydiveEnabled`
+  /// is false in Info.plist): the native channels, the observers and the app-menu
+  /// entry are not installed, so nothing can prompt for screen/mic access or
+  /// start a capture. A debug run can opt in with `DSH_SKYDIVE_ENABLED=1`.
+  static let skydiveEnabled: Bool = {
+    if ProcessInfo.processInfo.environment["DSH_SKYDIVE_ENABLED"] == "1" { return true }
+    return (Bundle.main.object(forInfoDictionaryKey: "DSHSkydiveEnabled") as? Bool) ?? false
+  }()
+
   private static let modeKey = "dsh.windowMode"
 
   private weak var window: NSWindow?
@@ -69,16 +78,75 @@ final class MacHost: NSObject {
 
     MacNotify.shared.attach(messenger: messenger)
     MacFiles.shared.attach(messenger: messenger)
+    // `dsh/desktop`：拖放文件、剪贴板附件、登录项、自更新替换（Dart 侧 lib/desktop/runner_channel.dart）。
+    MacDesktopChannel.shared.attach(window: window, messenger: messenger)
     MacPerformance.shared.attach(messenger: messenger)
     MacVoice.shared.attach(messenger: messenger)
     MacPetOverlay.shared.attach(messenger: messenger)
+    if Self.skydiveEnabled { MacSkydive.shared.attach(messenger: messenger) }
     // 状态栏胶囊 + 全局快捷键 ⌥Space：必须挂上，否则 Dart 侧 `dsh/menubar` 静默失效。
     MacMenuBar.shared.attach(messenger: messenger)
     MacStubs.attach(messenger: messenger)
 
     mode = MacWindowMode(rawValue: UserDefaults.standard.string(forKey: Self.modeKey) ?? "") ?? .adaptive
+    // Window chrome geometry (traffic lights) reaches Flutter on every layout
+    // change, so pages never draw under the native buttons.
+    let center = NotificationCenter.default
+    for name in [
+      NSWindow.didResizeNotification,
+      NSWindow.didEnterFullScreenNotification,
+      NSWindow.didExitFullScreenNotification,
+      NSWindow.didChangeScreenNotification,
+      NSWindow.didMoveNotification,
+    ] {
+      center.addObserver(self, selector: #selector(windowLayoutChanged(_:)), name: name, object: window)
+    }
     DispatchQueue.main.async { [weak self] in
       self?.applyMode(self?.mode ?? .adaptive, persist: false)
+      self?.emitChrome()
+    }
+  }
+
+  @objc private func windowLayoutChanged(_ notification: Notification) {
+    emitChrome()
+  }
+
+  /// Geometry the Flutter side needs to keep content clear of the native
+  /// window buttons: top/left insets in points, full-screen and phone state.
+  func chromeMetrics() -> [String: Any] {
+    guard let window else {
+      return ["type": "chrome", "topInset": 0.0, "leftInset": 0.0, "fullScreen": false, "phone": false]
+    }
+    let fullScreen = window.styleMask.contains(.fullScreen)
+    let phone = mode == .phone
+    let windowHeight = window.frame.height
+    var union = NSRect.null
+    for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+      guard let button = window.standardWindowButton(kind), let superview = button.superview else { continue }
+      let rect = superview.convert(button.frame, to: nil)
+      union = union.union(rect)
+    }
+    var topInset: Double = 0
+    var leftInset: Double = 0
+    if !fullScreen && !phone && !union.isNull && windowHeight > 0 {
+      // Buttons are reported in bottom-left window coordinates.
+      let bottomFromTop = windowHeight - union.minY
+      topInset = Double(max(0, bottomFromTop + 6))
+      leftInset = Double(max(0, union.maxX + 6))
+    }
+    return [
+      "type": "chrome",
+      "topInset": topInset,
+      "leftInset": leftInset,
+      "fullScreen": fullScreen,
+      "phone": phone,
+    ]
+  }
+
+  private func emitChrome() {
+    let metrics = chromeMetrics()
+    DispatchQueue.main.async { [weak self] in
+      self?.eventSink?(metrics)
     }
   }
 
@@ -94,6 +162,8 @@ final class MacHost: NSObject {
       result(nil)
     case "osVersion":
       result(ProcessInfo.processInfo.operatingSystemVersionString)
+    case "architecture":
+      result(MacArchitecture.current.map)
     default:
       result(FlutterMethodNotImplemented)
     }
@@ -103,6 +173,8 @@ final class MacHost: NSObject {
     switch call.method {
     case "getMode":
       result(mode.rawValue)
+    case "chrome":
+      result(chromeMetrics())
     case "setMode":
       guard let args = call.arguments as? [String: Any],
             let raw = args["mode"] as? String,
@@ -124,6 +196,10 @@ final class MacHost: NSObject {
       result(nil)
     case "zoom":
       window?.performZoom(nil)
+      result(nil)
+    case "hide":
+      // 登录项启动：窗口先不弹出来，留在菜单栏（Dock / 状态栏 / 深链可再打开）。
+      window?.orderOut(nil)
       result(nil)
     default:
       result(FlutterMethodNotImplemented)
@@ -166,6 +242,7 @@ final class MacHost: NSObject {
     applyChrome(for: next)
     phoneMenuItem?.state = next == .phone ? .on : .off
     emit(["type": "mode", "mode": next.rawValue])
+    emitChrome()
 
     switch next {
     case .phone:
@@ -195,6 +272,8 @@ final class MacHost: NSObject {
         window.setFrame(frame, display: true, animate: true)
       }
     }
+    // Animated frame changes settle later; re-emit once the layout is final.
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in self?.emitChrome() }
   }
 
   private func emit(_ event: [String: Any]) {
@@ -205,6 +284,7 @@ final class MacHost: NSObject {
     eventSink = sink
     if sink != nil {
       sink?(["type": "mode", "mode": mode.rawValue])
+      sink?(chromeMetrics())
     }
   }
 
@@ -249,6 +329,14 @@ final class MacHost: NSObject {
     appItem.submenu = appMenu
     appMenu.addItem(withTitle: "关于 \(appName)", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
     appMenu.addItem(.separator())
+    let taskCenter = NSMenuItem(title: "任务与交付中心…", action: #selector(openTaskCenter(_:)), keyEquivalent: "")
+    taskCenter.target = self
+    appMenu.addItem(taskCenter)
+    if Self.skydiveEnabled {
+      let skydive = NSMenuItem(title: "Skydive for Mac（测试版）…", action: #selector(openSkydive(_:)), keyEquivalent: "")
+      skydive.target = self
+      appMenu.addItem(skydive)
+    }
     let settings = NSMenuItem(title: "设置…", action: #selector(openSettingsMenu(_:)), keyEquivalent: ",")
     settings.target = self
     appMenu.addItem(settings)
@@ -329,6 +417,17 @@ final class MacHost: NSObject {
 
   /// ⌘, — the standard macOS way into Settings. Goes through the same
   /// `dshgo://open/settings` page link the in-app links use.
+  @objc private func openSkydive(_ sender: NSMenuItem) {
+    guard Self.skydiveEnabled else { return }
+    showMainWindow()
+    MacMenuBar.shared.triggerAction("skydive")
+  }
+
+  @objc private func openTaskCenter(_ sender: NSMenuItem) {
+    showMainWindow()
+    MacMenuBar.shared.triggerAction("tasks")
+  }
+
   @objc private func openSettingsMenu(_ sender: NSMenuItem) {
     showMainWindow()
     deliver(uri: "dshgo://open/settings")
@@ -525,6 +624,11 @@ final class MacMenuBar: NSObject {
     }
     self.channel = channel
     registerQuickTaskHotKey()
+  }
+
+  /// Native menu items route through the same action channel the menu-bar panel uses.
+  func triggerAction(_ name: String) {
+    channel?.invokeMethod("action", arguments: name)
   }
 
   // MARK: - 全局快捷键 ⌥Space：唤起快速任务输入框

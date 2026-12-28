@@ -11,6 +11,64 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final channel = PhoneChannel();
 
+  test('status revision distinguishes absent metadata from malformed native snapshots', () {
+    expect(PhoneStatus.fromMap({}).statusRevisionPresent, isFalse);
+    for (final value in <Object?>[null, true, '1', 1.0, 0, -1]) {
+      final parsed = PhoneStatus.fromMap({'statusRevision': value});
+      expect(parsed.ready, isTrue);
+      expect(parsed.statusRevisionPresent, isTrue);
+      expect(parsed.statusRevision, isNull);
+    }
+    final parsed = PhoneStatus.fromMap({'statusRevision': 42});
+    expect(parsed.statusRevision, 42);
+    expect(parsed.copyWith(enabled: true).statusRevision, 42);
+    final unavailable = parsed.copyWith(ready: false, error: 'offline');
+    expect(unavailable.ready, isFalse);
+    expect(unavailable.statusRevision, 42);
+    expect(unavailable.copyWith(ready: false, error: null).error, isNull);
+  });
+
+  test('task protocol parses selected identity and keeps legacy isolated', () async {
+    FakePhoneNative(status: {
+      ...phoneStatus(taskId: 9, taskActive: true),
+      'taskProtocol': 1, 'parallelLimit': 1, 'selectedTaskId': 12,
+      'tasks': [
+        {'id': 9, 'active': true, 'identity': 'legacy'},
+        {'id': 12, 'sessionId': 'A', 'runId': 'epoch:1', 'generation': 4,
+          'endedRunId': 'epoch:1', 'endedGeneration': 4, 'completion': 'other', 'pendingCalls': 0},
+      ],
+    }).install();
+    final value = await channel.status();
+    expect(value.taskProtocol, 1); expect(value.parallelLimit, 1);
+    expect(value.task.id, 12); expect(value.task.sessionId, 'A');
+    expect(value.task.endedRunId, 'epoch:1'); expect(value.task.endedGeneration, 4);
+    expect(value.task.completion, 'other'); expect(value.tasks.first.sessionId, isNull);
+    expect(PhoneTaskStatus.fromMap({'completion': 'success'}).completion, 'unknown');
+    expect(PhoneTaskStatus.fromMap({}).completion, 'unknown');
+  });
+
+  test('resource waiting parses only its own typed target and nonnegative integer elapsed time', () {
+    final known = PhoneTaskStatus.fromMap({
+      'waitingForApp': {'kind': 'known', 'packageName': 'example.app', 'uid': 10123, 'holderSession': 'private'},
+      'waitingForMs': 1501,
+    });
+    expect(known.waitingForApp!.packageName, 'example.app');
+    expect(known.waitingForMs, 1501); expect(known.waitingForResources, isTrue);
+    final unknown = PhoneTaskStatus.fromMap({'waitingForApp': {'kind': 'unknown'}});
+    expect(unknown.waitingForApp, isNotNull); expect(unknown.waitingForApp!.packageName, isNull);
+    expect(unknown.waitingForMs, 0);
+    for (final invalid in [null, 'app', {'kind': 'known'}, {'kind': 'known', 'packageName': ' '},
+      {'kind': 'unknown', 'packageName': 'invented'}, {'kind': 'future', 'packageName': 'example.app'}]) {
+      expect(PhoneTaskStatus.fromMap({'waitingForApp': invalid}).waitingForApp, isNull);
+    }
+    for (final invalid in [null, -1, 1000.5, '1000', true]) {
+      expect(PhoneTaskStatus.fromMap({'waitingForMs': invalid}).waitingForMs, 0);
+    }
+    expect(PhoneTaskStatus.fromMap({}).waitingForResources, isFalse);
+    expect(PhoneTaskStatus.fromMap({'waitingForScreen': 'main'}).waitingForResources, isTrue);
+    expect(PhoneTaskStatus.fromMap({'waitingForScreen': 'other'}).waitingForResources, isFalse);
+  });
+
   test('status parses every field of the contract', () async {
     final native = FakePhoneNative(
       status: phoneStatus(
@@ -116,12 +174,92 @@ void main() {
     expect(native.callsOf('adbPair').single.arguments, {'code': '482913', 'port': 37123});
     expect(native.callsOf('adbConnect').single.arguments, {'port': 45269});
     expect(native.callsOf('actionLog').single.arguments, {'limit': 7});
-    // Only the two lists and the confirm mode go over the wire.
+    // The two lists, 始终允许 and the confirm mode go over the wire.
     expect(native.callsOf('setPolicies').single.arguments, {
       'denyPackages': ['cmb.pb'],
       'confirmEveryWritePackages': ['com.tencent.mm'],
+      'alwaysAllowEnabled': false,
+      'alwaysAllowPackages': <String>[],
       'confirmMode': 'ask',
     });
+  });
+
+  test('script editing sends exact arguments and returns the updated skill detail', () async {
+    const saved = {
+      'name': 'phone-search', 'display': 'Search', 'description': 'Search a list',
+      'whenToUse': 'Find an item', 'apps': ['example.shop'], 'source': 'learned',
+      'state': 'trial', 'uses': 1, 'recent': ['ok'], 'updatedAt': 101,
+      'body': 'Keep the written instructions', 'history': [100],
+    };
+    const parameters = [{'name': 'query', 'label': 'Search text'}];
+    final removed = {...saved, 'hasScript': false, 'script': null, 'scriptParameters': <Object?>[]};
+    final renamed = {
+      ...saved, 'hasScript': true, 'scriptParameters': parameters,
+      'script': {
+        'version': 1, 'revision': 2, 'parameters': parameters,
+        'steps': [
+          {'do': 'type', 'text': {'parameter': 'query'}, 'on': {'role': 'input'}},
+        ],
+        'apps': [{'package': 'example.shop'}],
+      },
+    };
+    final calls = <MethodCall>[];
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(phoneMethods, (call) async {
+      calls.add(call);
+      return switch (call.method) {
+        'skills.removeScript' => removed,
+        'skills.renameScriptParameter' => renamed,
+        _ => throw MissingPluginException(call.method),
+      };
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(phoneMethods, null));
+
+    final withoutScript = await channel.removeScript('phone-search');
+    expect(calls.single.method, 'skills.removeScript');
+    expect(calls.single.arguments, {'name': 'phone-search'});
+    expect(withoutScript.hasScript, isFalse);
+    expect(withoutScript.script, isNull);
+    expect(withoutScript.scriptParameters, isEmpty);
+    expect(withoutScript.body, saved['body']);
+    expect(withoutScript.history, [100]);
+
+    final withRenamedParameter = await channel.renameScriptParameter('phone-search', 'input1', 'query');
+    expect(calls, hasLength(2));
+    expect(calls.last.method, 'skills.renameScriptParameter');
+    expect(calls.last.arguments, {'name': 'phone-search', 'parameter': 'input1', 'newName': 'query'});
+    expect(withRenamedParameter.hasScript, isTrue);
+    expect(withRenamedParameter.scriptParameters.single.name, 'query');
+    expect(withRenamedParameter.script!.parameters.single.name, 'query');
+    expect(withRenamedParameter.script!.parameters.single.label, 'Search text');
+    expect(withRenamedParameter.script!.steps.single['text'], {'parameter': 'query'});
+    expect(withRenamedParameter.script!.revision, 2);
+    expect(withRenamedParameter.body, saved['body']);
+    expect(withRenamedParameter.history, [100]);
+  });
+
+  test('script editing preserves native errors and leaves validation to native', () async {
+    final calls = <MethodCall>[];
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(phoneMethods, (call) async {
+      calls.add(call);
+      return call.method == 'skills.removeScript'
+          ? {'error': 'changed', 'detail': 'Unknown skill.'}
+          : {'error': 'invalid', 'detail': 'Invalid parameter name.'};
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(phoneMethods, null));
+    await expectLater(channel.removeScript('missing'), throwsA(
+      isA<PhoneSkillException>()
+          .having((e) => e.code, 'code', 'changed')
+          .having((e) => e.detail, 'detail', 'Unknown skill.'),
+    ));
+    await expectLater(channel.renameScriptParameter('phone-search', 'input1', ' '), throwsA(
+      isA<PhoneSkillException>()
+          .having((e) => e.code, 'code', 'invalid')
+          .having((e) => e.detail, 'detail', 'Invalid parameter name.'),
+    ));
+    expect(calls.first.arguments, {'name': 'missing'});
+    expect(calls.last.arguments, {'name': 'phone-search', 'parameter': 'input1', 'newName': ' '});
   });
 
   test('policies: rules, labels, defaults and edits', () async {

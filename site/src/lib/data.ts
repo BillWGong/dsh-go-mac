@@ -1,9 +1,9 @@
-const VERSION = '2.1.1';
-// DMG 内容哈希前缀：作为 query 让镜像 URL 不被 Cloudflare 可能缓存的同名响应（含 404）命中。
-const DOWNLOAD_TAG = 'dfc42d65';
+const VERSION = '2.4.0';
 
 export const LINKS = {
-  download: `https://dshgomac.lz-s.cn/download/${VERSION}/dsh-go-mac-${VERSION}-macos-arm64.dmg?v=${DOWNLOAD_TAG}`,
+  // 正式安装包由 GitHub Release 提供；应用内更新清单同时保留自建镜像与 GitHub 回退。
+  download: `https://github.com/BillWGong/dsh-go-mac/releases/download/v${VERSION}/dsh-go-mac-${VERSION}-macos-arm64.dmg`,
+  release: `https://github.com/BillWGong/dsh-go-mac/releases/tag/v${VERSION}`,
   mirror: 'https://dshgomac.lz-s.cn',
   updates: 'https://dshgomac.lz-s.cn/updates/latest.json',
   githubDownload: 'https://github.com/BillWGong/dsh-go-mac/releases/latest',
@@ -31,7 +31,7 @@ export const HOSTS = [
     no: '02',
     title: '内置引擎',
     sub: 'Node 24 + DSH，装进 App',
-    note: 'Node 24 + DSH 装进 App。首次使用安装约 750 MB 运行时，之后离线也能起引擎。'
+    note: 'Node 24 + DSH 装进 App。首次使用安装约 713 MB 运行时，之后离线也能起引擎。'
   },
   {
     id: 'remote',

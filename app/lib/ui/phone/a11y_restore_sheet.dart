@@ -57,6 +57,7 @@ class _A11yRestoreSheetState extends ConsumerState<A11yRestoreSheet> {
 
   @override
   Widget build(BuildContext context) {
+    ref.watch(phoneSettingsObservingProvider);
     final l10n = context.l10n;
     final status = ref.watch(phoneProvider).status;
     final keeper = status.a11yKeeper;

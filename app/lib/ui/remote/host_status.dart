@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
-import '../../macos/macos_support.dart';
+import '../../macos/window_chrome.dart';
 import '../../runtime/runtime_state.dart';
 import '../../state/connection_state.dart';
 import '../../state/hosts_state.dart';
@@ -49,14 +49,14 @@ HostStatusView watchHostStatus(WidgetRef ref, HostRef host, {bool showRelayPath 
 }
 
 IconData hostKindIcon(HostKind kind) => switch (kind) {
-  HostKind.local => isMacDesktop ? AppIcons.computer : AppIcons.thisPhone,
+  HostKind.local => macDesktopUi ? AppIcons.computer : AppIcons.thisPhone,
   HostKind.ssh => AppIcons.sshHost,
-  HostKind.relay => AppIcons.computer,
+  HostKind.relay || HostKind.computer => AppIcons.computer,
 };
 
 /// Identity tint per kind (one of the 8 fixed pairs), so rows read as a set.
 int hostKindTint(HostKind kind) => switch (kind) {
   HostKind.local => 0,
   HostKind.ssh => 6,
-  HostKind.relay => 1,
+  HostKind.relay || HostKind.computer => 1,
 };

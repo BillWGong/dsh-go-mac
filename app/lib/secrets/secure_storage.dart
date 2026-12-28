@@ -1,6 +1,6 @@
+import 'dart:convert';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
@@ -17,8 +17,12 @@ bool credentialsUnreadable(Object? error) =>
 /// OH uses the app's HUKS channel. Other platforms and explicit test injections
 /// keep the original flutter_secure_storage implementation and options, except
 /// that on iOS an item stays on this device instead of following a backup to the
-/// next one.
+/// next one, and a Mac uses the login keychain ([macKeychain]).
 class AppSecureStorage {
+  /// The login keychain. The plugin's default, the data protection keychain, only takes items from an
+  /// app signed with a provisioning profile and refuses every write (-34018) from one that is not.
+  static const macKeychain = MacOsOptions(usesDataProtectionKeychain: false);
+
   const AppSecureStorage([this._injected]) : _platform = null;
 
   const AppSecureStorage.forPlatform(String operatingSystem, [this._injected]) : _platform = operatingSystem;
@@ -27,19 +31,37 @@ class AppSecureStorage {
   final String? _platform;
   static const _channel = MethodChannel('dsh/secrets');
 
+  /// 隔离测试数据（macos/isolated_test_data.dart）：非空时读写该 JSON 文件而不是钥匙串。
+  static String? isolatedSecretsFile;
+
+  Map<String, String>? _isolatedRead() {
+    final path = isolatedSecretsFile;
+    if (path == null) return null;
+    try {
+      final decoded = jsonDecode(File(path).readAsStringSync());
+      if (decoded is Map) return {for (final e in decoded.entries) '${e.key}': '${e.value}'};
+    } catch (_) {
+      // 缺失或损坏按空处理。
+    }
+    return <String, String>{};
+  }
+
+  void _isolatedWrite(Map<String, String> data) {
+    final file = File(isolatedSecretsFile!);
+    file.parent.createSync(recursive: true);
+    file.writeAsStringSync(jsonEncode(data));
+  }
+
   bool get _ohos => _injected == null && (_platform ?? Platform.operatingSystem) == 'ohos';
   FlutterSecureStorage get _fallback =>
       _injected ??
       const FlutterSecureStorage(
         iOptions: IOSOptions(accessibility: KeychainAccessibility.unlocked_this_device),
-        // ad-hoc 签名的 macOS 构建没有 application-identifier / keychain-access-groups
-        // entitlement，Data Protection Keychain 的 SecItemAdd 会报 -34018
-        // (errSecMissingEntitlement)。macOS 必须落回登录钥匙串（useDataProtectionKeychain=false），
-        // 否则 DeepSeek API Key、自定义 Provider Key 等全部保存失败（issue #7）。
-        mOptions: MacOsOptions(usesDataProtectionKeychain: false),
+        mOptions: macKeychain,
       );
 
   Future<String?> read({required String key}) async {
+    if (_isolatedRead() case final data?) return data[key];
     if (!_ohos) return _fallback.read(key: key);
     final value = await _channel.invokeMethod<Object?>('read', {'key': key});
     if (value == null || value is String) return value as String?;
@@ -47,20 +69,26 @@ class AppSecureStorage {
   }
 
   Future<void> write({required String key, required String? value}) async {
-    if (!_ohos) {
-      try {
-        return await _fallback.write(key: key, value: value);
-      } catch (error) {
-        // 只记录错误类型/错误码定位问题，不打印 key 或 value（可能含密钥）。
-        debugPrint('AppSecureStorage.write($key) failed: $error');
-        rethrow;
+    if (_isolatedRead() case final data?) {
+      if (value == null) {
+        data.remove(key);
+      } else {
+        data[key] = value;
       }
+      _isolatedWrite(data);
+      return;
     }
+    if (!_ohos) return _fallback.write(key: key, value: value);
     if (value == null) return delete(key: key);
     await _channel.invokeMethod<void>('write', {'key': key, 'value': value});
   }
 
   Future<void> delete({required String key}) async {
+    if (_isolatedRead() case final data?) {
+      data.remove(key);
+      _isolatedWrite(data);
+      return;
+    }
     if (!_ohos) return _fallback.delete(key: key);
     await _channel.invokeMethod<void>('delete', {'key': key});
   }
@@ -74,6 +102,7 @@ class AppSecureStorage {
   }
 
   Future<Map<String, String>> readAll() async {
+    if (_isolatedRead() case final data?) return data;
     if (!_ohos) return _fallback.readAll();
     final value = await _channel.invokeMethod<Object?>('readAll');
     if (value is! Map) throw const FormatException('Invalid secret-storage response');

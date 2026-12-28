@@ -13,6 +13,7 @@ import 'package:dsh_app/share_hosted/hosted_config.dart';
 import 'package:dsh_app/share_hosted/hosted_crypto.dart';
 import 'package:dsh_app/share_hosted/hosted_link.dart';
 import 'package:dsh_app/share_hosted/hosted_links_state.dart';
+import 'package:dsh_app/state/settings_state.dart';
 import 'package:dsh_app/ui/replay/conversation_out.dart' show ManageLinksButton;
 import 'package:dsh_app/ui/replay/replay_page.dart';
 import 'package:dsh_app/ui/share_hosted/hosted_links_page.dart';
@@ -34,7 +35,7 @@ void main() {
   group('landing page', () {
     test('lives on the share host; old github.io links still read', () {
       expect(shareLandingUrl, '$shareHostOrigin/share/');
-      expect(shareLandingUrl, 'https://go.dshtui.com/share/');
+      expect(shareLandingUrl, 'https://go.chimneys.ai/share/');
       const code = 'abc123.ABCDEFGH';
       for (final base in [shareLandingUrl, ...legacyShareLandingUrls]) {
         final uri = Uri.parse('$base#p=$code');
@@ -46,7 +47,7 @@ void main() {
       expect(isLandingUri(Uri.parse('https://go.dshtui.com/c/')), isFalse);
       expect(
         ShareLink.inline(ShareLink.parse(Uri.parse('dshgo://share/plugin?p=$code'))!.kind!, code).webLink,
-        startsWith('https://go.dshtui.com/share/#p='),
+        startsWith('https://go.chimneys.ai/share/#p='),
       );
     });
   });
@@ -106,6 +107,7 @@ void main() {
             },
           ),
           overrides: [
+            settingsProvider.overrideWith(() => TestSettings()),
             hostedShareClientProvider.overrideWithValue(HostedShareClient(client: host.client)),
             hostedLinkStoreProvider.overrideWithValue(MemoryStore()),
           ],
@@ -119,10 +121,14 @@ void main() {
       testWidgets('$scheme link → replay', (tester) async {
         final links = await pumpHome(tester);
         links.add(Uri.parse('$scheme://go.dshtui.com/c/M000000001#k=$key'));
+        for (var i = 0; i < 100 && find.byType(ReplayPage).evaluate().isEmpty; i++) {
+          await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+          await tester.pump();
+        }
         await pumpFrames(tester, 6);
         expect(find.byType(ReplayPage), findsOneWidget);
         expect(find.text('修复登录重复提交'), findsWidgets);
-        expect(host.requests.single.url.toString(), 'https://go.dshtui.com/api/v1/c/M000000001');
+        expect(host.requests.single.url.toString(), 'https://go.chimneys.ai/api/v1/c/M000000001');
       });
     }
 

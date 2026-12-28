@@ -37,7 +37,7 @@ class MacL10nZh extends L10nZh {
 
   @override
   String get shellUsagePrivacyStats =>
-      'DSH Insights 产品分析默认开启，可在「设置 › 隐私与分享」中随时关闭并删除数据；不含对话、文件和账号信息。上游匿名统计在 Mac 移植版暂不发送。';
+      'DSH Insights 产品分析默认关闭：只有你在「设置 › 隐私与分享」中明确开启后才会收集并发送，可随时关闭并删除数据；不含对话、文件和账号信息。上游匿名统计在 Mac 移植版暂不发送。';
 
   @override
   String get hubSettingsStorageTitle => '让 AI 访问这台 Mac 上的文件？';
@@ -394,7 +394,7 @@ class MacL10nEn extends L10nEn {
 
   @override
   String get shellUsagePrivacyStats =>
-      'DSH Insights product analytics is on by default; turn it off or delete data anytime in Settings › Privacy & Sharing. It never includes chats, files or account info. Upstream anonymous usage stats are paused in this Mac port.';
+      'DSH Insights product analytics is off by default: nothing is collected or sent unless you explicitly turn it on in Settings › Privacy & Sharing. You can turn it off or delete data anytime. It never includes chats, files or account info. Upstream anonymous usage stats are paused in this Mac port.';
 
   @override
   String get hubSettingsStorageTitle => 'Let AI access files on this Mac?';

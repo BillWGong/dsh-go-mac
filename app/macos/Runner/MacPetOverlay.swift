@@ -365,12 +365,16 @@ final class PetView: NSView {
   private var canvasH: CGFloat = 52
   private var animation: PetAnimation?
   private var animationName = ""
-  private var frames: [NSImage] = []
+  private var frames: [CGImage] = []
   private var frameIndex = 0
   private var frameTimer: Timer?
   private var bubbleText: String?
   private var animationActive = false
   private var pausedAt: Date?
+
+  /// 宠物本体走独立 CALayer 的 `contents`：逐帧只换一张已预处理的 CGImage，
+  /// 由合成器直接上屏，不再每帧触发 CoreGraphics 重绘（`draw(_:)` 只画气泡）。
+  private let petLayer = CALayer()
 
   /// Decoded atlas frames, bounded by atlas count and total frames. Playing an
   /// animation again reuses its cropped frames instead of re-reading the PNG.
@@ -391,6 +395,25 @@ final class PetView: NSView {
     super.init(frame: NSRect(x: 0, y: 0, width: 180, height: 170))
     wantsLayer = true
     layer?.backgroundColor = NSColor.clear.cgColor
+    petLayer.contentsGravity = .resizeAspect
+    petLayer.isOpaque = false
+    petLayer.isGeometryFlipped = isFlipped
+    petLayer.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "frame": NSNull()]
+    layer?.addSublayer(petLayer)
+  }
+
+  /// 把当前帧挂到本体 layer 上（不触发 `draw(_:)`）。
+  private func syncPetLayer() {
+    let body = bodySize
+    let bubble = bubbleLayout(maxWidth: max(140, bounds.width - 20))
+    let y = bounds.height - 4 - (bubble.size.height > 0 ? bubble.size.height + 6 : 0)
+    petLayer.frame = NSRect(
+      x: (bounds.width - body.width) / 2,
+      y: y - body.height,
+      width: body.width,
+      height: body.height
+    )
+    petLayer.contents = frames.indices.contains(frameIndex) ? frames[frameIndex] : nil
   }
 
   required init?(coder: NSCoder) { fatalError() }
@@ -463,6 +486,7 @@ final class PetView: NSView {
     let size = desiredSize
     host?.resize(to: size)
     frame = NSRect(origin: frame.origin, size: size)
+    syncPetLayer()
     needsDisplay = true
   }
 
@@ -472,6 +496,7 @@ final class PetView: NSView {
     guard let pack, let animation = pack.animations[name] else {
       frames = []
       self.animation = nil
+      syncPetLayer()
       needsDisplay = true
       return
     }
@@ -481,10 +506,12 @@ final class PetView: NSView {
     frameIndex = 0
     pausedAt = animationActive ? nil : Date()
     guard !frames.isEmpty else {
+      syncPetLayer()
       needsDisplay = true
       return
     }
     if animationActive { scheduleNext(after: animation.frames[0].ms) }
+    syncPetLayer()
     needsDisplay = true
   }
 
@@ -518,6 +545,7 @@ final class PetView: NSView {
     }
     frameTimer?.invalidate()
     frameTimer = nil
+    syncPetLayer()
     needsDisplay = true
     let index = min(max(frameIndex, 0), animation.frames.count - 1)
     scheduleNext(after: animation.frames[index].ms)
@@ -568,21 +596,38 @@ final class PetView: NSView {
       } else {
         return
       }
-      self.needsDisplay = true
+      self.syncPetLayer()
       let next = min(self.frameIndex, animation.frames.count - 1)
       self.scheduleNext(after: animation.frames[next].ms)
     }
   }
 
+  /// 把一帧重新栅格化成 8-bit sRGB 位图（只做一次，随帧缓存）。
+  /// 宠物图集是宽色域/16-bit PNG；每次 `draw(_:)` 直接画原图会让 CoreGraphics
+  /// 每帧做一次 RGBAf16 → 屏幕色彩空间的 vImage 转换，空闲时占住主线程约 2–3% CPU。
+  /// 预转换后每帧只是同色域拷贝，重绘成本大幅下降，画面不变。
+  private static func sRGBFrame(_ cg: CGImage, width: CGFloat, height: CGFloat) -> CGImage? {
+    let w = max(1, Int(width.rounded()))
+    let h = max(1, Int(height.rounded()))
+    guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+          let ctx = CGContext(
+            data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+          ) else { return nil }
+    ctx.interpolationQuality = .high
+    ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+    return ctx.makeImage()
+  }
+
   /// 按 cols 把图集裁成一帧一张（CGImage 的原点在左上角），并按图集缓存。
-  private static func extractFrames(animation: PetAnimation, packId: String) -> [NSImage] {
+  private static func extractFrames(animation: PetAnimation, packId: String) -> [CGImage] {
     let signature = animation.frames.map { "\($0.index)" }.joined(separator: ",")
     let key = "\(packId)|\(animation.sheet)|\(Int(animation.frameW))x\(Int(animation.frameH))|\(animation.cols)|\(signature)" as NSString
-    if let cached = frameCache.object(forKey: key) as? [NSImage] { return cached }
+    if let cached = frameCache.object(forKey: key) as? [CGImage] { return cached }
     let path = "\(PetPack.assetRoot)/assets/pets/\(packId)/\(animation.sheet)"
     guard let sheet = NSImage(contentsOfFile: path),
           let cg = sheet.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return [] }
-    var result: [NSImage] = []
+    var result: [CGImage] = []
     for frame in animation.frames {
       let col = frame.index % max(1, animation.cols)
       let row = frame.index / max(1, animation.cols)
@@ -593,7 +638,7 @@ final class PetView: NSView {
         height: animation.frameH
       ).integral
       guard let cropped = cg.cropping(to: rect) else { continue }
-      result.append(NSImage(cgImage: cropped, size: NSSize(width: animation.frameW, height: animation.frameH)))
+      result.append(sRGBFrame(cropped, width: animation.frameW, height: animation.frameH) ?? cropped)
     }
     if !result.isEmpty {
       frameCache.setObject(result as NSArray, forKey: key, cost: result.count)
@@ -604,29 +649,24 @@ final class PetView: NSView {
   // MARK: 画
 
   override func draw(_ dirtyRect: NSRect) {
-    let body = bodySize
+    // 宠物本体由 `petLayer` 合成；这里只画气泡（有气泡时才触发重绘）。
+    syncPetLayer()
     let bubble = bubbleLayout(maxWidth: max(140, bounds.width - 20))
-    var y = bounds.height - 4
-    if bubble.size.height > 0 {
-      let rect = NSRect(
-        x: (bounds.width - bubble.size.width) / 2,
-        y: y - bubble.size.height,
-        width: bubble.size.width,
-        height: bubble.size.height
-      )
-      NSColor.windowBackgroundColor.withAlphaComponent(0.96).setFill()
-      let path = NSBezierPath(roundedRect: rect, xRadius: 10, yRadius: 10)
-      path.fill()
-      NSColor.separatorColor.setStroke()
-      path.lineWidth = 1
-      path.stroke()
-      bubble.draw(rect.insetBy(dx: 9, dy: 7))
-      y = rect.minY - 6
-    }
-    if frames.indices.contains(frameIndex) {
-      let bodyRect = NSRect(x: (bounds.width - body.width) / 2, y: y - body.height, width: body.width, height: body.height)
-      frames[frameIndex].draw(in: bodyRect, from: .zero, operation: .sourceOver, fraction: 1)
-    }
+    let y = bounds.height - 4
+    guard bubble.size.height > 0 else { return }
+    let rect = NSRect(
+      x: (bounds.width - bubble.size.width) / 2,
+      y: y - bubble.size.height,
+      width: bubble.size.width,
+      height: bubble.size.height
+    )
+    NSColor.windowBackgroundColor.withAlphaComponent(0.96).setFill()
+    let path = NSBezierPath(roundedRect: rect, xRadius: 10, yRadius: 10)
+    path.fill()
+    NSColor.separatorColor.setStroke()
+    path.lineWidth = 1
+    path.stroke()
+    bubble.draw(rect.insetBy(dx: 9, dy: 7))
   }
 
   private func bubbleLayout(maxWidth: CGFloat) -> (size: NSSize, draw: (NSRect) -> Void) {

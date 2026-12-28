@@ -9,6 +9,13 @@ import 'support/sample_chat.dart';
 
 // Compare the complete projection, including nested folded rows, to the
 // uncached implementation. This is a work-count contract, not an FPS claim.
+// A changed streaming draft makes fresh tool calls; the cache keeps the one
+// it has while its values are the same, so compare those by value.
+Object toolShape(ToolChatItem t) =>
+    t.seq == null && (t.status == ToolStatus.streaming || t.status == ToolStatus.running)
+    ? (t.callId, t.name, t.arguments, t.status, t.resultParts, t.meta, t.pendingApproval)
+    : t;
+
 Object shape(ChatRow row) => switch (row) {
   UserRow(:final item) => (row.key, item),
   PendingRow(:final prompt) => (row.key, prompt),
@@ -26,8 +33,14 @@ Object shape(ChatRow row) => switch (row) {
     showActions,
     footnote,
   ),
-  ToolCallRow(:final item, :final card) => (row.key, item, card),
-  ToolGroupRow(:final tools, :final live) => [row.key, tools, live],
+  ToolCallRow(:final item, :final card) => (row.key, toolShape(item), card),
+  ToolGroupRow(:final tools, :final live) => [row.key, tools.map(toolShape).toList(), live],
+  PeerTalkRow(:final tools, :final earlier, :final live) => [
+    row.key,
+    tools.map(toolShape).toList(),
+    earlier.map(toolShape).toList(),
+    live,
+  ],
   NoticeRowData(:final item) => (row.key, item),
   ApprovalRow(:final request) => (row.key, request),
   QuestionRow(:final request) => (row.key, request),
@@ -100,6 +113,112 @@ void main() {
       }
       expect(identical(cache.index, index), isTrue);
       expect((first[1000] as AssistantRow).item.reasoning, '0', reason: 'previous results stay immutable');
+    }
+  });
+
+  test('streaming tool arguments keep every other row: alone, after thinking, in a live group', () {
+    ToolChatItem call(String id, String args, {ToolStatus status = ToolStatus.streaming}) =>
+        ToolChatItem(callId: id, name: 'bash', arguments: args, status: status);
+    final prompt = user(1, 'Question');
+    final earlier = assistant(2, 'Earlier');
+    final done = [
+      for (var i = 0; i < 2; i++) tool('done$i', 'read', {'path': '$i'}),
+    ];
+    final queued = [PendingPrompt(requestId: 'q', text: 'Next', time: DateTime(2026))];
+    final shapes = <String, List<ChatItem> Function(int)>{
+      'alone': (n) => [prompt, earlier, call('c', '{"command": "${'x' * n}')],
+      'after thinking': (n) => [
+        prompt,
+        assistant(3, '', reasoning: 'Look first', streaming: true),
+        call('a', '{"command": "ls"}', status: ToolStatus.running),
+        call('c', '{"command": "${'x' * n}'),
+      ],
+      'in a live group': (n) => [prompt, ...done, call('c', '{"command": "${'x' * n}')],
+    };
+    for (final MapEntry(key: name, value: items) in shapes.entries) {
+      final cache = ChatRowsCache();
+      // Each publish brings new pending and draft objects that are equal.
+      ChatState state(int n) => ChatState(
+        running: true,
+        items: items(n),
+        pending: [for (final p in queued) PendingPrompt(requestId: p.requestId, text: p.text, time: p.time)],
+      );
+      final first = check(cache, state(0));
+      final index = cache.index;
+      final live = first.indexWhere((row) => row is ToolGroupRow || (row is ToolCallRow && row.item.callId == 'c'));
+      final derived = debugDeriveRowsCount;
+      for (var n = 1; n <= 10; n++) {
+        final rows = check(cache, state(n));
+        for (var i = 0; i < rows.length; i++) {
+          if (i == live) continue;
+          expect(identical(rows[i], first[i]), isTrue, reason: '$name: row $i is not the call being written');
+        }
+        expect(identical(cache.index, index), isTrue, reason: name);
+      }
+      // check() itself derives once per update to compare against.
+      expect(debugDeriveRowsCount - derived, 10, reason: '$name: the cache derived no rows');
+      expect(identical(check(cache, state(10)), cache.update(state(10), foldTurns: false)), isTrue);
+    }
+  });
+
+  test('a draft call in an earlier group is replaced although a later group has other drafts', () {
+    ToolChatItem call(String id, String args, {ToolStatus status = ToolStatus.streaming}) =>
+        ToolChatItem(callId: id, name: 'bash', arguments: args, status: status);
+    // The transcript hands the same durable items to every read.
+    final durable = [
+      user(1, 'Question'),
+      tool('d0', 'read', {'path': '0'}),
+      tool('d1', 'read', {'path': '1'}),
+    ];
+    // Two groups of calls, split by a streaming reply: the first ends in the
+    // draft being written, the second is made of drafts too.
+    List<ChatItem> items(int n) => [
+      ...durable,
+      call('a', '{"command": "${'x' * n}'),
+      assistant(2, 'Between', streaming: true),
+      call('c1', '{"command": "1"}', status: ToolStatus.running),
+      call('c2', '{"command": "2"}', status: ToolStatus.running),
+      call('c3', '{"command": "3"'),
+    ];
+    final cache = ChatRowsCache();
+    final first = check(cache, ChatState(running: true, items: items(0)));
+    expect(first.whereType<ToolGroupRow>().length, 2, reason: 'one group per run of calls');
+    final group = first.indexWhere((row) => row is ToolGroupRow);
+    final derived = debugDeriveRowsCount;
+    for (var n = 1; n <= 5; n++) {
+      check(cache, ChatState(running: true, items: items(n)));
+      expect(cache.onlyDraftChanged, isTrue, reason: 'delta $n changes only the earlier draft');
+      expect(cache.unchangedPrefix, group, reason: 'delta $n: rows before the earlier group are unchanged');
+    }
+    // check() itself derives once per update to compare against.
+    expect(debugDeriveRowsCount - derived, 5, reason: 'the cache derived no rows');
+  });
+
+  test('a finished draft, a result or an approval on a draft call still derive', () {
+    final cache = ChatRowsCache();
+    final prompt = user(1, 'Question');
+    ToolChatItem call(ToolStatus status, {List<Part> result = const [], ApprovalRequest? pending}) => ToolChatItem(
+      callId: 'c',
+      name: 'bash',
+      arguments: '{}',
+      status: status,
+      resultParts: result,
+      pendingApproval: pending,
+    );
+    final cases = [
+      [prompt, call(ToolStatus.streaming)],
+      [prompt, call(ToolStatus.running)],
+      [prompt, call(ToolStatus.running, pending: approval)],
+      [
+        prompt,
+        call(ToolStatus.succeeded, result: const [TextPart('ok')]),
+      ],
+      [prompt, assistant(2, 'Draft', streaming: true), call(ToolStatus.streaming)],
+      [prompt, assistant(2, 'Draft', streaming: false), call(ToolStatus.streaming)],
+      [prompt, assistant(2, 'Draft', streaming: true), call(ToolStatus.streaming)],
+    ];
+    for (final items in cases) {
+      check(cache, ChatState(items: items, running: true));
     }
   });
 
@@ -237,5 +356,70 @@ void main() {
     const artifact = TurnArtifacts(turn: 1, endSeq: 8, files: []);
     check(cache, state, foldTurns: true, artifacts: const [artifact]);
     check(cache, state, foldTurns: true);
+  });
+
+  test('LiveChatItems fast path and multi-draft overlays preserve snapshot immutability', () {
+    final transcript = ChatTranscript();
+    var seq = 1;
+    for (var i = 0; i < 40; i++) {
+      transcript.apply(
+        parseFollowFrame('s', {
+          'type': 'event',
+          'event': {
+            'seq': seq++,
+            'time': 1000 + seq,
+            'type': 'user/message',
+            'data': {
+              'id': 'u$i',
+              'role': 'user',
+              'source': {'kind': 'user'},
+              'content': [
+                {'type': 'text', 'text': 'q$i'},
+              ],
+            },
+          },
+        }),
+      );
+    }
+    transcript.apply(AssistantStreamStarted('att', 1, turn: 1, step: 1, startedAfterSeq: seq - 1));
+    transcript.apply(
+      AssistantChunkEvent('att', 2, index: 0, time: DateTime(2026), chunk: const TextDeltaChunk(0, 'Hello')),
+    );
+    transcript.apply(
+      AssistantChunkEvent(
+        'att',
+        3,
+        index: 1,
+        time: DateTime(2026),
+        chunk: const ToolCallDeltaChunk(1, id: 'tc1', name: 'bash', argumentsDelta: '{"command":"ls'),
+      ),
+    );
+    final cache = ChatRowsCache();
+    final snap0 = check(cache, ChatState(items: transcript.items, turns: transcript.turns, running: true));
+
+    // Grow both the assistant text and the tool arguments simultaneously.
+    transcript.apply(
+      AssistantChunkEvent('att', 4, index: 2, time: DateTime(2026), chunk: const TextDeltaChunk(0, ' world')),
+    );
+    transcript.apply(
+      AssistantChunkEvent(
+        'att',
+        5,
+        index: 3,
+        time: DateTime(2026),
+        chunk: const ToolCallDeltaChunk(1, id: 'tc1', argumentsDelta: ' -la'),
+      ),
+    );
+    final derivedBefore = debugDeriveRowsCount;
+    final snap1 = check(cache, ChatState(items: transcript.items, turns: transcript.turns, running: true));
+    // check() itself calls deriveRows once; cache must not derive.
+    expect(debugDeriveRowsCount - derivedBefore, 1);
+    expect((snap0[40] as AssistantRow).item.text, 'Hello');
+    expect((snap1[40] as AssistantRow).item.text, 'Hello world');
+    expect((snap0[41] as ToolCallRow).item.arguments, '{"command":"ls');
+    expect((snap1[41] as ToolCallRow).item.arguments, '{"command":"ls -la');
+    for (var i = 0; i < 40; i++) {
+      expect(identical(snap1[i], snap0[i]), isTrue);
+    }
   });
 }

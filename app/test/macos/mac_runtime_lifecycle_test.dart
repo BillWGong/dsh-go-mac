@@ -8,6 +8,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:dsh_app/insights/insights_models.dart';
 import 'package:dsh_app/macos/mac_runtime.dart';
 import 'package:dsh_app/runtime/runtime_bridge.dart';
 import 'package:flutter/services.dart';
@@ -110,7 +111,7 @@ void main() {
       expect(logs, isNotEmpty);
       expect(logs.any((line) => line.contains('SECRET_TOKEN_123')), isFalse);
       expect(logs.any((line) => line.contains('token=<redacted>')), isTrue);
-      final logEvents = events.whereType<RuntimeLogEvent>().map((e) => e.line);
+      final logEvents = events.whereType<RuntimeLogsEvent>().expand((e) => e.entries).map((e) => e.line);
       expect(logEvents.any((line) => line.contains('SECRET_TOKEN_123')), isFalse);
       // RuntimeStatusEvent.token is the connection credential the UI needs;
       // it is a structured field, never the raw handshake line in logs/events.
@@ -376,6 +377,192 @@ void main() {
           ? await skillsDir.list().where((e) => e.path.contains('.install-') || e.path.contains('.backup-')).toList()
           : <FileSystemEntity>[];
       expect(leftovers, isEmpty);
+    });
+  });
+
+  group('engine failure reporting', () {
+    test('a failed start reports through the phase transition only, not error_runtime', () async {
+      final support = await _support();
+      await _writeInstalled(support);
+      final bridge = MacRuntimeBridge(
+        appSupportPath: support.path,
+        manifestOverride: _manifest,
+        processStarterOverride: (argv, env, cwd) async => throw StateError('spawn failed'),
+      );
+      final reported = <InsightsErrorCategory>[];
+      final bus = InsightsErrorBus.stream.listen(reported.add);
+      addTearDown(bus.cancel);
+      final phases = <RuntimePhase>[];
+      final phaseSub = bridge.events.listen((event) {
+        if (event is RuntimeStatusEvent) phases.add(event.status.phase);
+      });
+      addTearDown(phaseSub.cancel);
+      await bridge.status();
+      await expectLater(bridge.start(), throwsA(isA<StateError>()));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      // main.dart listens for starting→error and records error_engine_start once.
+      expect(phases, contains(RuntimePhase.error));
+      // The bridge itself must not also emit error_runtime for the same failure.
+      expect(reported, isNot(contains(InsightsErrorCategory.runtime)));
+    });
+  });
+
+  group('on-demand runtime archive', () {
+    Future<File> xzArchive(Directory dir) async {
+      final pkg = Directory('${dir.path}/pkg/runtime');
+      final node = File('${pkg.path}/node/bin/node');
+      await node.parent.create(recursive: true);
+      await node.writeAsString('#!/bin/sh\nexit 0\n');
+      final archive = File('${dir.path}/runtime.tar.xz');
+      final result = await Process.run('/usr/bin/tar', ['-cJf', archive.path, '-C', '${dir.path}/pkg', 'runtime']);
+      if (result.exitCode != 0) throw StateError('tar failed: ${result.stderr}');
+      return archive;
+    }
+
+    Future<HttpServer> serve(Map<String, List<int>> files) async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((request) {
+        final body = files[request.uri.path];
+        if (body == null) {
+          request.response.statusCode = 404;
+        } else {
+          request.response.statusCode = 200;
+          request.response.contentLength = body.length;
+          request.response.add(body);
+        }
+        unawaited(request.response.close());
+      });
+      return server;
+    }
+
+    // flutter_test 默认把 HttpClient 换成一律返回 400 的假实现；下载测试走本机
+    // loopback HTTP 服务，需要暂时恢复真实客户端。
+    Future<T> realHttp<T>(Future<T> Function() body) async {
+      final previous = HttpOverrides.current;
+      HttpOverrides.global = null;
+      try {
+        return await body();
+      } finally {
+        HttpOverrides.global = previous;
+      }
+    }
+
+    Future<Map<String, Object?>> downloadManifest(File archive, {required Object url, Object? urls}) async {
+      final digest = await sha256.bind(archive.openRead()).first;
+      return {
+        ..._manifest,
+        'runtimeVersion': 'test-download',
+        // A name no bundled asset uses, so the bridge must download it.
+        'archive': 'assets/runtime-macos/runtime-download-test.tar.xz',
+        'archiveSha256': digest.toString(),
+        'uncompressedBytes': 0,
+        'url': url,
+        'urls': ?urls,
+      };
+    }
+
+    test('downloads the xz archive named by the manifest and installs it', () async {
+      final support = await _support();
+      final archive = await xzArchive(await _support());
+      final server = await serve({'/runtime-arm64.tar.xz': await archive.readAsBytes()});
+      final manifest = await downloadManifest(
+        archive,
+        url: 'http://127.0.0.1:${server.port}/runtime-arm64.tar.xz',
+      );
+      final bridge = MacRuntimeBridge(appSupportPath: support.path, manifestOverride: manifest);
+      await realHttp(bridge.install);
+      expect((await bridge.status()).phase, RuntimePhase.installed);
+      expect(await File('${support.path}/runtime/node/bin/node').exists(), isTrue);
+    });
+
+    test('falls back to the next url when the first source fails', () async {
+      final support = await _support();
+      final archive = await xzArchive(await _support());
+      final server = await serve({'/mirror/runtime-arm64.tar.xz': await archive.readAsBytes()});
+      final manifest = await downloadManifest(
+        archive,
+        url: 'http://127.0.0.1:${server.port}/missing.tar.xz',
+        urls: ['http://127.0.0.1:${server.port}/mirror/runtime-arm64.tar.xz'],
+      );
+      final bridge = MacRuntimeBridge(appSupportPath: support.path, manifestOverride: manifest);
+      await realHttp(bridge.install);
+      expect((await bridge.status()).phase, RuntimePhase.installed);
+      final logs = await bridge.logs();
+      expect(logs.any((line) => line.contains('runtime download failed')), isTrue);
+    });
+
+    test('rejects a downloaded archive whose sha256 does not match', () async {
+      final support = await _support();
+      final archive = await xzArchive(await _support());
+      final server = await serve({'/runtime-arm64.tar.xz': await archive.readAsBytes()});
+      final manifest = await downloadManifest(
+        archive,
+        url: 'http://127.0.0.1:${server.port}/runtime-arm64.tar.xz',
+      );
+      manifest['archiveSha256'] = '0' * 64;
+      final bridge = MacRuntimeBridge(appSupportPath: support.path, manifestOverride: manifest);
+      await expectLater(
+        realHttp(bridge.install),
+        throwsA(isA<PlatformException>().having((e) => e.code, 'code', 'install_failed')),
+      );
+      // 校验失败不落盘：运行时目录被清掉，状态回到未安装（可重试）。
+      expect(await Directory('${support.path}/runtime').exists(), isFalse);
+      expect((await bridge.status()).phase, RuntimePhase.notInstalled);
+    });
+  });
+
+  group('R4 runtime upgrade', () {
+    test('start upgrades an older installed runtime in place and keeps home', () async {
+      final support = await _support();
+      await _writeInstalled(support, skills: {'keep-skill'});
+      await File(
+        '${support.path}/runtime-state.json',
+      ).writeAsString(jsonEncode({'installedVersion': 'test-r0', 'managedSkillGeneration': 0}));
+
+      final pkgRoot = await _support();
+      final pkg = Directory('${pkgRoot.path}/pkg/runtime');
+      final node = File('${pkg.path}/node/bin/node');
+      await node.parent.create(recursive: true);
+      await node.writeAsString('''#!/bin/sh
+port=""
+while [ \$# -gt 0 ]; do
+  if [ "\$1" = "--port" ]; then port="\$2"; shift 2; else shift; fi
+done
+printf 'dsh web: http://127.0.0.1:%s/?token=upgrade-token\\n' "\$port"
+exec /usr/bin/nc -k -l 127.0.0.1 "\$port" >/dev/null 2>&1
+''');
+      await Process.run('/bin/chmod', ['+x', node.path]);
+      final readme = File('${pkg.path}/home/.dsh/README.md');
+      await readme.parent.create(recursive: true);
+      await readme.writeAsString('new runtime\n');
+      final archive = File('${pkgRoot.path}/runtime.tar.gz');
+      final tar = await Process.run('/usr/bin/tar', ['-czf', archive.path, '-C', '${pkgRoot.path}/pkg', 'runtime']);
+      expect(tar.exitCode, 0);
+      final manifest = await _manifestFor(archive);
+
+      final home = await Directory.systemTemp.createTemp('dsh-test-home-');
+      addTearDown(() => home.delete(recursive: true));
+      final bridge = MacRuntimeBridge(
+        appSupportPath: support.path,
+        manifestOverride: manifest,
+        archiveFileOverride: archive,
+        userHomeOverride: home.path,
+      );
+      expect((await bridge.status()).installedVersion, 'test-r0');
+
+      await bridge.start();
+      final deadline = DateTime.now().add(const Duration(seconds: 6));
+      while (DateTime.now().isBefore(deadline) && (await bridge.status()).phase != RuntimePhase.running) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+      }
+      final status = await bridge.status();
+      expect(status.installedVersion, 'test-r1');
+      expect(status.phase, RuntimePhase.running);
+      // 升级保留旧的 home：对话、插件与设置不丢。
+      expect(await File('${support.path}/runtime/home/.dsh/skills/keep-skill/SKILL.md').exists(), isTrue);
+      expect(await bridge.logs().then((lines) => lines.any((l) => l.contains('upgrading runtime test-r0 -> test-r1'))), isTrue);
+      await bridge.stop();
     });
   });
 }

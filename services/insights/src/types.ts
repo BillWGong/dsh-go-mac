@@ -35,6 +35,26 @@ export const FEATURE_WHITELIST = [
   'tavern',
   'search',
   'insights',
+  // Activation funnel and task outcomes: only the event happening, never what it was about.
+  'first_send',
+  'first_reply',
+  'engine_install_ok',
+  'engine_start_ok',
+  'model_configured',
+  'task_done',
+  'task_failed',
+  'task_cancelled',
+  'first_task_done',
+  'remote_try',
+  'remote_ok',
+  'remote_task_ok',
+  'cua_auth',
+  'cua_exec',
+  'cua_ok',
+  'quick_task',
+  'menu_bar',
+  'deliverable_verified',
+  'skydive_start',
 ] as const;
 
 export const UPDATE_STAGES = ['detected', 'notice_shown', 'clicked', 'upgraded'] as const;
@@ -51,15 +71,28 @@ export const STABILITY_NAMES = [
   'error_voice',
   'error_update',
   'error_unknown',
+  'error_flutter',
+  'error_platform',
+  'error_engine_start',
+  'error_engine_run',
+  'clean_exit',
+  'user_cancelled',
 ] as const;
 
 export const ARCH_WHITELIST = ['arm64', 'x64', 'unknown'] as const;
+export const TRANSLATION_WHITELIST = ['native', 'rosetta', 'unknown'] as const;
 
 export interface ActiveReport {
   day: string;
   version: string;
   macos: string;
   arch: (typeof ARCH_WHITELIST)[number];
+  /** Native-detected hardware architecture. Absent from older clients. */
+  hardwareArch?: (typeof ARCH_WHITELIST)[number];
+  /** Architecture of the running process. Absent from older clients. */
+  processArch?: (typeof ARCH_WHITELIST)[number];
+  /** Whether the process runs natively or translated (Rosetta). Absent from older clients. */
+  translation?: (typeof TRANSLATION_WHITELIST)[number];
 }
 
 export interface WireEvent {

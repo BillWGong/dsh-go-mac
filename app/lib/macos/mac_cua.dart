@@ -15,6 +15,8 @@ import 'dart:math';
 import 'package:crypto/crypto.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../insights/insights_models.dart';
+
 class MacCuaStatus {
   const MacCuaStatus({
     this.supported = false,
@@ -153,7 +155,7 @@ class MacCuaClient {
       'unavailableMessage': zh ? '无法打开系统设置，请手动打开。' : 'System Settings could not be opened; open it manually.',
       'pollIntervalMs': 1000,
     });
-    return MacCuaStatus(
+    final status = MacCuaStatus(
       supported: true,
       osVersion: Platform.operatingSystemVersion,
       enabled: await enabled(),
@@ -162,6 +164,10 @@ class MacCuaClient {
       accessibility: result['accessibility'] == true,
       screenRecording: result['screenRecording'] == true,
     );
+    if (status.accessibility || status.screenRecording) {
+      InsightsFeatureBus.report(InsightsFeature.cuaAuth);
+    }
+    return status;
   }
 
   Future<void> openSettings(String kind) async {

@@ -91,23 +91,23 @@ _Harness _harness({Map<String, Object> initialPrefs = const {}, String version =
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('default on: fresh install and upgraded installs without a choice auto-enroll', () async {
+  test('default off: a fresh install stays undecided, creates no identity and sends nothing', () async {
     final h = _harness();
     await h.settle();
-    expect(h.state.consent, InsightsConsent.granted);
-    expect(h.state.hasIdentity, isTrue);
+    expect(h.state.consent, InsightsConsent.undecided);
+    expect(h.state.hasIdentity, isFalse);
     await h.controller.start();
     await h.controller.appForeground();
     h.controller.recordFeature(InsightsFeature.chat);
     h.controller.recordModel('openai', 'gpt-5-super-private');
     await h.controller.flush(force: true);
-    expect(h.transport.calls, isNotEmpty);
+    expect(h.transport.calls, isEmpty);
+    expect(h.state.pendingEvents, 0);
     final prefs = await SharedPreferences.getInstance();
-    expect(prefs.getString(InsightsController.consentKey), 'granted');
-    expect(prefs.getString(InsightsController.privacyKey), insightsPrivacyVersion);
-    expect(prefs.getString(InsightsController.installIdKey), isNotNull);
-    expect(prefs.getString(InsightsController.deleteTokenKey), isNotNull);
-    expect(h.state.hasIdentity, isTrue);
+    expect(prefs.getString(InsightsController.consentKey), isNull);
+    expect(prefs.getString(InsightsController.privacyKey), isNull);
+    expect(prefs.getString(InsightsController.installIdKey), isNull);
+    expect(prefs.getString(InsightsController.deleteTokenKey), isNull);
   });
 
   test('denied consent creates no identity and sends nothing', () async {
@@ -140,7 +140,7 @@ void main() {
     expect(h.transport.calls.every((c) => c.url.toString() == 'https://insights.test/api/insights/v1/batch'), isTrue);
     final body = call.json;
     expect(body['schema'], 1);
-    expect(body['client'], 'dsh-go-mac/2.1.1-mac');
+    expect(body['client'], 'dsh-go-mac/2.4.0-mac');
     expect(body['appVersion'], '2.0.0');
     expect(body['privacyVersion'], insightsPrivacyVersion);
     expect(body['installId'], matches(RegExp(r'^[A-Za-z0-9_-]{16,64}$')));
@@ -235,6 +235,7 @@ void main() {
     final h = _harness();
     await h.settle();
     await h.controller.start();
+    await h.controller.enable();
     h.transport.throwPost = true;
     h.controller.recordFeature(InsightsFeature.chat);
     await h.controller.flush(force: true);
@@ -299,7 +300,7 @@ void main() {
   test('four-way isolation: upstream usage pause and Insights consent do not affect each other', () async {
     // On the Mac port the upstream module is suspended regardless of release mode.
     expect(UsageBuild.active, isFalse);
-    expect(usageTelemetryVersion, '2.1.1-mac');
+    expect(usageTelemetryVersion, '2.4.0-mac');
     expect(usageTelemetryVersion, isNot('2.0.0'));
 
     // Upstream preference explicit on + Insights denied -> still zero Insights traffic.
@@ -371,6 +372,49 @@ void main() {
       }
       expect(small.days['2026-12-17']!.events.length, InsightsQueue.maxEventsPerDay);
       expect(insightsUtcDay(DateTime.utc(2026, 12, 17, 23, 59)), '2026-12-17');
+    });
+  });
+
+  group('abnormal exit detection', () {
+    Future<List<String>> launchNames(_Harness h) async {
+      await h.settle();
+      await h.controller.start();
+      // 默认关闭：先明确开启，才会上报启动与稳定性事件。
+      await h.controller.enable();
+      await h.controller.flush(force: true);
+      final events = (h.transport.calls.last.json['events'] as List).cast<Map<String, Object?>>();
+      return events
+          .where((e) => e['type'] == 'stability')
+          .map((e) => '${e['name']}')
+          .toList();
+    }
+
+    test('a still-open session marker counts as an abnormal exit', () async {
+      final h = _harness(initialPrefs: {'insights.session_open': true});
+      final names = await launchNames(h);
+      expect(names, contains('session_start'));
+      expect(names, contains('abnormal_exit'));
+    });
+
+    test('a system logout or shutdown marker is not an abnormal exit', () async {
+      final h = _harness(
+        initialPrefs: {'insights.session_open': true, InsightsController.systemQuitKey: true},
+      );
+      final names = await launchNames(h);
+      expect(names, contains('session_start'));
+      expect(names, isNot(contains('abnormal_exit')));
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getBool(InsightsController.systemQuitKey), isNull);
+    });
+
+    test('a clean exit clears the marker so the next launch is not abnormal', () async {
+      final h = _harness();
+      await h.settle();
+      await h.controller.start();
+      await h.controller.appForeground();
+      await h.controller.recordCleanExit();
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getBool(InsightsController.sessionOpenKey), isFalse);
     });
   });
 }

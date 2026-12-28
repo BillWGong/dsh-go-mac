@@ -59,11 +59,33 @@ void main() {
   test('overlay 里是运行时的绝对路径，DSH 才能按路径加载 bridge', () {
     expect(macLaunchOverlay('/R'), contains('name: /R/bridge/lib/index.js'));
     expect(macLaunchOverlay('/R'), contains('- id: plugin-manager'));
+    // bridge 0.5.0：外部 agent 后端 / 蜂巢在宿主进程里运行。
+    expect(macLaunchOverlay('/R'), contains('appExecHosts: true'));
     final cua = macLaunchOverlay('/R', cuaHelper: '/C/DSH Computer Use.app/Contents/MacOS/dsh-cua-native');
     expect(cua, contains('cua-macos'));
     expect(cua, contains('@deepseek-ai/dsh-cua-macos'));
     expect(cua, contains("helperPath: '/C/DSH Computer Use.app/Contents/MacOS/dsh-cua-native'"));
     expect(cua, contains('agentPreset: ptc'));
+  });
+
+  test('overlay 带上 bridge 的 shared rows（伙伴预设），并把 full-context 指到运行时路径', () async {
+    final root = await Directory.systemTemp.createTemp('dsh-overlay-');
+    addTearDown(() => root.delete(recursive: true));
+    final bridge = Directory('${root.path}/bridge')..createSync();
+    File('${bridge.path}/cordis.patch.yml').writeAsStringSync('''
+- insert:
+    - id: dsh-go-bridge
+      name: dsh-go-bridge
+    # --- shared rows ---
+    - id: preset-dsh-go-companion
+      name: '@deepseek-ai/dsh-agent-preset'
+    - id: full
+      name: dsh-go-bridge/companion/full-context
+''');
+    final overlay = macLaunchOverlay(root.path);
+    expect(overlay, contains('preset-dsh-go-companion'));
+    expect(overlay, contains('name: ${root.path}/bridge/lib/companion/full-context.js'));
+    expect(overlay, isNot(contains('name: dsh-go-bridge/companion/full-context')));
   });
 
   test('CUA helper is only injected when enabled and present', () async {

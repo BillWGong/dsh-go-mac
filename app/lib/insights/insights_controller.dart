@@ -6,6 +6,7 @@
 // revoking stops sending at once and clears the queue.
 
 import 'dart:async';
+import 'dart:io' show Platform;
 import 'dart:convert';
 import 'dart:math';
 
@@ -98,6 +99,11 @@ class InsightsController extends Notifier<InsightsState> {
   static const queueKey = 'insights.queue.v1';
   static const lastRunVersionKey = 'insights.last_run_version';
   static const deletePendingKey = 'insights.delete_pending';
+  static const sessionOpenKey = 'insights.session_open';
+
+  /// 原生层在系统注销 / 重启 / 关机放行退出前写入（AppDelegate，UserDefaults 的
+  /// `flutter.` 前缀键）：这种退出不是应用异常，下一次启动不计 abnormal_exit。
+  static const systemQuitKey = 'dsh_pending_system_quit';
 
   static const flushDebounce = Duration(seconds: 6);
   static const minRetry = Duration(minutes: 30);
@@ -107,6 +113,7 @@ class InsightsController extends Notifier<InsightsState> {
   Future<void> _loaded = Future.value();
   bool _started = false;
   bool _sessionRecorded = false;
+  bool _cleanExitRecorded = false;
   bool _deleteInFlight = false;
   int _epoch = 0;
   String? _installId;
@@ -118,6 +125,7 @@ class InsightsController extends Notifier<InsightsState> {
   Timer? _retryTimer;
   Future<void>? _flushing;
   StreamSubscription<InsightsErrorCategory>? _errors;
+  StreamSubscription<InsightsFeature>? _features;
   void Function()? _disposeResume;
   Future<void> _writes = Future.value();
   DateTime Function() _clock = DateTime.now;
@@ -138,6 +146,7 @@ class InsightsController extends Notifier<InsightsState> {
       _flushTimer?.cancel();
       _retryTimer?.cancel();
       unawaited(_errors?.cancel());
+      unawaited(_features?.cancel());
       _disposeResume?.call();
       _disposeResume = null;
     });
@@ -170,27 +179,9 @@ class InsightsController extends Notifier<InsightsState> {
       if (consent == InsightsConsent.granted && _acceptedPrivacy != insightsPrivacyVersion) {
         consent = InsightsConsent.undecided;
       }
-      // 默认开启：新安装与从旧版本升级、从未做过选择的用户自动加入 DSH Insights；
-      // 明确关闭过（denied）或需要重新确认新隐私版本的保持关闭，可在设置中随时关闭/删除。
-      var autoEnrolled = false;
-      if (consentRaw == null) {
-        if (!_hasIdentity) {
-          _installId = _newId(16);
-          _deleteToken = _newId(32);
-        }
-        _acceptedPrivacy = insightsPrivacyVersion;
-        consent = InsightsConsent.granted;
-        autoEnrolled = true;
-      }
-      if (autoEnrolled) {
-        final id = _installId!;
-        final token = _deleteToken!;
-        await prefs.setString(consentKey, 'granted');
-        await prefs.setString(privacyKey, insightsPrivacyVersion);
-        await prefs.setString(installIdKey, id);
-        await prefs.setString(deleteTokenKey, token);
-        await prefs.remove(lastRunVersionKey);
-      }
+      // 默认关闭：新安装与从未做过选择的用户保持「未开启」，不生成标识、不收集、不发送；
+      // 只有用户在设置里明确开启（enable）后才开始统计。明确关闭过（denied）或需要重新
+      // 确认新隐私版本的保持关闭；可在设置中随时开启、关闭或删除数据。
       if (ref.mounted) {
         state = InsightsState(
           loaded: true,
@@ -257,8 +248,12 @@ class InsightsController extends Notifier<InsightsState> {
     if (!ref.mounted || _started) return;
     _started = true;
     _errors ??= InsightsErrorBus.stream.listen(recordErrorCategory);
+    _features ??= InsightsFeatureBus.stream.listen(recordFeature);
     _disposeResume ??= ref.read(insightsResumesProvider)(() => unawaited(appForeground()));
-    _periodic ??= Timer.periodic(const Duration(minutes: 10), (_) => unawaited(flush()));
+    // Widget tests never wait for this timer; skip it so their tree can be torn down cleanly.
+    if (Platform.environment['FLUTTER_TEST'] != 'true') {
+      _periodic ??= Timer.periodic(const Duration(minutes: 10), (_) => unawaited(flush()));
+    }
     if (state.enrolled) await appForeground();
   }
 
@@ -274,7 +269,15 @@ class InsightsController extends Notifier<InsightsState> {
       _sessionRecorded = true;
       await _noteLaunch(platform);
     }
-    _queue.recordActive(day: _day, version: platform.appVersion, macos: platform.macos, arch: platform.arch);
+    _queue.recordActive(
+      day: _day,
+      version: platform.appVersion,
+      macos: platform.macos,
+      arch: platform.arch,
+      hardwareArch: platform.hardwareArch,
+      processArch: platform.processArch,
+      translation: platform.translation,
+    );
     _queue.prune(_day);
     _syncState();
     await _persistQueue();
@@ -283,15 +286,25 @@ class InsightsController extends Notifier<InsightsState> {
 
   Future<void> _noteLaunch(InsightsPlatformFacts platform) async {
     // New app version started successfully: the only real "upgraded" signal.
+    var abnormalExit = false;
     try {
       final prefs = await SharedPreferences.getInstance();
       final previous = prefs.getString(lastRunVersionKey);
       if (previous != null && previous != platform.appVersion && _versionNewer(platform.appVersion, previous)) {
         _queue.recordUpdate(_day, platform.appVersion, InsightsUpdateStage.upgraded, platform.appVersion);
       }
+      // A still-open session marker from the previous process means it ended
+      // without going through the normal exit path — unless the native layer
+      // let a system logout / restart / shutdown through (it cannot wait for
+      // Dart's clean-exit callback).
+      final systemQuit = prefs.getBool(systemQuitKey) == true;
+      abnormalExit = prefs.getBool(sessionOpenKey) == true && !systemQuit;
+      if (systemQuit) await prefs.remove(systemQuitKey);
       await prefs.setString(lastRunVersionKey, platform.appVersion);
+      await prefs.setBool(sessionOpenKey, true);
     } catch (_) {}
     _queue.recordStabilityName(_day, platform.appVersion, 'session_start');
+    if (abnormalExit) _queue.recordStabilityName(_day, platform.appVersion, 'abnormal_exit');
   }
 
   static bool _versionNewer(String current, String previous) {
@@ -444,9 +457,18 @@ class InsightsController extends Notifier<InsightsState> {
     _record((queue, day, version) => queue.recordStability(day, version, category));
   }
 
-  void recordRuntimeAbnormalExit() {
-    if (!state.enrolled) return;
-    _record((queue, day, version) => queue.recordStabilityName(day, version, 'abnormal_exit'));
+  /// Normal app exit: clear the session marker so the next launch is not
+  /// counted as an abnormal exit, and record the clean exit once.
+  Future<void> recordCleanExit() async {
+    if (!ref.mounted) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(sessionOpenKey, false);
+    } catch (_) {}
+    if (!state.enrolled || _cleanExitRecorded) return;
+    _cleanExitRecorded = true;
+    _record((queue, day, version) => queue.recordStabilityName(day, version, 'clean_exit'));
+    await flush(force: true);
   }
 
   void _scheduleFlush() {

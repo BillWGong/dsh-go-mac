@@ -8,6 +8,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../desktop/platform.dart';
 import '../../l10n/l10n.dart';
 import '../../macos/window_chrome.dart';
 import '../../state/credential_recovery.dart';
@@ -56,7 +57,7 @@ class PrivacyPage extends ConsumerWidget {
           ),
         const UsageStatsSection(),
         const InsightsSection(),
-        if (!macDesktopUi)
+        if (!isDesktop && !macDesktopUi)
           SettingsSection(
             title: l10n.phoneLocalOcrTitle,
             footer: Text('${l10n.phoneLocalOcrDisclosure}\n\n${l10n.phoneLocalOcrDetails}'),

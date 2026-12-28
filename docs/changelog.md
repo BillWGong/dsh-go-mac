@@ -2,6 +2,86 @@
 
 每个版本先中文、后英文。发版时把对应版本的正文（不含版本标题）作为 Release 正文，见 `docs/release.md`。
 
+## 2.4.0 · 2026-12-28
+
+### 中文
+
+**DSH Go Mac v2.4.0 现已发布**
+
+**强烈建议所有用户更新至 v2.4.0。**
+
+本次更新对 DSH Go Mac 的性能与资源占用进行了大幅优化，显著缩减安装包体积，优化应用启动、引擎初始化与退出流程，并带来全新的桌面功能与多项体验改进。
+
+#### 性能与资源占用
+
+- **安装包体积缩减约 46%**：完整安装包（Full DMG）由 v2.1.1 的 350.9 MB 降至约 191 MB；解压后的 App 本体由 456.9 MB 降至约 249 MB。内置运行时改用 xz 压缩并裁剪 source map、类型声明、非 arm64 预编译等开发文件，同时按 Apple Silicon 单架构构建。
+- **更低的空闲资源占用**：桌宠浮窗改为图层换帧渲染，不再每帧重绘整张位图；在同一台 M1 8 GB Mac 上实测，空闲 App CPU 降至约 0.5%（3 次中位数），引擎空闲 CPU 为 0%。
+- **更快的启动与退出**：同一台机器实测，热启动到窗口出现约 0.9–1.3 秒，正常退出约 0.3–1.7 秒且不残留后台进程，引擎就绪（bridge 可用）约 4.6 秒。
+- **引擎升级**：内置运行时升级到 `macos-r9`（DSH `0.3.0-rc.2` + Node.js 24.22.3 + bridge 0.5.0）；旧版运行时在启动时自动升级，并保留 `home` 里的对话、插件与设置。
+
+#### 新功能
+
+- **蜂巢（Hive）桌面版**：多 Agent 房间与蜂巢拓扑图；宽窗口三栏（房间列表 / 当前房间 / 检查器），中等宽度双栏并可折叠检查器；支持房间搜索、未读提示、设备切换与成员、任务、动态查看，保留现有审批、远程设备与多 Agent 行为。
+- **Mission Control 与交付中心**：集中查看运行中、等待批准、等待输入、断线、失败、已完成与待验收任务；快速任务可填写交付条件（期望生成或更新的文件、需通过的构建或测试命令），任务结束后以真实文件与命令退出码核验，不信任模型自称完成。
+- **Agent Hub 与外部 Agent 后端**：同步上游 2.3.3 的 Agent Hub、ACP / 外部 Agent 后端、多主机与会话、模型渠道、插件与 MCP 等共享能力。
+- **公告中心**：设置 › 公告中心可浏览官方公告与历史公告，未读提示克制；重要公告以可关闭的弹窗提示一次，支持标为已读、关闭与不再提醒。公告是只读静态数据，不执行脚本、不收集设备信息，与 Insights 无关。
+- **2027 元旦彩蛋**：2027 年 1 月 1 日当天第一次正常打开应用时播放一次约 3 秒的元旦动画（2026 → 2027）；轻点任意处或按 Esc 可跳过，尊重「减弱动态效果」设置，登录项后台启动时不弹出。
+- **桌面细节**：文件与文件夹拖放、剪贴板图片/文件粘贴、登录时自动启动（macOS 13+，后台启动不弹窗）；Mac 操控（DSH Computer Use）与系统通知审批保持可用。
+
+#### 体验与修复
+
+- **macOS 原生窗口**：所有页面统一按 NSWindow 原生窗口按钮（红绿灯）的实际位置留出安全区，不再遮挡标题、返回按钮与侧栏；透明标题栏、窗口拖动与双击缩放保留，全屏与竖屏版式自动适配。
+- **更新系统**：使用内置 DMG 更新器，打开安装包前重新校验 SHA-256；保留自建更新源、GitHub Releases 与加速器回退。
+- **隐私**：DSH Insights 默认关闭——未在「设置 › 隐私与分享」中明确开启前不收集、不排队、不上报，也不生成安装标识；关闭、撤回与删除能力保留。
+- **修复**：修复蜂巢在 Mac 上退回手机布局、弹窗尺寸被全局上限压缩、macOS 回车发送偏好迁移、引擎退出清理等问题。
+
+#### 系统要求与安装
+
+- 需要 Apple Silicon（arm64）与 macOS 12+；Mac 操控（DSH Computer Use）需要 macOS 14+。
+- 构建为 ad-hoc 签名、未经 Apple 公证：首次打开被 Gatekeeper 拦截时右键「打开」，或执行 `xattr -dr com.apple.quarantine "/Applications/DSH Go Mac.app"`。
+- 安装包 SHA-256 见 Release 的 `SHA256SUMS` 与 `update.json`。本版本仅提供内置完整离线运行时的 Full DMG，不提供 Slim 安装包。
+
+本版本暂未开发 skydive 服务，请等待下一版本。
+
+### English
+
+**DSH Go Mac v2.4.0 is now available.**
+
+**We strongly recommend that all users update to v2.4.0.**
+
+This release brings major performance and resource usage improvements, a significantly smaller installer, optimized startup and shutdown, and a range of new desktop features and refinements.
+
+#### Performance and resource usage
+
+- **Installer about 46% smaller**: the full DMG drops from 350.9 MB in v2.1.1 to about 191 MB, and the unpacked app from 456.9 MB to about 249 MB. The bundled runtime now uses xz compression, ships arm64-only, and leaves out source maps, type declarations and other development files.
+- **Lower idle resource usage**: the desktop pet overlay swaps layer contents instead of redrawing the bitmap every frame; on the same M1 8 GB Mac, idle app CPU measured about 0.5% (median of 3 runs), with the engine at 0%.
+- **Faster startup and shutdown**: on the same machine, warm launch to the window takes about 0.9–1.3 s, a normal quit about 0.3–1.7 s with no leftover processes, and the engine bridge is ready in about 4.6 s.
+- **Engine upgrade**: the bundled runtime moves to `macos-r9` (DSH `0.3.0-rc.2` + Node.js 24.22.3 + bridge 0.5.0); an older runtime upgrades automatically on launch while keeping conversations, plugins and settings in `home`.
+
+#### New features
+
+- **Hive for the desktop**: multi-agent rooms with the hive map; three columns on wide windows (rooms / current room / inspector), two columns with a collapsible inspector on medium widths; room search, unread marks, device switching, and member, task and activity inspection; existing approvals, remote devices and multi-agent behaviour are preserved.
+- **Mission Control and Deliverables**: one view of running, waiting-for-approval, waiting-for-input, disconnected, failed, completed and ready-for-review tasks. Quick Task accepts optional delivery conditions (files to create or update, build or test commands) and verifies them through real files and command exit codes — never on the model's claim alone.
+- **Agent Hub and external agent backends**: upstream 2.3.3's Agent Hub, ACP / external agent backends, multi-host and sessions, model providers, plugins and MCP shared capabilities.
+- **Announcement Center**: Settings › Announcements lists official and past announcements with a restrained unread mark; important ones open a closable dialog once and can be marked read, closed or muted. The feed is read-only static data — no scripts, no device information, independent of Insights.
+- **2027 New Year moment**: on the first normal launch on 1 January 2027, a ~3 s greeting plays once (2026 → 2027); click anywhere or press Esc to skip, reduce-motion is respected, and login-item background launches stay quiet.
+- **Desktop details**: drag and drop of files and folders, clipboard image/file paste, and start at login (macOS 13+, quiet in the background); Mac Control (DSH Computer Use) and notification approvals remain available.
+
+#### Refinements and fixes
+
+- **Native macOS windows**: every page now uses the real NSWindow traffic-light geometry as its safe area, so titles, back buttons and sidebars are never covered; the transparent title bar, window dragging and double-click zoom stay, and full screen and phone layout adapt automatically.
+- **Updater**: the built-in DMG updater re-verifies SHA-256 before opening the disk image; the self-hosted feed, GitHub Releases and accelerators remain as fallbacks.
+- **Privacy**: DSH Insights is off by default — nothing is collected, queued or sent (and no install id exists) until it is explicitly turned on in Settings › Privacy & Sharing; turning it off, withdrawing and deleting remain available.
+- **Fixes**: Hive falling back to the phone layout on Mac, dialogs squeezed by the global width cap, migration of the Return-to-send preference on macOS, and engine cleanup on quit.
+
+#### Requirements and installation
+
+- Apple Silicon (arm64) and macOS 12+; Mac Control (DSH Computer Use) requires macOS 14+.
+- Builds are ad-hoc signed and not notarized by Apple: if Gatekeeper blocks the first open, right-click → Open, or run `xattr -dr com.apple.quarantine "/Applications/DSH Go Mac.app"`.
+- SHA-256 checksums are in `SHA256SUMS` and `update.json` on the release. Only the full offline-runtime DMG is published; there is no Slim installer.
+
+Skydive is not developed in this release; please wait for the next version.
+
 ## 2.1.1 · 2026-12-19
 
 ### 中文

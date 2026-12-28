@@ -52,9 +52,9 @@ DSH 引擎（bundled runtime）
 
 ## 打包与升级
 
-- 运行时锁文件 `runtime/locks/dsh-0.3.0-rc.1-macos/` 在 DSH 依赖之外加入
-  `@deepseek-ai/dsh-cua-macos@0.3.0-rc.1`，`npm ci` 时随运行时一起安装。
-- `runtime/build-runtime-macos.sh` 打包前校验 manifest 与 `macos-r8`；helper 的签名由
+- 运行时锁文件 `runtime/locks/dsh-0.3.0-rc.2-macos/` 在 DSH 依赖之外加入
+  `@deepseek-ai/dsh-cua-macos@0.3.0-rc.2`，`npm ci` 时随运行时一起安装。
+- `runtime/build-runtime-macos.sh` 打包前校验 manifest 与 `macos-r9`；helper 的签名由
   DeepSeek 官方提供，安装运行时后用 `xattr -dr com.apple.quarantine` 去掉隔离属性并
   `codesign --verify --strict` 校验。
 - 升级 DSH 时同步升级 cua-macos 版本，并在 macOS 14+ 实机上验证权限、授权提问和

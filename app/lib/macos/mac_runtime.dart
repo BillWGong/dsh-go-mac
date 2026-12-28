@@ -27,6 +27,7 @@ import '../insights/insights_models.dart';
 import '../runtime/background_protection.dart';
 import '../state/app_info.dart';
 import '../runtime/runtime_bridge.dart';
+import '../update/update_config.dart';
 import 'official_dsh.dart';
 import 'official_proxy.dart';
 
@@ -88,13 +89,17 @@ class MacRuntimeBridge implements RuntimeBridge {
 
   static const String _assetDir = 'assets/runtime-macos';
   static const String _manifestAsset = '$_assetDir/manifest.json';
-  static const String _archiveAsset = '$_assetDir/runtime-arm64.tar.gz';
+
+  /// 运行时归档在 App 里的 asset 路径；以 manifest 的 `archive` 为准（.tar.xz 或 .tar.gz）。
+  String _archiveAsset = '$_assetDir/runtime-arm64.tar.gz';
 
   static final RegExp _tokenLine = RegExp(r'^dsh web: (http://127\.0\.0\.1:[0-9]+/)\?token=([A-Za-z0-9_-]+)');
   static const int _healthyMs = 120000;
 
   final StreamController<RuntimeEvent> _events = StreamController<RuntimeEvent>.broadcast();
   final List<String> _logs = <String>[];
+  final List<RuntimeLogEntry> _logEntries = <RuntimeLogEntry>[];
+  int _logSeq = 0;
 
   Directory? _support;
   Map<String, Object?>? _manifest;
@@ -322,7 +327,11 @@ class MacRuntimeBridge implements RuntimeBridge {
     final safe = _safeLogLine(line);
     _logs.add(safe);
     if (_logs.length > _maxLogLines) _logs.removeRange(0, _logs.length - _maxLogLines);
-    _emit(RuntimeLogEvent(safe, stream));
+    // 与原生通道同一套增量日志协议：每条日志带递增 seq，快照与实时批次不丢不重。
+    final entry = RuntimeLogEntry(++_logSeq, safe, stream);
+    _logEntries.add(entry);
+    if (_logEntries.length > _maxLogLines) _logEntries.removeRange(0, _logEntries.length - _maxLogLines);
+    _emit(RuntimeLogsEvent(<RuntimeLogEntry>[entry]));
   }
 
   void _progress(String step, int done, int total) => _emit(RuntimeProgressEvent(step: step, done: done, total: total));
@@ -339,6 +348,7 @@ class MacRuntimeBridge implements RuntimeBridge {
       _bundledVersion = (override['runtimeVersion'] as String?) ?? 'macos';
       _dshVersion = override['dshVersion'] as String?;
       _nodeVersion = override['nodeVersion'] as String?;
+      _applyArchiveFromManifest(override);
       return _manifest;
     }
     try {
@@ -348,10 +358,18 @@ class MacRuntimeBridge implements RuntimeBridge {
       _bundledVersion = (_manifest?['runtimeVersion'] as String?) ?? 'macos';
       _dshVersion = _manifest?['dshVersion'] as String?;
       _nodeVersion = _manifest?['nodeVersion'] as String?;
+      if (_manifest case final manifest?) _applyArchiveFromManifest(manifest);
     } catch (_) {
       _manifest = null;
     }
     return _manifest;
+  }
+
+  void _applyArchiveFromManifest(Map<String, Object?> manifest) {
+    final archive = manifest['archive'];
+    if (archive is String && archive.startsWith('$_assetDir/') && !archive.contains('..')) {
+      _archiveAsset = archive;
+    }
   }
 
   Future<void> _loadInstalledState() async {
@@ -464,7 +482,7 @@ class MacRuntimeBridge implements RuntimeBridge {
         await unpack.create(recursive: true);
         final total = (manifest['uncompressedBytes'] as num?)?.toInt() ?? 0;
         _progress('extract', 0, total);
-        final tar = await Process.start('/usr/bin/tar', <String>['-xzf', archive.path, '-C', unpack.path]);
+        final tar = await Process.start('/usr/bin/tar', <String>['-xf', archive.path, '-C', unpack.path]);
         tar.stdout.transform(utf8.decoder).listen((s) => _log(s, 'stdout'));
         tar.stderr.transform(utf8.decoder).listen((s) => _log(s, 'stderr'));
         Timer? poll;
@@ -530,6 +548,7 @@ class MacRuntimeBridge implements RuntimeBridge {
         _dshVersion = manifest['dshVersion'] as String?;
         _nodeVersion = manifest['nodeVersion'] as String?;
         _phase = RuntimePhase.installed;
+        InsightsFeatureBus.report(InsightsFeature.engineInstallOk);
         _safeState = SafeModeState.off;
         _strikes = 0;
         await _saveState();
@@ -542,6 +561,11 @@ class MacRuntimeBridge implements RuntimeBridge {
         final keepError = await _restorePendingKeeps(support, runtimeDir, dropKept: dropKept);
         try {
           if (await backup.exists()) await backup.delete(recursive: true);
+        } catch (_) {}
+        // The archive copy and the emptied unpack tree are no longer needed once
+        // the new runtime is committed; keep the support dir clean.
+        try {
+          if (await staging.exists()) await staging.delete(recursive: true);
         } catch (_) {}
         if (keepError != null) {
           InsightsErrorBus.report(InsightsErrorCategory.storage);
@@ -606,16 +630,60 @@ class MacRuntimeBridge implements RuntimeBridge {
       _log('[dsh-go] using bundled runtime archive (${(data.lengthInBytes / 1048576).toStringAsFixed(1)} MiB)');
       return;
     } catch (_) {
-      // 没有内置包。
+      // 没有内置包：按 manifest 的地址下载（精简版 DMG / 按需安装）。
     }
-    final url = manifest['url'] as String?;
-    if (url == null || url.isEmpty) {
+    final candidates = _archiveDownloadUrls(manifest);
+    if (candidates.isEmpty) {
       throw StateError('no runtime archive bundled and no download url in manifest');
     }
-    _log('[dsh-go] downloading runtime from $url');
+    Object? lastError;
+    for (final candidate in candidates) {
+      try {
+        await _downloadArchive(candidate, target);
+        return;
+      } catch (error) {
+        lastError = error;
+        _log('[dsh-go] runtime download failed from ${candidate.url}: $error');
+      }
+    }
+    throw StateError('runtime download failed: $lastError');
+  }
+
+  /// 下载候选：manifest 里显式写的 `url`/`urls` 优先；没写时按当前版本从
+  /// GitHub Release 取归档，并复用更新源的镜像与加速器回退。
+  List<DownloadUrl> _archiveDownloadUrls(Map<String, Object?> manifest) {
+    final out = <DownloadUrl>[];
+    final seen = <Uri>{};
+    void add(DownloadUrl candidate) {
+      if (seen.add(candidate.url)) out.add(candidate);
+    }
+
+    final explicit = <String>[
+      if (manifest['url'] case final String url when url.isNotEmpty) url,
+      if (manifest['urls'] case final List<Object?> urls) ...urls.whereType<String>().where((url) => url.isNotEmpty),
+    ];
+    for (final raw in explicit) {
+      final uri = Uri.tryParse(raw);
+      if (uri != null) add(DownloadUrl(uri, mirrorId: null, label: uri.host));
+    }
+    if (explicit.isEmpty) {
+      final name = _archiveAsset.split('/').last;
+      final tag = 'v${AppInfo.version.split('+').first}';
+      for (final url in defaultUpdateSources().downloadUrls([githubReleaseAsset(tag, name)])) {
+        add(url);
+      }
+    }
+    return out;
+  }
+
+  Future<void> _downloadArchive(DownloadUrl source, File target) async {
+    _log('[dsh-go] downloading runtime from ${source.url}');
     final client = HttpClient();
     try {
-      final request = await client.getUrl(Uri.parse(url));
+      final request = await client.getUrl(source.url);
+      for (final entry in source.headers.entries) {
+        request.headers.set(entry.key, entry.value);
+      }
       final response = await request.close();
       if (response.statusCode != 200) throw StateError('HTTP ${response.statusCode}');
       final total = response.contentLength > 0 ? response.contentLength : 0;
@@ -710,6 +778,17 @@ class MacRuntimeBridge implements RuntimeBridge {
       if (_installedVersion == null) {
         _starting = false;
         throw PlatformException(code: 'not_installed', message: 'runtime is not installed');
+      }
+      // 随 App 带来的运行时比已装的新（如 macos-r8 → macos-r9）：先升级再启动。
+      // install() 会保留 home（对话、插件、设置），旧运行时留作备份，失败自动回滚。
+      final outdated = _bundledVersion != null && _installedVersion != _bundledVersion;
+      if (outdated) {
+        _starting = false;
+        if (!attempt.isCompleted) attempt.complete();
+        if (identical(_startAttempt, attempt)) _startAttempt = null;
+        _log('[dsh-go] upgrading runtime $_installedVersion -> $_bundledVersion');
+        await install();
+        return await start(env: env, phoneStorage: phoneStorage, mode: mode, visualReplies: visualReplies);
       }
       if (mode != null) _mode = mode;
       _phase = RuntimePhase.starting;
@@ -824,7 +903,8 @@ class MacRuntimeBridge implements RuntimeBridge {
       _process = null;
       _phase = RuntimePhase.error;
       _error = 'start failed: $error';
-      InsightsErrorBus.report(InsightsErrorCategory.runtime);
+      // 引擎失败只由 main.dart 的 phase 监听按 starting→error / running→error 上报一次
+      // （error_engine_start / error_engine_run），这里不再重复上报 error_runtime。
       _emit();
       rethrow;
     } finally {
@@ -920,6 +1000,7 @@ class MacRuntimeBridge implements RuntimeBridge {
         if (!current()) return;
         _healthyAt = DateTime.now();
         _phase = RuntimePhase.running;
+        InsightsFeatureBus.report(InsightsFeature.engineStartOk);
         _strikes = 0;
         if (_safeState == SafeModeState.probation) _safeState = SafeModeState.off;
         _emit();
@@ -984,7 +1065,7 @@ class MacRuntimeBridge implements RuntimeBridge {
     _failure = failure;
     _phase = RuntimePhase.error;
     _error = 'engine failed: ${summary ?? kind.name}';
-    InsightsErrorBus.report(InsightsErrorCategory.runtime);
+    // 同 _start：引擎失败由 phase 监听统一上报一次，避免 runtime + engineRun 双计。
     if (!safeMode && kind.counts) {
       _strikes += 1;
       if (_safeState == SafeModeState.probation) {
@@ -1263,6 +1344,14 @@ whenToUse: 用户在 DSH Go Mac 上遇到连接、引擎、手机连接或更新
   Future<List<String>> logs({int lines = 500}) async {
     if (_logs.length <= lines) return List<String>.of(_logs);
     return _logs.sublist(_logs.length - lines);
+  }
+
+  @override
+  Future<RuntimeLogSnapshot> logSnapshot({int lines = 300}) async {
+    final entries = _logEntries.length <= lines
+        ? List<RuntimeLogEntry>.of(_logEntries)
+        : _logEntries.sublist(_logEntries.length - lines);
+    return RuntimeLogSnapshot(entries, _logSeq);
   }
 
   // macOS 没有移动端那套后台保活 / 提醒权限 / 重开 App：给出明确的“不支持”，
@@ -1854,6 +1943,9 @@ whenToUse: 用户在 DSH Go Mac 上遇到连接、引擎、手机连接或更新
 
   @override
   Future<bool?> networkMetered() async => false;
+
+  @override
+  Future<void> setLocalWorkRunning(bool running) async {}
 }
 
 /// 存进 state 文件的安全模式状态名。
@@ -1963,7 +2055,28 @@ String macLaunchOverlay(String runtimeDir, {String? cuaHelper}) {
 - insert:
     - id: dsh-go-bridge
       name: $runtimeDir/bridge/lib/index.js
-$extra''';
+      config:
+        appExecHosts: true
+$extra${_bridgeSharedRows(runtimeDir)}''';
+}
+
+/// bridge bundle 的 cordis.patch.yml 里 `# --- shared rows ---` 之后的条目（伙伴预设等），
+/// 与上游 rtbuild.py 的 bridge_shared_rows() 一致：bridge 以路径加载时不走 profile 的
+/// bundle patch，只能由 overlay 带上。文件缺失（旧运行时/测试夹具）时返回空串。
+String _bridgeSharedRows(String runtimeDir) {
+  try {
+    final source = File('$runtimeDir/bridge/cordis.patch.yml');
+    if (!source.existsSync()) return '';
+    final text = source.readAsStringSync();
+    const marker = '    # --- shared rows ---\n';
+    final index = text.indexOf(marker);
+    if (index < 0) return '';
+    return text
+        .substring(index + marker.length)
+        .replaceAll('name: dsh-go-bridge/companion/full-context', 'name: $runtimeDir/bridge/lib/companion/full-context.js');
+  } catch (_) {
+    return '';
+  }
 }
 
 /// 安全模式 overlay：不加载插件管理。

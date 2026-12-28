@@ -2,6 +2,7 @@
 // key or token survives into any of them. Also the exporter (cache file,
 // Downloads, share sheet) with fake Android ends.
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -100,7 +101,7 @@ Map<String, String> _unzip(List<int> bytes) => {
 
 void main() {
   test('file name: ASCII, sortable, to the second', () {
-    expect(DiagnosticsBundle.fileName(_at), 'dsh-go-mac-diagnostics-20261024-153012.zip');
+    expect(DiagnosticsBundle.fileName(_at), 'dsh-go-diagnostics-20261024-153012.zip');
   });
 
   group('contents', () {
@@ -161,6 +162,38 @@ void main() {
       expect(crash.containsKey('mainProfile'), isFalse);
     });
 
+    for (final (name, input, expected) in [
+      ('short key in parentheses', 'Error: boom (apiKey=x)', 'Error: boom (apiKey=•••)'),
+      (
+        'secret includes an inner closing parenthesis',
+        'Error: boom (password=synthetic)tail)',
+        'Error: boom (password=•••)',
+      ),
+      (
+        'unwrapped secret includes a closing parenthesis',
+        'Error: boom password=synthetic)tail',
+        'Error: boom password=•••',
+      ),
+    ]) {
+      test('crash and logs: $name', () {
+        final snapshot = DiagnosticsSnapshot(
+          at: _at,
+          status: RuntimeStatus(
+            phase: RuntimePhase.error,
+            failure: RuntimeFailure(kind: FailureKind.startupFailed, at: _at, summary: input),
+          ),
+          settings: const AppSettings(loaded: true),
+          engineLog: [input],
+          failureLog: [input],
+        );
+        final exported = _unzip(DiagnosticsBundle.build(snapshot));
+        final crash = jsonDecode(exported['crash.json']!) as Map<String, Object?>;
+        expect((crash['latest']! as Map)['summary'], expected);
+        expect(exported['engine.log'], '$expected\n');
+        expect(exported['failure.log'], '$expected\n');
+      });
+    }
+
     test('logs: masked, colour stripped, ordinary lines intact', () {
       expect(
         files['engine.log'],
@@ -218,13 +251,13 @@ void main() {
     });
 
     test('build writes one bundle into the cache, replacing older ones', () async {
-      File('${cache.path}/diagnostics/dsh-go-mac-diagnostics-20261023-090000.zip')
+      File('${cache.path}/diagnostics/dsh-go-diagnostics-20261023-090000.zip')
         ..createSync(recursive: true)
         ..writeAsStringSync('old');
       final file = await exporter.build(onStep: steps.add);
-      expect(file.path, '${cache.path}/diagnostics/dsh-go-mac-diagnostics-20261024-153012.zip');
+      expect(file.path, '${cache.path}/diagnostics/dsh-go-diagnostics-20261024-153012.zip');
       expect(Directory('${cache.path}/diagnostics').listSync().map((e) => e.uri.pathSegments.last), [
-        'dsh-go-mac-diagnostics-20261024-153012.zip',
+        'dsh-go-diagnostics-20261024-153012.zip',
       ]);
       expect(_unzip(file.readAsBytesSync()).keys, contains('engine.log'));
       expect(steps, [DiagnosticsStep.collecting, DiagnosticsStep.packing]);
@@ -232,19 +265,89 @@ void main() {
 
     test('save hands the ZIP to Downloads and says where', () async {
       final where = await exporter.saveToDownloads(onStep: steps.add);
-      expect(where, 'Download/DSH-Go/dsh-go-mac-diagnostics-20261024-153012.zip');
-      expect(files.saved.single.name, 'dsh-go-mac-diagnostics-20261024-153012.zip');
+      expect(where, 'Download/DSH-Go/dsh-go-diagnostics-20261024-153012.zip');
+      expect(files.saved.single.name, 'dsh-go-diagnostics-20261024-153012.zip');
       expect(files.saved.single.mime, 'application/zip');
-      expect(diagnosticsSavedText(where), '已存到 下载/DSH-Go/dsh-go-mac-diagnostics-20261024-153012.zip');
+      expect(diagnosticsSavedText(where), '已存到 下载/DSH-Go/dsh-go-diagnostics-20261024-153012.zip');
       expect(steps.last, DiagnosticsStep.saving);
+    });
+
+    for (final seconds in [0, 1]) {
+      test('a later build preserves the ZIP awaiting native save (offset $seconds)', () async {
+        final held = _HeldFiles();
+        DiagnosticsExporter make(String line, DateTime at) => DiagnosticsExporter(
+          collect: (_) async => DiagnosticsSnapshot(
+            at: at,
+            status: _status(crashed: false),
+            settings: const AppSettings(loaded: true),
+            engineLog: [line],
+          ),
+          files: held,
+          cacheRoot: () async => cache,
+          clock: () => at,
+        );
+        final first = make('first export', _at).saveToDownloads();
+        // Own errors immediately, including a failure before the native boundary.
+        final outcome = first.then<Object>((value) => value, onError: (Object error) => error);
+        addTearDown(() async {
+          if (!held.release.isCompleted) held.release.complete();
+          await outcome;
+        });
+        await Future.any<Object>([held.entered.future, outcome]);
+        expect(held.entered.isCompleted, isTrue, reason: 'the first save must reach native IO');
+        try {
+          await make('second export', _at.add(Duration(seconds: seconds))).build();
+        } finally {
+          held.release.complete();
+        }
+        expect(await outcome, 'Download/DSH-Go/dsh-go-diagnostics-20261024-153012.zip');
+        expect(_unzip(held.bytes!)['engine.log']!.trim(), 'first export');
+      });
+    }
+
+    test('save removes only its operation directory after native completion', () async {
+      final built = await exporter.build();
+      final where = await exporter.saveToDownloads(onStep: steps.add);
+      expect(where, 'Download/DSH-Go/dsh-go-diagnostics-20261024-153012.zip');
+      final source = File(files.saved.single.path);
+      expect(source.existsSync(), isFalse);
+      expect(source.parent.existsSync(), isFalse);
+      expect(built.existsSync(), isTrue, reason: 'a separate build still owns its root ZIP');
+      expect(steps, [DiagnosticsStep.collecting, DiagnosticsStep.packing, DiagnosticsStep.saving]);
+    });
+
+    test('save cleans its operation on native failure and preserves the error', () async {
+      final failure = PlatformException(code: 'permission', message: 'denied');
+      final native = _FailingFiles(failure);
+      final failed = DiagnosticsExporter(
+        collect: (_) async => _snapshot(),
+        files: native,
+        cacheRoot: () async => cache,
+        clock: () => _at,
+      );
+      await expectLater(failed.saveToDownloads(), throwsA(same(failure)));
+      expect(native.source, isNotNull);
+      expect(native.source!.parent.existsSync(), isFalse);
+    });
+
+    test('save cleans an allocated operation when collection fails', () async {
+      final failure = StateError('collection failed');
+      final failed = DiagnosticsExporter(
+        collect: (_) async => throw failure,
+        files: files,
+        cacheRoot: () async => cache,
+      );
+      await expectLater(failed.saveToDownloads(), throwsA(same(failure)));
+      expect(files.saved, isEmpty);
+      expect(Directory('${cache.path}/diagnostics').listSync(), isEmpty);
     });
 
     test('share sends the ZIP to the share sheet', () async {
       expect(await exporter.share(onStep: steps.add), isTrue);
       final params = shared.single;
-      expect(params.files!.single.name, 'dsh-go-mac-diagnostics-20261024-153012.zip');
+      expect(params.files!.single.name, 'dsh-go-diagnostics-20261024-153012.zip');
       expect(params.files!.single.mimeType, 'application/zip');
-      expect(params.fileNameOverrides, ['dsh-go-mac-diagnostics-20261024-153012.zip']);
+      expect(params.fileNameOverrides, ['dsh-go-diagnostics-20261024-153012.zip']);
       expect(steps.last, DiagnosticsStep.sharing);
     });
 
@@ -264,5 +367,34 @@ class _Files extends FilesChannel {
     expect(File(hostPath).existsSync(), isTrue);
     saved.add((path: hostPath, name: name, mime: mime));
     return 'Download/DSH-Go/$name';
+  }
+}
+
+/// Models FilesPlugin opening its source on the worker after the channel call.
+class _HeldFiles extends FilesChannel {
+  final entered = Completer<String>();
+  final release = Completer<void>();
+  List<int>? bytes;
+
+  @override
+  Future<String> saveToDownloads(String hostPath, {required String name, required String mime}) async {
+    entered.complete(hostPath);
+    await release.future;
+    bytes = await File(hostPath).readAsBytes();
+    return 'Download/DSH-Go/$name';
+  }
+}
+
+class _FailingFiles extends FilesChannel {
+  _FailingFiles(this.failure);
+
+  final Object failure;
+  File? source;
+
+  @override
+  Future<String> saveToDownloads(String hostPath, {required String name, required String mime}) async {
+    source = File(hostPath);
+    expect(source!.existsSync(), isTrue);
+    throw failure;
   }
 }

@@ -85,10 +85,10 @@ class OnboardingScaffold extends StatelessWidget {
     final theme = Theme.of(context);
     final progress = OnboardingProgress.maybeOf(context);
     final capsule = showRuntime && (progress?.runtime ?? false) && MediaQuery.viewInsetsOf(context).bottom == 0;
-    // macOS：全尺寸内容下红黄绿窗口按钮浮在左上角，顶部留出标题栏高度并作为拖动区；
-    // 手机竖屏版式有系统标题栏，不需要额外留白。
+    // macOS：全尺寸内容下红黄绿窗口按钮浮在左上角，其留白已由 MacWindowInsets
+    // 写入 MediaQuery.padding.top（SafeArea 自动避让）；手机竖屏版式由系统标题栏占位。
     final macChrome = macDesktopUi && MacWindow.mode.value != MacWindowMode.phone;
-    final macInset = macChrome ? MacWindowChrome.titleBarHeight : 0.0;
+    const macInset = 0.0;
     Widget dragArea(Widget child) => macChrome
         ? GestureDetector(
             behavior: HitTestBehavior.translucent,

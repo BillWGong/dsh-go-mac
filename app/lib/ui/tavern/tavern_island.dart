@@ -21,6 +21,7 @@ import '../../tavern/tavern_islands.dart';
 import '../../tavern/tavern_page_perf.dart';
 import '../../tavern/tavern_provider.dart' show tavernPersonaSelectionProvider;
 import '../../tavern/tavern_settings.dart';
+import '../web/web_view_background.dart';
 import '../web/web_view_guard.dart';
 import '../web/web_view_page.dart' show RendererGone;
 import 'tavern_canvas_view.dart' show tavernLibrariesProvider, tavernWebViewTextZoom;
@@ -286,9 +287,35 @@ class _IslandPageState extends ConsumerState<_IslandPage> {
   /// What its toastr calls ask to show, as the app's own notice.
   final _toasts = TavernToasts();
 
+  AppLifecycleListener? _lifecycle;
+  bool _appHidden = false;
+  bool _routeVisible = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = AppLifecycleListener(
+      onHide: () {
+        _appHidden = true;
+        _syncPause();
+      },
+      onShow: () {
+        _appHidden = false;
+        _syncPause();
+      },
+    );
+  }
+
+  void _syncPause() {
+    final pause = !_routeVisible || _appHidden;
+    unawaited(pause ? _guard.pause() : _guard.resume());
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _routeVisible = TickerMode.valuesOf(context).enabled && (ModalRoute.isCurrentOf(context) ?? true);
+    _syncPause();
     _open();
   }
 
@@ -383,7 +410,7 @@ class _IslandPageState extends ConsumerState<_IslandPage> {
       await Future.wait(
         [
           controller.setJavaScriptMode(JavaScriptMode.unrestricted),
-          controller.setBackgroundColor(Colors.transparent),
+          controller.setBackdrop(Colors.transparent),
           controller.addJavaScriptChannel(
             'TavernIsland',
             onMessageReceived: (m) {
@@ -579,6 +606,7 @@ class _IslandPageState extends ConsumerState<_IslandPage> {
 
   @override
   void dispose() {
+    _lifecycle?.dispose();
     _IslandQueue.instance.leave(this);
     _guard.dispose();
     if (!_gone) WebViewGuard.release(_controller);

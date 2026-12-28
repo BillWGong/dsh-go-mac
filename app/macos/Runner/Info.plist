@@ -34,6 +34,8 @@
 	<string>public.app-category.developer-tools</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>DSHSkydiveEnabled</key>
+	<false/>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>DSH Go Mac 用麦克风做语音输入。</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

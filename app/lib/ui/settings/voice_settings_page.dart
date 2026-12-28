@@ -6,7 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../companion/companion_voice_source.dart';
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
-import '../../macos/macos_support.dart';
+import '../../macos/window_chrome.dart';
 import '../../speech/speech_audio.dart';
 import '../../speech/speech_settings.dart';
 import '../../state/android_features.dart';
@@ -206,17 +206,17 @@ class _VoiceSettingsPageState extends ConsumerState<VoiceSettingsPage> {
                   ),
           ],
         ),
-        if (!wordsForIos && !isMacDesktop && selected == VoiceMode.cloud) const _CloudAsrForm(),
+        if (!wordsForIos && !macDesktopUi && selected == VoiceMode.cloud) const _CloudAsrForm(),
         if (remote)
           RemoteSpeechSettings(key: ObjectKey(host?.client), host: host)
         // macOS speaks through SFSpeechRecognizer: no on-device model to fetch.
-        else if (!harmonyLocal && !wordsForIos && !isMacDesktop)
+        else if (!harmonyLocal && !wordsForIos && !macDesktopUi)
           SettingsSection(
             title: l10n.voiceModelSection,
             footer: Text(l10n.voiceModelFooter),
             children: const [VoiceModelCard()],
           ),
-        if (!wordsForIos && !isMacDesktop)
+        if (!wordsForIos && !macDesktopUi)
           SettingsSection(
             title: l10n.speechLiveSection,
             footer: Text(ohos ? l10n.speechLiveSystemFooter : l10n.speechLiveFooter),
@@ -651,6 +651,13 @@ class StreamingAsrModelCard extends ConsumerWidget {
     final l10n = context.l10n;
     final theme = Theme.of(context);
     final colors = DshColors.of(context);
+    // The download you watched finished: live captions are ready.
+    ref.listen(streamingAsrModelProvider.select((m) => m.status), (before, now) {
+      if (now == StreamingAsrModelStatus.ready &&
+          (before == StreamingAsrModelStatus.downloading || before == StreamingAsrModelStatus.verifying)) {
+        Feel.finished();
+      }
+    });
     final model = ref.watch(streamingAsrModelProvider);
     final controller = ref.read(streamingAsrModelProvider.notifier);
     final total = voiceModelMegabytes(model.totalBytes);

@@ -59,9 +59,8 @@ Future<void> _pump(
       overrides: [
         pluginInventoryProvider.overrideWith((ref) async => read != null ? await read() : _snapshot(inventory!)),
         activeHostProvider.overrideWith(() => FixedHost(host)),
-        localRuntimeProvider.overrideWith(
-          () => FakeRuntime(const LocalRuntimeState(loaded: true, logs: ['plugin load log line'])),
-        ),
+        localRuntimeLogsProvider.overrideWithBuild((ref, notifier) => const ['plugin load log line']),
+        localRuntimeProvider.overrideWith(() => FakeRuntime(const LocalRuntimeState(loaded: true))),
       ],
       child: MaterialApp(
         debugShowCheckedModeBanner: false,
@@ -260,7 +259,12 @@ void main() {
         expect(find.text(l10n.pluginsLoadNoRuntimeDetail), findsOneWidget);
         expect(tester.takeException(), isNull);
       });
+    }
+  }
 
+  for (final locale in const [AppLocale.zhCN, AppLocale.en]) {
+    for (final brightness in Brightness.values) {
+      final suffix = '${locale.languageCode}_${brightness.name}';
       testWidgets('golden load diagnostics ($suffix)', (tester) async {
         await _pump(tester, inventory: _inventory(), locale: locale, brightness: brightness);
         await expectLater(find.byType(MaterialApp), matchesGoldenFile('goldens/plugin_load_$suffix.png'));

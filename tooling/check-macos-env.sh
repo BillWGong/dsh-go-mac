@@ -32,8 +32,9 @@ else
 fi
 
 echo "== 运行时"
-if [[ -f "$ROOT/app/assets/runtime-macos/runtime-arm64.tar.gz" ]]; then
-  size=$(du -h "$ROOT/app/assets/runtime-macos/runtime-arm64.tar.gz" | cut -f1)
+runtime_archive="$(ls "$ROOT"/app/assets/runtime-macos/runtime-arm64.tar.* 2>/dev/null | head -1 || true)"
+if [[ -n "$runtime_archive" && -f "$ROOT/app/assets/runtime-macos/manifest.json" ]]; then
+  size=$(du -h "$runtime_archive" | cut -f1)
   pass "本机引擎运行时 $size"
 else
   fail "还没有运行时：bash runtime/build-runtime-macos.sh"

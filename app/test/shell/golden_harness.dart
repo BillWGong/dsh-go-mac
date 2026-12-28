@@ -61,6 +61,9 @@ class FakeSettings extends SettingsController {
   Future<void> setApiKey(String key) async => state = state.copyWith(apiKey: key);
 
   @override
+  Future<void> reloadCredentials() async {}
+
+  @override
   Future<void> setThemeMode(ThemeMode mode) async => state = state.copyWith(themeMode: mode);
 
   @override
@@ -71,7 +74,9 @@ class FakeSettings extends SettingsController {
 }
 
 class FakeOnboardingPrefs extends OnboardingPrefsController {
-  FakeOnboardingPrefs([this.initial = const OnboardingPrefs(loaded: true, welcomeSeen: true)]);
+  FakeOnboardingPrefs([
+    this.initial = const OnboardingPrefs(loaded: true, welcomeSeen: true, officialChannelsSeen: true),
+  ]);
 
   final OnboardingPrefs initial;
 
@@ -80,6 +85,9 @@ class FakeOnboardingPrefs extends OnboardingPrefsController {
 
   @override
   Future<void> markWelcomeSeen() async => state = state.copyWith(welcomeSeen: true);
+
+  @override
+  Future<void> markOfficialChannelsSeen() async => state = state.copyWith(officialChannelsSeen: true);
 
   @override
   Future<void> setKeySkipped(bool skipped) async => state = state.copyWith(keySkipped: skipped);
@@ -195,6 +203,7 @@ Widget goldenApp({
   required Brightness brightness,
   List<Override> overrides = const [],
   OnboardingPrefs? prefs,
+  bool animations = false,
 }) {
   return ProviderScope(
     overrides: [
@@ -214,7 +223,7 @@ Widget goldenApp({
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       // Freeze breathing / spinning loops on a still frame.
       builder: (context, child) => MediaQuery(
-        data: MediaQuery.of(context).copyWith(disableAnimations: true),
+        data: MediaQuery.of(context).copyWith(disableAnimations: !animations),
         // As the app's root does (lib/app.dart).
         child: MirroredSideInsets(child: child!),
       ),

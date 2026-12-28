@@ -278,8 +278,10 @@ test('analytics: DAU/WAU/MAU, versions, funnel, retention, stability, geo suppre
     }
     await post(h.base, '/api/insights/v1/batch', batch(installId(7), day), { 'cf-ipcountry': 'FR' });
 
-    // Install 1 was first seen yesterday and returned today (D1 retention).
-    const cohortDay = addDays(day, -1);
+    // Install 100 was first seen 2 days ago and returned yesterday: its D1 is
+    // settled because the observed UTC day has fully elapsed.
+    const cohortDay = addDays(day, -2);
+    const settledDay = addDays(day, -1);
     await post(
       h.base,
       '/api/insights/v1/batch',
@@ -287,19 +289,31 @@ test('analytics: DAU/WAU/MAU, versions, funnel, retention, stability, geo suppre
         events: [
           { key: `update:detected:2.1.0`, day: cohortDay, type: 'update_event', name: 'detected', version: '2.1.0' },
           { key: `update:clicked:2.1.0`, day: cohortDay, type: 'update_event', name: 'clicked', version: '2.1.0' },
-          { key: `update:upgraded:2.1.0`, day, type: 'update_event', name: 'upgraded', version: '2.1.0' },
-          { key: `stab:session`, day, type: 'stability', name: 'session_start', version: '2.1.0' },
-          { key: `stab:abnormal`, day, type: 'stability', name: 'abnormal_exit', version: '2.1.0' },
-          { key: `stab:err`, day, type: 'stability', name: 'error_network', version: '2.1.0', count: 2 },
+          { key: `stab:session`, day: cohortDay, type: 'stability', name: 'session_start', version: '2.1.0' },
         ],
       }),
     ).then((response) => assert.equal(response.status, 200, 'first batch for the cohort install'));
     const secondBatch = await post(
       h.base,
       '/api/insights/v1/batch',
-      batch(installId(100), day, { active: { day, version: '2.1.0', macos: '15', arch: 'arm64' } }),
+      batch(installId(100), settledDay, {
+        active: { day: settledDay, version: '2.1.0', macos: '15', arch: 'arm64' },
+        events: [
+          { key: `update:upgraded:2.1.0`, day: settledDay, type: 'update_event', name: 'upgraded', version: '2.1.0' },
+          { key: `stab:session`, day: settledDay, type: 'stability', name: 'session_start', version: '2.1.0' },
+          { key: `stab:abnormal`, day: settledDay, type: 'stability', name: 'abnormal_exit', version: '2.1.0' },
+          { key: `stab:err`, day: settledDay, type: 'stability', name: 'error_network', version: '2.1.0', count: 2 },
+        ],
+      }),
     );
     assert.equal(secondBatch.status, 200, 'second batch for the cohort install');
+    // Same key on a different day must not overwrite the earlier day.
+    const thirdBatch = await post(
+      h.base,
+      '/api/insights/v1/batch',
+      batch(installId(100), day, { active: { day, version: '2.1.0', macos: '15', arch: 'arm64' } }),
+    );
+    assert.equal(thirdBatch.status, 200, 'third batch for the cohort install');
 
     const cookie = await login(h.base);
     const response = await fetch(`${h.base}/api/dashboard/v1/analytics?days=30`, { headers: { cookie } });
@@ -326,11 +340,23 @@ test('analytics: DAU/WAU/MAU, versions, funnel, retention, stability, geo suppre
     assert.equal(funnel[0]!.upgraded, 1);
 
     const cohort = (body.retention as any[]).find((c) => c.cohortDay === cohortDay);
-    assert.equal(cohort.cohortSize, 7);
-    assert.equal(cohort.d1.retained, 7);
+    assert.equal(cohort.cohortSize, 1);
+    assert.equal(cohort.d1.pending, false);
+    assert.equal(cohort.d1.retained, 1);
     assert.equal(cohort.d1.rate, 1);
     assert.equal(cohort.d7.pending, true);
     assert.equal(cohort.d7.rate, null);
+
+    // Yesterday's cohort is still inside its D1 UTC day: it must not be settled early.
+    const openCohort = (body.retention as any[]).find((c) => c.cohortDay === settledDay);
+    assert.equal(openCohort.cohortSize, 6);
+    assert.equal(openCohort.d1.pending, true);
+    assert.equal(openCohort.d1.rate, null);
+
+    // Activation funnel and task metrics are exposed.
+    assert.ok(body.activation);
+    assert.equal(body.activation.firstSendInstalls, 0);
+    assert.equal(body.activation.taskSuccessRate, null);
 
     assert.equal(body.stability.errorCategories[0].category, 'network');
     assert.equal(body.stability.errorCategories[0].uses, 2);
