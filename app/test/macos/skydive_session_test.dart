@@ -189,13 +189,31 @@ void main() {
     expect(platform.log, contains('hideIsland'));
   });
 
-  test('start refuses without a display target and never touches capture', () async {
+  test('start refuses without a share target and never touches capture', () async {
     await session.start(target: null);
     expect(session.phase, SkydiveLivePhase.error);
-    expect(session.error, contains('显示器'));
-    await session.start(target: const MacCaptureTarget(kind: 'window', id: '42', title: 'Report', x: 0, y: 0, width: 800, height: 600));
-    expect(session.error, contains('窗口级共享暂未支持'));
+    expect(session.error, contains('显示器或窗口'));
     expect(platform.log, isEmpty);
+  });
+
+  test('a window target is accepted by the gate and needs a ChatGPT login first', () async {
+    await session.start(target: const MacCaptureTarget(kind: 'window', id: '42', title: 'Report', x: 0, y: 0, width: 800, height: 600));
+    expect(session.error, contains('请先使用 ChatGPT 登录'));
+  });
+
+  test('a vanished target stops the session instead of switching screens', () async {
+    await connect();
+    await session.stopIfTargetMissing(const <MacCaptureTarget>[
+      MacCaptureTarget(kind: 'display', id: '1', title: 'Display 1', x: 0, y: 0, width: 1680, height: 1050, scale: 2),
+    ]);
+    expect(session.phase, SkydiveLivePhase.connected);
+
+    await session.stopIfTargetMissing(const <MacCaptureTarget>[
+      MacCaptureTarget(kind: 'display', id: '2', title: 'Other', x: 0, y: 0, width: 1920, height: 1080, scale: 1),
+    ]);
+    expect(session.phase, SkydiveLivePhase.idle);
+    expect(session.status, contains('共享目标已消失'));
+    expect(platform.log, contains('hideIsland'));
   });
 
   test('start checks screen and microphone permissions before signing in', () async {

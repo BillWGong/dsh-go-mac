@@ -91,6 +91,19 @@ class SkydiveLiveSession extends ChangeNotifier {
   List<SkydiveLiveCaption> get captions => List.unmodifiable(_captions);
   bool get annotationsVisible => _annotationsVisible;
   int get annotationCount => _annotationCount;
+  MacCaptureTarget? get target => _target;
+
+  /// Stops the session when the shared target disappeared from a fresh listing
+  /// (window closed, display unplugged) — never switches to another screen.
+  Future<void> stopIfTargetMissing(Iterable<MacCaptureTarget> targets) async {
+    final current = _target;
+    if (current == null) return;
+    if (_phase != SkydiveLivePhase.connected && _phase != SkydiveLivePhase.connecting) return;
+    final stillThere = targets.any((t) => t.kind == current.kind && t.id == current.id);
+    if (!stillThere) {
+      await stop(notice: _t('The shared target is gone; sharing stopped.', '共享目标已消失，已停止共享。'));
+    }
+  }
 
   RTCPeerConnection? _pc;
   RTCDataChannel? _dc;
@@ -181,13 +194,7 @@ class SkydiveLiveSession extends ChangeNotifier {
     _error = null;
     if (target == null) {
       _phase = SkydiveLivePhase.error;
-      _error = '请先在第 2 步选择一个「显示器」，再开始实时会话。';
-      _safeNotify();
-      return;
-    }
-    if (target.kind != 'display') {
-      _phase = SkydiveLivePhase.error;
-      _error = '实时会话目前需要共享整个显示器：请在第 2 步选择「显示器」（窗口级共享暂未支持）。';
+      _error = '请先选择一个共享目标（显示器或窗口），再开始实时会话。';
       _safeNotify();
       return;
     }
@@ -227,6 +234,26 @@ class SkydiveLiveSession extends ChangeNotifier {
       _target = target;
       _status = '正在请求屏幕与麦克风…';
       _safeNotify();
+
+      // flutter_webrtc resolves `deviceId.exact` against its own desktop source
+      // list, which is only populated by getDesktopSources — refresh it first
+      // and make sure the chosen target is one it can actually capture.
+      final List<DesktopCapturerSource> sources;
+      try {
+        sources = await desktopCapturer
+            .getSources(types: const <SourceType>[SourceType.Screen, SourceType.Window])
+            .timeout(const Duration(seconds: 15));
+      } on TimeoutException {
+        throw const SkydiveAuthException('capture_sources_timeout', '枚举可采集画面超时，请刷新后重试。');
+      } on Object catch (e) {
+        throw SkydiveAuthException('capture_sources_failed', '枚举可采集画面失败：${_short(e)}');
+      }
+      if (!sources.any((s) => s.id == target.id)) {
+        throw SkydiveAuthException(
+          'target_unavailable',
+          '所选目标当前不可共享（${target.label}）：请刷新列表后重新选择。',
+        );
+      }
 
       final pc = await createPeerConnection(<String, dynamic>{
         'iceServers': <Map<String, dynamic>>[],

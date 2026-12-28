@@ -1,15 +1,20 @@
-// Skydive for Mac — settings/testing page and native host.
+// Skydive for Mac — desktop settings & live session page.
 //
-// Default off and opt-in per action: opening this page never captures a screen
-// or the microphone. A real live session (ChatGPT sign-in, display video,
-// microphone audio, captions, AI guidance overlay) starts only when the person
-// presses "Start live session" in step 4. The working macOS pieces are real:
-// permission flow, display/window selection, a single-frame ScreenCaptureKit
-// preview, a microphone level test, the native Live Island and the
-// click-through annotation overlay.
+// Default off and opt-in per action: opening this page only reads permission
+// state and (when screen recording is already granted) lists share targets.
+// Nothing captures the screen or the microphone until the person picks a target
+// and presses "Start Skydive".
+//
+// Layout: a native-style macOS sheet with a header (brand, Beta, account, close)
+// and two columns — permissions / share target / advanced diagnostics on the
+// left, preview + primary action (or the live session view) on the right.
+// Permission state is always re-queried after returning from System Settings
+// (app lifecycle + native activation events + bounded retries), never through a
+// nested busy lock.
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -17,6 +22,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../l10n/l10n.dart';
 import 'skydive_live_panel.dart';
 import 'skydive_mac.dart';
+import 'skydive_session.dart';
 
 String _t(String en, String zh) => AppLocale.isEnglish ? en : zh;
 
@@ -45,16 +51,19 @@ class _MacSkydiveHostState extends ConsumerState<MacSkydiveHost> {
     if (_open || !mounted) return;
     _open = true;
     try {
+      final size = MediaQuery.sizeOf(context);
+      final width = math.max(360.0, math.min(940.0, size.width - 72));
+      final height = math.max(420.0, math.min(680.0, size.height - 72));
       await showDialog<void>(
         context: context,
         barrierDismissible: true,
         builder: (_) => Dialog(
-          insetPadding: const EdgeInsets.all(28),
+          insetPadding: const EdgeInsets.all(24),
           backgroundColor: Colors.transparent,
           elevation: 0,
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 640, maxHeight: 660),
-            child: Material(borderRadius: BorderRadius.all(Radius.circular(18)), clipBehavior: Clip.antiAlias, child: MacSkydivePage()),
+            constraints: BoxConstraints(maxWidth: width, maxHeight: height),
+            child: const MacSkydivePage(),
           ),
         ),
       );
@@ -79,523 +88,1225 @@ class MacSkydivePage extends ConsumerStatefulWidget {
   ConsumerState<MacSkydivePage> createState() => _MacSkydivePageState();
 }
 
-class _MacSkydivePageState extends ConsumerState<MacSkydivePage> {
+class _MacSkydivePageState extends ConsumerState<MacSkydivePage> with WidgetsBindingObserver {
+  late final MacSkydivePlatform _platform;
+  late final SkydiveLiveSession _session;
+
   MacSkydiveStatus? _status;
+  MacScreenProbe? _probe;
   List<MacCaptureTarget> _displays = const [];
   List<MacCaptureTarget> _windows = const [];
+  bool _targetsLoaded = false;
+  bool _loadingTargets = false;
+  String? _targetsError;
+  String? _targetsErrorDiag;
   MacCaptureTarget? _target;
+  String? _previewKey;
   MacCaptureSnapshot? _snapshot;
+  bool _previewLoading = false;
+  String? _previewError;
+
+  bool _checkingStatus = false;
+  bool _requestingScreen = false;
+  bool _requestingMic = false;
+  bool _restarting = false;
+  bool _requestedScreenOnce = false;
+  bool _waitingForSettings = false;
+  bool _showWindows = false;
+  bool _showAdvanced = false;
+  bool _islandShown = false;
+  bool _measuringMic = false;
   double? _micLevel;
   bool _micMeasured = false;
-  bool _islandVisible = false;
-  bool _paused = false;
-  bool _showWindows = false;
-  bool _busy = false;
+
+  int _statusSeq = 0;
+  Future<void>? _statusInFlight;
+  int _targetsSeq = 0;
+  int _previewSeq = 0;
+  int _retryStep = 0;
+  Timer? _retryTimer;
+  StreamSubscription<Map<Object?, Object?>>? _eventsSub;
+
   String? _notice;
   String? _error;
-  StreamSubscription<Map<Object?, Object?>>? _events;
-  final GlobalKey<SkydiveLivePanelState> _liveKey = GlobalKey<SkydiveLivePanelState>();
-
-  late MacSkydivePlatform _platformInstance;
-
-  MacSkydivePlatform get _platform => _platformInstance;
 
   @override
   void initState() {
     super.initState();
-    _platformInstance = ref.read(macSkydivePlatformProvider);
+    WidgetsBinding.instance.addObserver(this);
+    _platform = ref.read(macSkydivePlatformProvider);
+    _session = SkydiveLiveSession(platform: _platform)..addListener(_onSessionChanged);
+    unawaited(_session.init());
+    _eventsSub = _platform.events.listen(_onPlatformEvent, onError: (Object _) {});
     unawaited(_refreshStatus());
-    _events = _platform.events.listen(_onEvent);
   }
 
   @override
   void dispose() {
-    unawaited(_events?.cancel());
-    // Closing the page releases the preview frame and any drawings immediately;
-    // a visible Live Island stays as the always-available stop control.
+    WidgetsBinding.instance.removeObserver(this);
+    _retryTimer?.cancel();
+    unawaited(_eventsSub?.cancel());
+    _session.removeListener(_onSessionChanged);
+    _session.dispose();
+    final snap = _snapshot;
+    if (snap != null) unawaited(_platform.deleteSnapshot(snap.path).catchError((_) {}));
     unawaited(_platform.clearAnnotations().catchError((_) {}));
-    final snapshot = _snapshot;
-    if (snapshot != null) unawaited(_platform.deleteSnapshot(snapshot.path).catchError((_) {}));
     super.dispose();
   }
 
-  void _onEvent(Map<Object?, Object?> event) {
+  void _onSessionChanged() {
+    if (!mounted) return;
+    setState(() {});
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _onReturnedToApp();
+  }
+
+  void _onPlatformEvent(Map<Object?, Object?> event) {
     final type = event['type'];
-    if (type == 'pause') {
-      setState(() => _paused = !_paused);
-      unawaited(_syncIsland());
-    } else if (type == 'stop') {
-      unawaited(_stopEverything(_t('Stopped from the floating controls', '已从悬浮控制条停止')));
-    } else if (type == 'annotationDismissed') {
-      if (mounted) setState(() => _notice = _t('Guidance overlay dismissed', '标注层已自动消失'));
-    }
-  }
-
-  Future<void> _run(Future<void> Function() action) async {
-    if (_busy) return;
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      await action();
-    } on MacSkydiveException catch (e) {
-      if (mounted) {
-        setState(() => _error = e.serviceUnavailable
-            ? _t(
-                'Realtime media is not wired into this macOS build yet, so no session was started (ChatGPT sign-in and the service handshake were verified separately).',
-                '当前 macOS 构建尚未接入 Skydive 实时媒体管线，未启动会话（ChatGPT 登录与服务握手已单独验证可用）。',
-              )
-            : _t('${e.message} (${e.code})', '操作失败：${e.message}（${e.code}）'));
+    if (type == 'appActive') {
+      _onReturnedToApp();
+    } else if (type == 'screensChanged') {
+      if ((_status?.screen == MacSkydivePermission.granted || _targetsLoaded) && !_loadingTargets) {
+        unawaited(_refreshTargets(silent: true));
       }
-    } catch (e) {
-      if (mounted) setState(() => _error = '${e.runtimeType}');
-    } finally {
-      if (mounted) setState(() => _busy = false);
+    } else if (type == 'annotationDismissed') {
+      if (mounted) setState(() {});
     }
   }
 
-  Future<void> _refreshStatus() async {
-    await _run(() async {
-      final status = await _platform.status();
-      if (mounted) setState(() => _status = status);
+  /// Called whenever the app becomes active again (returning from System
+  /// Settings): re-check permissions and, while a grant is pending, retry a
+  /// few times with a bounded backoff — never an endless poll.
+  void _onReturnedToApp() {
+    if (!mounted) return;
+    unawaited(_refreshStatus());
+    if (_waitingForSettings) _scheduleRetries();
+  }
+
+  void _scheduleRetries() {
+    _retryTimer?.cancel();
+    _retryStep = 0;
+    const delays = <int>[400, 1200, 2600];
+    void next() {
+      if (!mounted || !_waitingForSettings) return;
+      if (_retryStep >= delays.length) {
+        _waitingForSettings = false;
+        return;
+      }
+      final delay = delays[_retryStep++];
+      _retryTimer = Timer(Duration(milliseconds: delay), () {
+        if (!mounted) return;
+        unawaited(_refreshStatus());
+        next();
+      });
+    }
+
+    next();
+  }
+
+  /// Coalesced, race-safe status refresh. Never blocked by other UI actions.
+  Future<void> _refreshStatus() {
+    final inFlight = _statusInFlight;
+    if (inFlight != null) return inFlight;
+    final task = _doRefreshStatus();
+    _statusInFlight = task;
+    return task.whenComplete(() {
+      if (identical(_statusInFlight, task)) _statusInFlight = null;
     });
+  }
+
+  Future<void> _doRefreshStatus() async {
+    final seq = ++_statusSeq;
+    if (mounted) setState(() => _checkingStatus = true);
+    try {
+      final status = await _platform.status();
+      if (!mounted || seq != _statusSeq) return;
+      final wasGranted = _status?.screen == MacSkydivePermission.granted;
+      final nowGranted = status.screen == MacSkydivePermission.granted;
+      setState(() => _status = status);
+      if (nowGranted) {
+        _waitingForSettings = false;
+        if (!wasGranted || !_targetsLoaded) unawaited(_refreshTargets(silent: true));
+      }
+    } on MacSkydiveException catch (e) {
+      if (!mounted) return;
+      setState(() => _error = '${e.message} (${e.diagnostic})');
+    } on Object catch (e) {
+      if (!mounted) return;
+      setState(() => _error = '${e.runtimeType}');
+    } finally {
+      if (mounted && seq == _statusSeq) setState(() => _checkingStatus = false);
+    }
   }
 
   Future<void> _requestScreen() async {
-    await _run(() async {
-      final granted = await _platform.requestScreenPermission();
-      await _refreshStatus();
-      if (mounted) {
-        setState(() {
-          if (!granted) {
-            _error = _t(
-              'Screen recording was not granted. Allow DSH Go in System Settings → Privacy & Security → Screen Recording, then try again.',
-              '屏幕录制权限未授予。请在 系统设置 → 隐私与安全性 → 屏幕录制 中允许 DSH Go 后重试。',
-            );
-          }
-        });
-      }
+    if (_requestingScreen) return;
+    setState(() {
+      _requestingScreen = true;
+      _error = null;
+      _notice = null;
+      _requestedScreenOnce = true;
     });
+    try {
+      final req = await _platform.requestScreenCapture();
+      if (!mounted) return;
+      if (req.granted) {
+        _waitingForSettings = false;
+        await _refreshStatus();
+        if (_status?.screen == MacSkydivePermission.granted) {
+          unawaited(_refreshTargets(silent: true));
+        }
+      } else {
+        _waitingForSettings = true;
+        setState(() {
+          _notice = req.promptLikelyShown
+              ? _t(
+                  'Follow the system prompt: open System Settings, switch DSH Go Mac on under Screen Recording, then come back — this page refreshes by itself.',
+                  '请按系统提示操作：在「录屏与系统录音」中打开 DSH Go Mac，然后回到本窗口，状态会自动刷新。',
+                )
+              : _t(
+                  'macOS did not show a new prompt. If DSH Go Mac is already on in System Settings but this page still says denied, the old grant belongs to a different build: remove the old entry there (select it, press −), then press Allow again.',
+                  '系统没有弹出新的授权提示。如果系统设置里已打开 DSH Go Mac 但仍显示未授权，说明那条记录属于旧构建：请在列表中选中它按「−」移除，再点「授权」。',
+                );
+        });
+        unawaited(_refreshStatus());
+        _scheduleRetries();
+      }
+    } on MacSkydiveException catch (e) {
+      if (mounted) setState(() => _error = '${e.message} (${e.diagnostic})');
+    } on Object catch (e) {
+      if (mounted) setState(() => _error = '${e.runtimeType}');
+    } finally {
+      if (mounted) setState(() => _requestingScreen = false);
+    }
+  }
+
+  /// Resets only this app's own stale screen-recording record (tccutil for
+  /// io.github.billwgong.dshgomac) and asks macOS again. Explicit user action.
+  Future<void> _resetScreenRecordAndRequest() async {
+    if (_requestingScreen) return;
+    setState(() => _requestingScreen = true);
+    try {
+      await Process.run('tccutil', const <String>['reset', 'ScreenCapture', 'io.github.billwgong.dshgomac']);
+    } on Object {
+      // tccutil is best-effort; the normal request below still runs.
+    }
+    if (mounted) setState(() => _requestingScreen = false);
+    await _requestScreen();
+  }
+
+  Future<void> _requestMic() async {
+    if (_requestingMic) return;
+    setState(() {
+      _requestingMic = true;
+      _error = null;
+    });
+    try {
+      final granted = await _platform.requestMicrophonePermission();
+      await _refreshStatus();
+      if (!granted && mounted) {
+        setState(
+          () => _notice = _t(
+            'Microphone access was not granted. Enable DSH Go Mac in System Settings → Privacy & Security → Microphone.',
+            '未获得麦克风权限。请在 系统设置 → 隐私与安全性 → 麦克风 中允许 DSH Go Mac。',
+          ),
+        );
+      }
+    } on MacSkydiveException catch (e) {
+      if (mounted) setState(() => _error = '${e.message} (${e.diagnostic})');
+    } on Object catch (e) {
+      if (mounted) setState(() => _error = '${e.runtimeType}');
+    } finally {
+      if (mounted) setState(() => _requestingMic = false);
+    }
   }
 
   Future<void> _openScreenSettings() async {
     try {
-      await Process.run('open', ['x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture']);
+      await Process.run('open', const <String>['x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture']);
     } catch (_) {}
   }
 
-  Future<void> _requestMic() async {
-    await _run(() async {
-      await _platform.requestMicrophonePermission();
-      await _refreshStatus();
-    });
-  }
-
-  Future<void> _loadTargets() async {
-    await _run(() async {
-      final targets = await _platform.listCaptureTargets();
-      if (!mounted) return;
-      setState(() {
-        _displays = targets.displays;
-        _windows = targets.windows;
-        _notice = _t(
-          '${targets.displays.length} display(s), ${targets.windows.length} window(s). Nothing is shared until you pick one.',
-          '找到 ${targets.displays.length} 个显示器、${targets.windows.length} 个窗口。选择前不会共享任何内容。',
-        );
-      });
-    });
-  }
-
-  Future<void> _capturePreview() async {
-    final target = _target;
-    if (target == null) return;
-    await _run(() async {
-      final old = _snapshot;
-      if (old != null) unawaited(_platform.deleteSnapshot(old.path).catchError((_) {}));
-      final snapshot = await _platform.captureSnapshot(target);
-      if (!mounted) return;
-      setState(() {
-        _snapshot = snapshot;
-        _notice = _t('Single frame captured locally; nothing was uploaded.', '已在本地截取单帧，未上传任何内容。');
-      });
-    });
-  }
-
-  Future<void> _closePreview() async {
-    final snapshot = _snapshot;
-    if (mounted) setState(() => _snapshot = null);
-    if (snapshot != null) {
-      await _platform.deleteSnapshot(snapshot.path).catchError((_) {});
+  Future<void> _restartApp() async {
+    if (_restarting) return;
+    setState(() => _restarting = true);
+    try {
+      await _platform.relaunchApp();
+    } on MacSkydiveException catch (e) {
+      if (mounted) {
+        setState(() {
+          _restarting = false;
+          _error = '${e.message} (${e.diagnostic})';
+        });
+      }
+    } on Object {
+      if (mounted) setState(() => _restarting = false);
     }
   }
 
+  Future<void> _refreshTargets({bool silent = false}) async {
+    if (_loadingTargets) return;
+    final seq = ++_targetsSeq;
+    if (mounted) {
+      setState(() {
+        _loadingTargets = true;
+        if (!silent) {
+          _targetsError = null;
+          _targetsErrorDiag = null;
+        }
+      });
+    }
+    try {
+      // Always re-check the real permission first so the button never stays dead.
+      await _refreshStatus();
+      var status = _status;
+      if (status == null || status.screen != MacSkydivePermission.granted) {
+        final probe = await _platform.probeScreenCapture();
+        if (!mounted || seq != _targetsSeq) return;
+        _probe = probe;
+        if (!probe.ok) {
+          final denied = (probe.errorDomain == 'SCStreamErrorDomain' && probe.errorCode == -3801);
+          setState(() {
+            _targetsError = denied
+                ? _t('Screen recording permission is required to list displays and windows.', '需要屏幕录制权限才能列出显示器与窗口。')
+                : _t('ScreenCaptureKit could not list content: ${probe.errorMessage}', 'ScreenCaptureKit 无法枚举画面：${probe.errorMessage}');
+            _targetsErrorDiag = '${probe.errorDomain} ${probe.errorCode} · preflight=${probe.preflight}';
+          });
+          return;
+        }
+      }
+      final targets = await _platform.listCaptureTargets();
+      if (!mounted || seq != _targetsSeq) return;
+      _applyTargets(targets);
+      if (!silent && mounted) {
+        setState(
+          () => _notice = _t(
+            'Found ${targets.displays.length} display(s) and ${targets.windows.length} window(s).',
+            '找到 ${targets.displays.length} 个显示器、${targets.windows.length} 个窗口。',
+          ),
+        );
+      }
+    } on MacSkydiveException catch (e) {
+      if (!mounted || seq != _targetsSeq) return;
+      setState(() {
+        _targetsError = e.code == 'screen_permission_required'
+            ? _t('Screen recording permission is required to list displays and windows.', '需要屏幕录制权限才能列出显示器与窗口。')
+            : _t('Could not list displays and windows: ${e.message}', '刷新显示器与窗口失败：${e.message}');
+        _targetsErrorDiag = e.diagnostic;
+      });
+    } on Object catch (e) {
+      if (!mounted || seq != _targetsSeq) return;
+      setState(() {
+        _targetsError = _t('Could not list displays and windows: ${e.runtimeType}', '刷新显示器与窗口失败：${e.runtimeType}');
+        _targetsErrorDiag = '${e.runtimeType}';
+      });
+    } finally {
+      if (mounted && seq == _targetsSeq) setState(() => _loadingTargets = false);
+    }
+  }
+
+  void _applyTargets(MacCaptureTargets targets) {
+    final all = <MacCaptureTarget>[...targets.displays, ...targets.windows];
+    final current = _target;
+    MacCaptureTarget? next = current;
+    var lost = false;
+    if (current != null && !all.any((t) => t.kind == current.kind && t.id == current.id)) {
+      next = null;
+      lost = true;
+    }
+    final oldSnapshot = lost ? _snapshot : null;
+    setState(() {
+      _displays = targets.displays;
+      _windows = targets.windows;
+      _targetsLoaded = true;
+      _targetsError = null;
+      _targetsErrorDiag = null;
+      _target = next;
+      if (lost) {
+        _snapshot = null;
+        _previewKey = null;
+        _previewError = null;
+        _notice = _t('The previously selected target is gone; selection cleared.', '之前选择的目标已不存在，已清除选择。');
+      }
+    });
+    if (oldSnapshot != null) unawaited(_platform.deleteSnapshot(oldSnapshot.path).catchError((_) {}));
+    if (lost) unawaited(_session.stopIfTargetMissing(all));
+    if (next != null) {
+      final key = '${next.kind}:${next.id}';
+      if (_previewKey != key || _snapshot == null) unawaited(_capturePreview(next));
+    }
+  }
+
+  Future<void> _selectTarget(MacCaptureTarget target) async {
+    if (_target?.kind == target.kind && _target?.id == target.id) return;
+    final old = _snapshot;
+    setState(() {
+      _target = target;
+      _snapshot = null;
+      _previewKey = null;
+      _previewError = null;
+      _notice = null;
+    });
+    if (old != null) unawaited(_platform.deleteSnapshot(old.path).catchError((_) {}));
+    await _capturePreview(target);
+  }
+
+  Future<void> _capturePreview(MacCaptureTarget target) async {
+    final seq = ++_previewSeq;
+    if (mounted) {
+      setState(() {
+        _previewLoading = true;
+        _previewError = null;
+      });
+    }
+    try {
+      final snap = await _platform.captureSnapshot(target);
+      if (!mounted || seq != _previewSeq) {
+        unawaited(_platform.deleteSnapshot(snap.path).catchError((_) {}));
+        return;
+      }
+      final old = _snapshot;
+      setState(() {
+        _snapshot = snap;
+        _previewKey = '${target.kind}:${target.id}';
+        _previewLoading = false;
+      });
+      if (old != null) unawaited(_platform.deleteSnapshot(old.path).catchError((_) {}));
+    } on MacSkydiveException catch (e) {
+      if (!mounted || seq != _previewSeq) return;
+      setState(() {
+        _previewLoading = false;
+        _previewError = e.code == 'screen_permission_required'
+            ? _t('Screen recording permission is required for the preview.', '预览需要屏幕录制权限。')
+            : '${e.message} (${e.diagnostic})';
+      });
+    } on Object catch (e) {
+      if (!mounted || seq != _previewSeq) return;
+      setState(() {
+        _previewLoading = false;
+        _previewError = '${e.runtimeType}';
+      });
+    }
+  }
+
+  Future<void> _startSession() async {
+    final s = _session;
+    if (s.phase == SkydiveLivePhase.connecting || s.phase == SkydiveLivePhase.connected) return;
+    if (!s.signedIn) {
+      await s.signIn();
+      return;
+    }
+    if (_status?.screen != MacSkydivePermission.granted) {
+      await _requestScreen();
+      return;
+    }
+    if (_status?.microphone == MacSkydivePermission.denied) {
+      await _requestMic();
+    }
+    final target = _target;
+    if (target == null) {
+      setState(() => _notice = _t('Pick a display or window to share first.', '请先选择一个要共享的显示器或窗口。'));
+      return;
+    }
+    setState(() {
+      _notice = null;
+      _error = null;
+    });
+    await s.start(target: target);
+  }
+
   Future<void> _measureMic() async {
-    await _run(() async {
+    if (_measuringMic) return;
+    setState(() {
+      _measuringMic = true;
+      _error = null;
+    });
+    try {
       final level = await _platform.measureMicLevel();
       if (!mounted) return;
       setState(() {
         _micMeasured = level != null;
         _micLevel = level;
-        _notice = level == null
-            ? _t('The microphone produced no input.', '麦克风没有输入信号。')
-            : _t('Measured for a moment and released the microphone immediately.', '已短暂测量并立即释放麦克风。');
       });
-    });
-  }
-
-  Future<void> _syncIsland() async {
-    if (!_islandVisible) return;
-    final target = _target;
-    await _platform.showIsland(
-      status: _paused ? _t('Paused', '已暂停') : _t('Local preview only', '仅本地预览'),
-      scope: target == null ? _t('No screen shared', '未选择画面') : target.label,
-      microphone: _status?.microphone == MacSkydivePermission.granted ? _t('Mic ready', '麦克风可用') : _t('Mic off', '麦克风关'),
-      paused: _paused,
-    );
+    } on MacSkydiveException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _micMeasured = false;
+        _micLevel = null;
+        _error = e.code == 'microphone_permission_required'
+            ? _t('Microphone permission is required to test the level.', '测试麦克风电平需要麦克风权限。')
+            : '${e.message} (${e.diagnostic})';
+      });
+    } on Object catch (e) {
+      if (!mounted) return;
+      setState(() => _error = '${e.runtimeType}');
+    } finally {
+      if (mounted) setState(() => _measuringMic = false);
+    }
   }
 
   Future<void> _toggleIsland() async {
-    await _run(() async {
-      if (_islandVisible) {
+    try {
+      if (_islandShown) {
         await _platform.hideIsland();
-        if (mounted) setState(() => _islandVisible = false);
+        if (mounted) setState(() => _islandShown = false);
       } else {
-        if (mounted) setState(() => _islandVisible = true);
-        await _syncIsland();
+        await _platform.showIsland(
+          status: _t('Standby', '待命'),
+          scope: _target?.label ?? _t('No screen shared', '未共享画面'),
+          microphone: _status?.microphone == MacSkydivePermission.granted ? _t('Mic ready', '麦克风可用') : _t('Mic off', '麦克风关'),
+          paused: false,
+        );
+        if (mounted) setState(() => _islandShown = true);
       }
-    });
+    } on MacSkydiveException catch (e) {
+      if (mounted) setState(() => _error = '${e.message} (${e.diagnostic})');
+    }
   }
 
-  Future<void> _showAnnotation() async {
+  Future<void> _showTestAnnotation() async {
     final target = _target;
     if (target == null) return;
-    await _run(() async {
+    try {
       await _platform.showAnnotation(
         target: target,
-        paused: _paused,
         items: const [
           MacAnnotationItem.rect(x: 0.18, y: 0.24, w: 0.32, h: 0.22),
           MacAnnotationItem.arrow(x: 0.60, y: 0.36, w: 0.68, h: 0.52),
-          MacAnnotationItem.text(x: 0.22, y: 0.52, text: 'Skydive guidance'),
+          MacAnnotationItem.text(x: 0.22, y: 0.52, text: 'Skydive'),
         ],
       );
-      if (mounted) {
-        setState(() => _notice = _t(
-          'Guidance layer is click-through and excluded from capture (no visual recursion).',
-          '标注层可穿透、不阻塞操作，并且不会被再次采集（无画面递归）。',
-        ));
-      }
-    });
+    } on MacSkydiveException catch (e) {
+      if (mounted) setState(() => _error = '${e.message} (${e.diagnostic})');
+    }
   }
 
   Future<void> _clearAnnotation() async {
-    await _run(() async => _platform.clearAnnotations());
+    await _platform.clearAnnotations().catchError((_) {});
   }
 
-  Future<void> _stopEverything([String? reason]) async {
-    await _liveKey.currentState?.stop();
-    await _closePreview();
-    await _platform.clearAnnotations().catchError((_) {});
-    if (_islandVisible) {
+  Future<void> _stopAll() async {
+    await _session.stop(notice: _t('Stopped; screen, microphone and overlays were released.', '已停止，屏幕、麦克风与标注层均已释放。'));
+    await _clearAnnotation();
+    if (_islandShown) {
       await _platform.hideIsland().catchError((_) {});
+      if (mounted) setState(() => _islandShown = false);
     }
-    await _platform.stopSession().catchError((_) {});
-    if (!mounted) return;
-    setState(() {
-      _islandVisible = false;
-      _paused = false;
-      _micLevel = null;
-      _micMeasured = false;
-      _notice = reason ?? _t('Stopped; all local captures and overlays were released.', '已停止，并释放全部本地采集与标注层。');
-    });
   }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final status = _status;
-    final screenGranted = status?.screen == MacSkydivePermission.granted;
-    final micGranted = status?.microphone == MacSkydivePermission.granted;
+    final live = _session.phase == SkydiveLivePhase.connected || _session.phase == SkydiveLivePhase.connecting;
+    return Material(
+      color: scheme.surface,
+      borderRadius: BorderRadius.circular(18),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        children: [
+          _header(theme, scheme, live),
+          Divider(height: 1, color: scheme.outlineVariant.withValues(alpha: 0.6)),
+          Expanded(
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final wide = constraints.maxWidth >= 700;
+                if (!wide) {
+                  return SingleChildScrollView(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _leftColumn(theme, scheme, live),
+                        const SizedBox(height: 16),
+                        live ? SkydiveLivePanel(session: _session) : _rightSetup(theme, scheme),
+                      ],
+                    ),
+                  );
+                }
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    SizedBox(
+                      width: 316,
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.fromLTRB(16, 14, 12, 16),
+                        child: _leftColumn(theme, scheme, live),
+                      ),
+                    ),
+                    VerticalDivider(width: 1, color: scheme.outlineVariant.withValues(alpha: 0.6)),
+                    Expanded(
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+                        child: live ? SkydiveLivePanel(session: _session) : _rightSetup(theme, scheme),
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ── Header ────────────────────────────────────────────────────────────────
+
+  Widget _header(ThemeData theme, ColorScheme scheme, bool live) {
+    final s = _session;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 8, 10),
+      child: Row(
+        children: [
+          Container(
+            width: 30,
+            height: 30,
+            decoration: BoxDecoration(
+              gradient: LinearGradient(colors: [scheme.primary, scheme.tertiary]),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Icon(Icons.auto_awesome_motion_rounded, size: 17, color: scheme.onPrimary),
+          ),
+          const SizedBox(width: 10),
+          Text('Skydive', style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+          const SizedBox(width: 6),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+            decoration: BoxDecoration(
+              color: scheme.secondaryContainer,
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Text('Beta', style: theme.textTheme.labelSmall?.copyWith(color: scheme.onSecondaryContainer)),
+          ),
+          const Spacer(),
+          if (s.signedIn) ...[
+            Icon(Icons.verified_user_outlined, size: 16, color: scheme.primary),
+            const SizedBox(width: 4),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 180),
+              child: Text(
+                s.creds!.email?.isNotEmpty == true ? '${s.creds!.email} · ${s.creds!.planLabel}' : s.creds!.planLabel,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall,
+              ),
+            ),
+            if (!live)
+              TextButton(
+                key: const ValueKey('skydive-sign-out'),
+                onPressed: () => unawaited(s.signOut()),
+                child: Text(_t('Sign out', '退出登录')),
+              ),
+          ] else if (s.phase == SkydiveLivePhase.signingIn)
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
+                const SizedBox(width: 8),
+                Text(_t('Waiting for browser…', '等待浏览器授权…'), style: theme.textTheme.bodySmall),
+                TextButton(
+                  key: const ValueKey('skydive-reopen-browser'),
+                  onPressed: () => unawaited(s.reopenBrowser()),
+                  child: Text(_t('Reopen browser', '重新打开浏览器')),
+                ),
+              ],
+            )
+          else
+            TextButton.icon(
+              key: const ValueKey('skydive-sign-in'),
+              onPressed: () => unawaited(s.signIn()),
+              icon: const Icon(Icons.login_rounded, size: 16),
+              label: Text(_t('Sign in with ChatGPT', '登录 ChatGPT')),
+            ),
+          const SizedBox(width: 4),
+          IconButton(
+            key: const ValueKey('skydive-close'),
+            tooltip: _t('Close', '关闭'),
+            onPressed: () => Navigator.of(context).maybePop(),
+            icon: const Icon(Icons.close_rounded, size: 18),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ── Left column: permissions, share target, advanced ─────────────────────
+
+  Widget _leftColumn(ThemeData theme, ColorScheme scheme, bool live) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 16, 10, 8),
-          child: Row(
-            children: [
-              Icon(Icons.auto_awesome_motion_rounded, size: 20, color: scheme.primary),
-              const SizedBox(width: 8),
-              Expanded(child: Text(_t('Skydive for Mac (Beta)', 'Skydive for Mac（测试版）'), style: theme.textTheme.titleMedium)),
-              TextButton.icon(
-                key: const ValueKey('skydive-stop-all'),
-                onPressed: _busy ? null : () => unawaited(_stopEverything()),
-                icon: Icon(Icons.stop_circle_outlined, size: 18, color: scheme.error),
-                label: Text(_t('Stop all', '立即停止'), style: TextStyle(color: scheme.error)),
-              ),
-              IconButton(
-                icon: const Icon(Icons.close_rounded, size: 18),
-                onPressed: () => Navigator.of(context).maybePop(),
-              ),
-            ],
-          ),
+        _sectionLabel(theme, scheme, _t('Permissions', '权限')),
+        _permissionRow(
+          theme,
+          scheme,
+          icon: Icons.desktop_windows_outlined,
+          title: _t('Screen recording', '屏幕录制'),
+          status: _status?.screen,
+          statusKey: const ValueKey('skydive-screen-status'),
+          busy: _requestingScreen || _checkingStatus,
+          onAllow: live ? null : _requestScreen,
         ),
-        Expanded(
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-            children: [
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(color: scheme.surfaceContainerHighest, borderRadius: BorderRadius.circular(12)),
-                child: Text(
-                  _t(
-                    'Skydive for Mac (experimental): sign in with your ChatGPT account, pick a display in step 2, then start a live session in step 4. Screen video and microphone audio go only to the Skydive service over WebRTC; AI captions and guidance overlays stay local. Nothing starts until you press a button, stopping releases every capture and overlay, and nothing is sent to DSH Insights.',
-                    'Skydive for Mac（实验功能）：使用 ChatGPT 账号登录，在第 2 步选择显示器，然后在第 4 步开始实时会话。屏幕画面与麦克风音频只通过 WebRTC 发送给 Skydive 服务；AI 字幕与视觉标注仅在本机显示。未按下按钮不会开始任何采集，停止即释放全部采集与标注层，不会向 DSH Insights 发送任何屏幕、语音或标注内容。',
+        if (_status?.screen != MacSkydivePermission.granted) ...[
+          if (_requestedScreenOnce || _waitingForSettings || _status != null)
+            Padding(
+              padding: const EdgeInsets.only(left: 30, top: 2, bottom: 4),
+              child: Wrap(
+                spacing: 4,
+                runSpacing: 2,
+                children: [
+                  TextButton(
+                    key: const ValueKey('skydive-open-settings'),
+                    onPressed: _openScreenSettings,
+                    child: Text(_t('Open System Settings', '打开系统设置')),
                   ),
-                  style: theme.textTheme.bodySmall,
-                ),
-              ),
-              const SizedBox(height: 12),
-              _section(
-                theme,
-                _t('1 · Permissions', '1 · 系统权限'),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _row(
-                      _t('Screen recording', '屏幕录制'),
-                      _permLabel(status?.screen),
-                      action: screenGranted
-                          ? null
-                          : TextButton(onPressed: _busy ? null : () => unawaited(_requestScreen()), child: Text(_t('Allow', '授权'))),
+                  TextButton(
+                    key: const ValueKey('skydive-recheck'),
+                    onPressed: _checkingStatus ? null : () => unawaited(_refreshStatus()),
+                    child: Text(_t('Recheck', '重新检测')),
+                  ),
+                  if (_requestedScreenOnce)
+                    TextButton(
+                      key: const ValueKey('skydive-reset-record'),
+                      onPressed: _requestingScreen ? null : _resetScreenRecordAndRequest,
+                      child: Text(_t('Reset grant & retry', '重置授权记录并重试')),
                     ),
-                    if (status?.screen == MacSkydivePermission.denied)
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: TextButton(
-                          onPressed: () => unawaited(_openScreenSettings()),
-                          child: Text(_t('Open System Settings → Screen Recording', '打开 系统设置 → 屏幕录制')),
-                        ),
-                      ),
-                    _row(
-                      _t('Microphone', '麦克风'),
-                      _permLabel(status?.microphone),
-                      action: micGranted
-                          ? null
-                          : TextButton(onPressed: _busy ? null : () => unawaited(_requestMic()), child: Text(_t('Allow', '授权'))),
-                    ),
-                  ],
-                ),
+                ],
               ),
-              _section(
-                theme,
-                _t('2 · Screen & window selection', '2 · 选择共享画面'),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        OutlinedButton.icon(
-                          onPressed: _busy || !screenGranted ? null : () => unawaited(_loadTargets()),
-                          icon: const Icon(Icons.refresh_rounded, size: 16),
-                          label: Text(_t('List displays & windows', '刷新显示器与窗口')),
-                        ),
-                        const SizedBox(width: 8),
-                        if (_target != null)
-                          TextButton(
-                            onPressed: () => setState(() => _target = null),
-                            child: Text(_t('Clear selection', '清除选择')),
-                          ),
-                      ],
+            ),
+          if (_probe != null && _probe!.preflight && _probe!.ok)
+            Padding(
+              padding: const EdgeInsets.only(left: 30, bottom: 4),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      _t('macOS granted access; restart to apply it.', '系统已授权，需要重启应用生效。'),
+                      style: theme.textTheme.bodySmall?.copyWith(color: scheme.tertiary),
                     ),
-                    if (_target != null)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 4),
-                        child: Text('${_t('Selected', '已选择')}: ${_target!.label}', style: theme.textTheme.bodySmall),
-                      ),
-                    if (_displays.isNotEmpty) ...[
-                      const SizedBox(height: 6),
-                      Text(_t('Displays', '显示器'), style: theme.textTheme.labelMedium),
-                      for (final d in _displays) _targetTile(d),
-                    ],
-                    if (_windows.isNotEmpty) ...[
-                      const SizedBox(height: 6),
-                      TextButton(
-                        onPressed: () => setState(() => _showWindows = !_showWindows),
-                        child: Text(_showWindows ? _t('Hide windows', '收起窗口列表') : _t('Show ${_windows.length} windows', '展开 ${_windows.length} 个窗口')),
-                      ),
-                      if (_showWindows)
-                        for (final w in _windows.take(20)) _targetTile(w),
-                    ],
-                    Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: Text(
-                        _t('Only the display or window you select is used, never expanded automatically.', '只使用你明确选择的显示器或窗口，不会自动扩大范围。'),
-                        style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
-                      ),
-                    ),
-                  ],
-                ),
+                  ),
+                  TextButton(
+                    key: const ValueKey('skydive-relaunch'),
+                    onPressed: _restarting ? null : _restartApp,
+                    child: Text(_t('Restart', '重启应用')),
+                  ),
+                ],
               ),
-              _section(
-                theme,
-                _t('3 · Local capabilities', '3 · 本地能力测试'),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        FilledButton.tonalIcon(
-                          key: const ValueKey('skydive-preview'),
-                          onPressed: _busy || _target == null ? null : () => unawaited(_capturePreview()),
-                          icon: const Icon(Icons.photo_camera_outlined, size: 16),
-                          label: Text(_t('Single-frame preview', '单帧画面预览')),
-                        ),
-                        FilledButton.tonalIcon(
-                          key: const ValueKey('skydive-mic-level'),
-                          onPressed: _busy || !micGranted ? null : () => unawaited(_measureMic()),
-                          icon: const Icon(Icons.mic_none_rounded, size: 16),
-                          label: Text(_t('Test mic level', '测试麦克风电平')),
-                        ),
-                        FilledButton.tonalIcon(
-                          key: const ValueKey('skydive-island'),
-                          onPressed: _busy ? null : () => unawaited(_toggleIsland()),
-                          icon: const Icon(Icons.picture_in_picture_alt_outlined, size: 16),
-                          label: Text(_islandVisible ? _t('Hide Live Island', '隐藏悬浮控制条') : _t('Show Live Island', '显示悬浮控制条')),
-                        ),
-                        FilledButton.tonalIcon(
-                          key: const ValueKey('skydive-annotate'),
-                          onPressed: _busy || _target == null ? null : () => unawaited(_showAnnotation()),
-                          icon: const Icon(Icons.gesture_rounded, size: 16),
-                          label: Text(_t('Show guidance overlay', '显示视觉标注')),
-                        ),
-                        TextButton(
-                          onPressed: _busy ? null : () => unawaited(_clearAnnotation()),
-                          child: Text(_t('Clear overlay', '清除标注')),
-                        ),
-                      ],
-                    ),
-                    if (_snapshot case final snap?) ...[
-                      const SizedBox(height: 10),
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(8),
-                            child: Image.file(
-                              File(snap.path),
-                              width: 200,
-                              height: 120,
-                              fit: BoxFit.contain,
-                              errorBuilder: (_, _, _) => const SizedBox(width: 200, height: 120, child: Icon(Icons.broken_image_outlined)),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text('${snap.width} × ${snap.height} · ${snap.bytes} B', style: theme.textTheme.bodySmall),
-                                Text(_t('Temporary file, deleted when closed.', '临时文件，关闭时删除。'), style: theme.textTheme.bodySmall),
-                                TextButton(
-                                  onPressed: () => unawaited(_closePreview()),
-                                  child: Text(_t('Close preview', '关闭预览')),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                    if (_micMeasured) ...[
-                      const SizedBox(height: 8),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: LinearProgressIndicator(
-                              value: (_micLevel ?? 0).clamp(0.0, 1.0).toDouble(),
-                              minHeight: 6,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Text('${((_micLevel ?? 0) * 100).toStringAsFixed(0)}%', style: theme.textTheme.bodySmall),
-                        ],
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              _section(
-                theme,
-                _t('4 · Realtime session', '4 · 实时会话'),
-                SkydiveLivePanel(key: _liveKey, platform: _platform, target: _target),
-              ),
-              if (_notice case final notice?)
-                Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: Text(notice, style: theme.textTheme.bodySmall?.copyWith(color: scheme.primary)),
-                ),
-              if (_error case final error?)
-                Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: Text(error, style: theme.textTheme.bodySmall?.copyWith(color: scheme.error)),
-                ),
-              if (_paused)
-                Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: Text(_t('Paused: overlays wait for you to resume or stop.', '已暂停：标注等待恢复或停止。'), style: theme.textTheme.bodySmall),
-                ),
-            ],
-          ),
+            ),
+        ],
+        _permissionRow(
+          theme,
+          scheme,
+          icon: Icons.mic_none_rounded,
+          title: _t('Microphone', '麦克风'),
+          status: _status?.microphone,
+          statusKey: const ValueKey('skydive-mic-status'),
+          busy: _requestingMic,
+          onAllow: live ? null : _requestMic,
         ),
+        const SizedBox(height: 10),
+        _sectionLabel(theme, scheme, _t('Share target', '共享目标')),
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                key: const ValueKey('skydive-refresh-targets'),
+                onPressed: _loadingTargets || live ? null : () => unawaited(_refreshTargets()),
+                icon: _loadingTargets
+                    ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+                    : const Icon(Icons.refresh_rounded, size: 16),
+                label: Text(_t('Refresh displays & windows', '刷新显示器与窗口')),
+              ),
+            ),
+          ],
+        ),
+        if (_targetsError case final err?) ...[
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(color: scheme.errorContainer.withValues(alpha: 0.5), borderRadius: BorderRadius.circular(10)),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(err, style: theme.textTheme.bodySmall?.copyWith(color: scheme.onErrorContainer)),
+                if (_targetsErrorDiag case final diag?)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(diag, style: theme.textTheme.labelSmall?.copyWith(color: scheme.onErrorContainer.withValues(alpha: 0.8))),
+                  ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  children: [
+                    TextButton(
+                      key: const ValueKey('skydive-targets-retry'),
+                      onPressed: _loadingTargets || live ? null : () => unawaited(_refreshTargets()),
+                      child: Text(_t('Retry', '重试')),
+                    ),
+                    if (_status?.screen != MacSkydivePermission.granted)
+                      TextButton(
+                        onPressed: live ? null : _requestScreen,
+                        child: Text(_t('Allow screen recording', '授权屏幕录制')),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+        if (_displays.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Text(_t('Displays', '显示器'), style: theme.textTheme.labelMedium?.copyWith(color: scheme.onSurfaceVariant)),
+          for (final d in _displays) _targetTile(theme, scheme, d, live: live),
+        ],
+        if (_windows.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              key: const ValueKey('skydive-windows-toggle'),
+              onPressed: () => setState(() => _showWindows = !_showWindows),
+              icon: Icon(_showWindows ? Icons.expand_less_rounded : Icons.expand_more_rounded, size: 18),
+              label: Text(_showWindows ? _t('Hide windows', '收起窗口') : _t('Windows (${_windows.length})', '窗口（${_windows.length}）')),
+            ),
+          ),
+          if (_showWindows)
+            for (final w in _windows.take(24)) _targetTile(theme, scheme, w, live: live),
+        ],
+        if (_targetsLoaded && _displays.isEmpty && _windows.isEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              _t('No displays or windows were returned.', '没有找到可共享的显示器或窗口。'),
+              style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+            ),
+          ),
+        if (!_targetsLoaded && !_loadingTargets && _targetsError == null)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              _status?.screen == MacSkydivePermission.granted
+                  ? _t('Displays and windows appear here once listed.', '授权后会在这里列出显示器与窗口。')
+                  : _t('Allow screen recording to list displays and windows.', '授权屏幕录制后可列出显示器与窗口。'),
+              style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+            ),
+          ),
+        const SizedBox(height: 12),
+        _advanced(theme, scheme, live),
       ],
     );
   }
 
-  String _permLabel(MacSkydivePermission? p) => switch (p) {
+  Widget _sectionLabel(ThemeData theme, ColorScheme scheme, String text) => Padding(
+    padding: const EdgeInsets.only(bottom: 6),
+    child: Text(text, style: theme.textTheme.labelMedium?.copyWith(color: scheme.onSurfaceVariant, fontWeight: FontWeight.w600)),
+  );
+
+  Widget _permissionRow(
+    ThemeData theme,
+    ColorScheme scheme, {
+    required IconData icon,
+    required String title,
+    required MacSkydivePermission? status,
+    required Key statusKey,
+    required bool busy,
+    VoidCallback? onAllow,
+  }) {
+    final granted = status == MacSkydivePermission.granted;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        children: [
+          Icon(icon, size: 18, color: granted ? scheme.primary : scheme.onSurfaceVariant),
+          const SizedBox(width: 8),
+          Expanded(child: Text(title, style: theme.textTheme.bodyMedium)),
+          Container(
+            key: statusKey,
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            decoration: BoxDecoration(
+              color: granted ? scheme.primaryContainer : scheme.surfaceContainerHighest,
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Text(
+              _permissionLabel(status),
+              style: theme.textTheme.labelSmall?.copyWith(color: granted ? scheme.onPrimaryContainer : scheme.onSurfaceVariant),
+            ),
+          ),
+          if (!granted)
+            Padding(
+              padding: const EdgeInsets.only(left: 4),
+              child: TextButton(
+                key: ValueKey('${statusKey is ValueKey ? statusKey.value : 'perm'}-allow'),
+                onPressed: busy ? null : onAllow,
+                child: busy
+                    ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+                    : Text(_t('Allow', '授权')),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  String _permissionLabel(MacSkydivePermission? p) => switch (p) {
     MacSkydivePermission.granted => _t('Granted', '已授权'),
-    MacSkydivePermission.notDetermined => _t('Not asked yet', '尚未询问'),
-    MacSkydivePermission.restricted => _t('Restricted by system', '受系统限制'),
-    _ => _t('Denied', '已拒绝'),
+    MacSkydivePermission.notDetermined => _t('Not asked', '未申请'),
+    MacSkydivePermission.restricted => _t('Restricted', '系统限制'),
+    MacSkydivePermission.denied => _t('Not granted', '未授权'),
+    null => _t('Checking…', '检测中…'),
   };
 
-  Widget _section(ThemeData theme, String title, Widget child) => Padding(
-    padding: const EdgeInsets.only(bottom: 12),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+  Widget _targetTile(ThemeData theme, ColorScheme scheme, MacCaptureTarget target, {required bool live}) {
+    final selected = _target?.kind == target.kind && _target?.id == target.id;
+    final isWindow = target.kind == 'window';
+    final subtitle = isWindow
+        ? '${target.app.isEmpty ? _t('Window', '窗口') : target.app} · ${target.width.toInt()}×${target.height.toInt()}'
+        : '${target.width.toInt()}×${target.height.toInt()}';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Material(
+        color: selected ? scheme.primaryContainer.withValues(alpha: 0.55) : scheme.surfaceContainerHighest.withValues(alpha: 0.5),
+        borderRadius: BorderRadius.circular(10),
+        child: InkWell(
+          key: ValueKey('skydive-target-${target.kind}-${target.id}'),
+          borderRadius: BorderRadius.circular(10),
+          onTap: live ? null : () => unawaited(_selectTarget(target)),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            child: Row(
+              children: [
+                Icon(isWindow ? Icons.web_asset_outlined : Icons.desktop_windows_outlined, size: 18, color: selected ? scheme.primary : scheme.onSurfaceVariant),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        isWindow ? (target.title.isEmpty ? _t('Untitled window', '未命名窗口') : target.title) : _t('Display ${target.id}', '显示器 ${target.id}'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(fontWeight: selected ? FontWeight.w600 : FontWeight.w400),
+                      ),
+                      Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: theme.textTheme.labelSmall?.copyWith(color: scheme.onSurfaceVariant)),
+                    ],
+                  ),
+                ),
+                if (selected) Icon(Icons.check_circle_rounded, size: 18, color: scheme.primary),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ── Right column (setup): preview + primary action ────────────────────────
+
+  Widget _rightSetup(ThemeData theme, ColorScheme scheme) {
+    final s = _session;
+    final target = _target;
+    final connecting = s.phase == SkydiveLivePhase.connecting;
+    final signedIn = s.signedIn;
+    final screenGranted = _status?.screen == MacSkydivePermission.granted;
+    final isWindow = target?.kind == 'window';
+
+    final String primaryLabel;
+    VoidCallback? primaryAction;
+    String? hint;
+    if (!signedIn) {
+      primaryLabel = _t('Sign in with ChatGPT', '使用 ChatGPT 登录');
+      primaryAction = s.phase == SkydiveLivePhase.signingIn ? null : () => unawaited(_startSession());
+      hint = _t('Skydive uses your own ChatGPT account and plan.', 'Skydive 使用你自己的 ChatGPT 账号与套餐。');
+    } else if (!screenGranted) {
+      primaryLabel = _t('Allow screen recording', '授权屏幕录制');
+      primaryAction = _requestingScreen ? null : () => unawaited(_requestScreen());
+      hint = _t('macOS requires screen recording permission before sharing a display.', '共享显示器前需要 macOS 的屏幕录制权限。');
+    } else if (target == null) {
+      primaryLabel = _t('Start Skydive', '开始 Skydive');
+      primaryAction = null;
+      hint = _t('Pick a display or window on the left.', '请在左侧选择一个显示器或窗口。');
+    } else {
+      primaryLabel = _t('Start Skydive', '开始 Skydive');
+      primaryAction = connecting ? null : () => unawaited(_startSession());
+      hint = isWindow
+          ? _t('Shares only this window.', '只共享这个窗口。')
+          : _t('Shares only this display.', '只共享这个显示器。');
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Text(title, style: theme.textTheme.titleSmall),
-        const SizedBox(height: 6),
-        child,
+        // Preview
+        AspectRatio(
+          aspectRatio: 16 / 10,
+          child: Container(
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainerHighest,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: scheme.outlineVariant.withValues(alpha: 0.6)),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: _previewContent(theme, scheme),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Icon(
+              target == null ? Icons.crop_free_rounded : (isWindow ? Icons.web_asset_outlined : Icons.desktop_windows_outlined),
+              size: 16,
+              color: target == null ? scheme.onSurfaceVariant : scheme.primary,
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                target == null ? _t('No target selected', '尚未选择共享目标') : _t('Sharing: ${target.label}', '将共享：${target.label}'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall?.copyWith(fontWeight: FontWeight.w500),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        FilledButton.icon(
+          key: const ValueKey('skydive-start'),
+          onPressed: primaryAction,
+          style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(44)),
+          icon: connecting
+              ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+              : Icon(
+                  !signedIn
+                      ? Icons.login_rounded
+                      : (!screenGranted ? Icons.lock_open_rounded : Icons.play_arrow_rounded),
+                  size: 18,
+                ),
+          label: Text(primaryLabel),
+        ),
+        Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Text(hint, textAlign: TextAlign.center, style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
+        ),
+        if (s.status case final status? when s.phase == SkydiveLivePhase.connecting) ...[
+          const SizedBox(height: 10),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
+              const SizedBox(width: 8),
+              Flexible(child: Text(status, style: theme.textTheme.bodySmall)),
+            ],
+          ),
+        ],
+        if (s.error case final err?) ...[
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(color: scheme.errorContainer.withValues(alpha: 0.5), borderRadius: BorderRadius.circular(10)),
+            child: Text(err, style: theme.textTheme.bodySmall?.copyWith(color: scheme.onErrorContainer)),
+          ),
+        ],
+        if (_error case final err?) ...[
+          const SizedBox(height: 10),
+          Text(err, style: theme.textTheme.bodySmall?.copyWith(color: scheme.error)),
+        ],
+        if (_notice case final notice? when notice.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Text(notice, style: theme.textTheme.bodySmall?.copyWith(color: scheme.primary)),
+        ],
+        if (s.phase == SkydiveLivePhase.signingIn) ...[
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(color: scheme.secondaryContainer.withValues(alpha: 0.6), borderRadius: BorderRadius.circular(10)),
+            child: Text(
+              _t(
+                'Finish signing in in your browser (choose your account within 6 minutes); this window updates when the callback arrives.',
+                '请在浏览器中完成登录（6 分钟内选择账号），回调到达后本窗口会自动更新。',
+              ),
+              style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSecondaryContainer),
+            ),
+          ),
+        ],
       ],
-    ),
-  );
+    );
+  }
 
-  Widget _row(String label, String value, {Widget? action}) => Row(
-    children: [
-      Expanded(child: Text(label)),
-      Text(value, style: Theme.of(context).textTheme.bodySmall),
-      if (action != null) action,
-    ],
-  );
+  Widget _previewContent(ThemeData theme, ColorScheme scheme) {
+    if (_snapshot case final snap?) {
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          Image.file(
+            File(snap.path),
+            key: const ValueKey('skydive-preview-image'),
+            fit: BoxFit.contain,
+            gaplessPlayback: true,
+            errorBuilder: (context, error, stack) => Center(
+              child: Text(_t('Preview unavailable', '预览不可用'), style: theme.textTheme.bodySmall),
+            ),
+          ),
+          Positioned(
+            left: 8,
+            bottom: 8,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.55), borderRadius: BorderRadius.circular(6)),
+              child: Text(
+                _t('Local preview · not uploaded', '本地预览 · 未上传'),
+                style: theme.textTheme.labelSmall?.copyWith(color: Colors.white),
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+    if (_previewLoading) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2)),
+            const SizedBox(height: 8),
+            Text(_t('Capturing a preview…', '正在截取预览…'), style: theme.textTheme.bodySmall),
+          ],
+        ),
+      );
+    }
+    if (_previewError case final err?) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.broken_image_outlined, size: 28, color: scheme.onSurfaceVariant),
+              const SizedBox(height: 6),
+              Text(err, textAlign: TextAlign.center, style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
+              if (_target != null)
+                TextButton(
+                  onPressed: () => unawaited(_capturePreview(_target!)),
+                  child: Text(_t('Retry preview', '重试预览')),
+                ),
+            ],
+          ),
+        ),
+      );
+    }
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.desktop_windows_outlined, size: 34, color: scheme.onSurfaceVariant.withValues(alpha: 0.7)),
+          const SizedBox(height: 8),
+          Text(
+            _status?.screen == MacSkydivePermission.granted
+                ? _t('Select a display or window to see its preview', '选择显示器或窗口后在这里预览')
+                : _t('Allow screen recording to preview and share', '授权屏幕录制后可预览并共享'),
+            style: theme.textTheme.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+          ),
+        ],
+      ),
+    );
+  }
 
-  Widget _targetTile(MacCaptureTarget t) {
-    final selected = _target == t;
-    return ListTile(
-      dense: true,
-      contentPadding: EdgeInsets.zero,
-      leading: Icon(selected ? Icons.radio_button_checked : Icons.radio_button_unchecked, size: 18),
-      title: Text(t.label, maxLines: 1, overflow: TextOverflow.ellipsis),
-      subtitle: Text('${t.width.toInt()}×${t.height.toInt()} @${t.scale}x', style: Theme.of(context).textTheme.labelSmall),
-      onTap: _busy
-          ? null
-          : () {
-              setState(() => _target = t);
-              unawaited(_syncIsland());
-            },
+  // ── Advanced / diagnostics ────────────────────────────────────────────────
+
+  Widget _advanced(ThemeData theme, ColorScheme scheme, bool live) {
+    final status = _status;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            key: const ValueKey('skydive-advanced-toggle'),
+            onPressed: () => setState(() => _showAdvanced = !_showAdvanced),
+            icon: Icon(_showAdvanced ? Icons.expand_less_rounded : Icons.expand_more_rounded, size: 18),
+            label: Text(_t('Advanced & diagnostics', '高级与诊断')),
+          ),
+        ),
+        if (_showAdvanced) ...[
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            children: [
+              TextButton(
+                key: const ValueKey('skydive-mic-level'),
+                onPressed: _measuringMic || live ? null : () => unawaited(_measureMic()),
+                child: Text(_measuringMic ? _t('Measuring…', '测量中…') : _t('Test mic level', '测试麦克风电平')),
+              ),
+              TextButton(
+                key: const ValueKey('skydive-island'),
+                onPressed: live ? null : () => unawaited(_toggleIsland()),
+                child: Text(_islandShown ? _t('Hide floating bar', '隐藏悬浮控制条') : _t('Show floating bar', '显示悬浮控制条')),
+              ),
+              TextButton(
+                key: const ValueKey('skydive-annotate'),
+                onPressed: live || _target == null ? null : () => unawaited(_showTestAnnotation()),
+                child: Text(_t('Test guidance overlay', '显示测试标注')),
+              ),
+              TextButton(
+                onPressed: live ? null : () => unawaited(_clearAnnotation()),
+                child: Text(_t('Clear overlay', '清除标注')),
+              ),
+              TextButton(
+                key: const ValueKey('skydive-relaunch-adv'),
+                onPressed: _restarting ? null : _restartApp,
+                child: Text(_t('Restart app', '重启应用')),
+              ),
+            ],
+          ),
+          if (_micMeasured)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(4),
+                      child: LinearProgressIndicator(value: ((_micLevel ?? 0).clamp(0.0, 1.0)).toDouble(), minHeight: 6),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text('${((_micLevel ?? 0) * 100).toStringAsFixed(0)}%', style: theme.textTheme.labelSmall),
+                ],
+              ),
+            ),
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(color: scheme.surfaceContainerHighest, borderRadius: BorderRadius.circular(10)),
+            child: SelectableText(
+              <String>[
+                '${_t('App', '应用')}: ${status?.appPath ?? '—'}',
+                '${_t('Version', '版本')}: ${status?.version ?? '—'}',
+                'cdhash: ${status?.cdhash ?? '—'}',
+                'bundle: ${status?.bundleId ?? '—'}',
+                'macOS: ${status?.osVersion ?? '—'}',
+                'TCC preflight: ${status?.screen.name ?? '—'} · ${_t('mic', '麦克风')}: ${status?.microphone.name ?? '—'}',
+                'SCK: ${status?.screenCaptureKit == true ? 'available' : 'unavailable'}${_probe == null ? '' : ' · probe: ${_probe!.diagnostic}'}',
+                '${_t('Targets', '目标')}: ${_displays.length} ${_t('displays', '显示器')} / ${_windows.length} ${_t('windows', '窗口')}',
+              ].join('\n'),
+              style: theme.textTheme.labelSmall?.copyWith(color: scheme.onSurfaceVariant, height: 1.5),
+            ),
+          ),
+        ],
+        if (_session.phase == SkydiveLivePhase.connected || live)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: () => unawaited(_stopAll()),
+                icon: Icon(Icons.stop_circle_outlined, size: 16, color: scheme.error),
+                label: Text(_t('Stop everything', '全部停止'), style: TextStyle(color: scheme.error)),
+              ),
+            ),
+          ),
+      ],
     );
   }
 }

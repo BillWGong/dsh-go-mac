@@ -2,6 +2,7 @@ import AVFoundation
 import Cocoa
 import FlutterMacOS
 import ScreenCaptureKit
+import Security
 
 /// Skydive for Mac: the macOS platform layer behind `dsh/phone/skydive`.
 ///
@@ -39,6 +40,19 @@ final class MacSkydive: NSObject {
       onListen: { [weak self] sink in self?.sink = sink },
       onCancel: { [weak self] in self?.sink = nil }
     ))
+    // Returning from System Settings: re-check permission as soon as the app is
+    // active again, and re-list targets when displays are plugged or removed.
+    let center = NotificationCenter.default
+    center.addObserver(self, selector: #selector(appDidBecomeActive), name: NSApplication.didBecomeActiveNotification, object: nil)
+    center.addObserver(self, selector: #selector(screensDidChange), name: NSApplication.didChangeScreenParametersNotification, object: nil)
+  }
+
+  @objc private func appDidBecomeActive() {
+    emit(["type": "appActive"])
+  }
+
+  @objc private func screensDidChange() {
+    emit(["type": "screensChanged"])
   }
 
   private func emit(_ payload: [String: Any]) {
@@ -54,11 +68,31 @@ final class MacSkydive: NSObject {
       result(statusPayload())
     case "requestScreenPermission", "requestScreenCapturePermission":
       if #available(macOS 10.15, *) {
-        let granted = CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess()
-        result(["granted": granted, "status": granted ? "granted" : "denied"])
+        if CGPreflightScreenCaptureAccess() {
+          result(["granted": true, "status": "granted", "alreadyGranted": true])
+          return
+        }
+        // Asks macOS to show the screen-recording prompt when the app is
+        // eligible. Returns right away; the user answers in the system UI and
+        // the Dart side re-checks on activation with bounded retries.
+        let started = Date()
+        let ok = CGRequestScreenCaptureAccess()
+        let granted = ok || CGPreflightScreenCaptureAccess()
+        let elapsedMs = Int(Date().timeIntervalSince(started) * 1000)
+        result([
+          "granted": granted,
+          "status": granted ? "granted" : "denied",
+          "alreadyGranted": false,
+          "elapsedMs": elapsedMs,
+          "promptLikelyShown": !granted && elapsedMs < 400,
+        ])
       } else {
         result(["granted": false, "status": "unavailable"])
       }
+    case "probeScreenCapture":
+      probeScreenCapture(result: result)
+    case "relaunchApp":
+      relaunchApp(result: result)
     case "requestMicrophonePermission", "requestMicPermission":
       switch AVCaptureDevice.authorizationStatus(for: .audio) {
       case .authorized:
@@ -128,6 +162,7 @@ final class MacSkydive: NSObject {
     @unknown default: micStatus = "denied"
     }
     let screenGranted = CGPreflightScreenCaptureAccess()
+    let info = Bundle.main.infoDictionary ?? [:]
     return [
       "platform": "macos",
       "ready": false,
@@ -138,7 +173,99 @@ final class MacSkydive: NSObject {
       "screenPermission": screenGranted ? "granted" : "denied",
       "microphonePermission": micStatus,
       "screenCaptureKit": ProcessInfo.processInfo.isOperatingSystemAtLeast(OperatingSystemVersion(majorVersion: 12, minorVersion: 3, patchVersion: 0)),
+      "bundleId": Bundle.main.bundleIdentifier ?? "",
+      "appPath": Bundle.main.bundlePath,
+      "cdhash": Self.codeDirectoryHash(),
+      "version": "\(info["CFBundleShortVersionString"] as? String ?? "") (\(info["CFBundleVersion"] as? String ?? ""))",
+      "osVersion": ProcessInfo.processInfo.operatingSystemVersionString,
     ]
+  }
+
+  /// cdhash of the running bundle: TCC matches ad-hoc signed builds by this
+  /// value, so it is the identity a permission grant is tied to.
+  private static func codeDirectoryHash() -> String {
+    var code: SecStaticCode?
+    guard SecStaticCodeCreateWithPath(Bundle.main.bundleURL as CFURL, [], &code) == errSecSuccess,
+          let code else { return "" }
+    var info: CFDictionary?
+    guard SecCodeCopySigningInformation(code, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
+          let dict = info as? [String: Any],
+          let unique = dict[kSecCodeInfoUnique as String] as? Data else { return "" }
+    return unique.map { String(format: "%02x", $0) }.joined()
+  }
+
+  /// Real ScreenCaptureKit availability probe: distinguishes "TCC declined",
+  /// "capture service error" and "works" instead of trusting a single preflight.
+  private func probeScreenCapture(result: @escaping FlutterResult) {
+    guard #available(macOS 12.3, *) else {
+      result([
+        "ok": false,
+        "supported": false,
+        "preflight": CGPreflightScreenCaptureAccess(),
+        "errorDomain": "os",
+        "errorCode": 0,
+        "errorMessage": "ScreenCaptureKit needs macOS 12.3 or later",
+      ])
+      return
+    }
+    var finished = false
+    let finish: ([String: Any]) -> Void = { payload in
+      DispatchQueue.main.async {
+        if finished { return }
+        finished = true
+        result(payload)
+      }
+    }
+    Task { @MainActor in
+      do {
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+        finish([
+          "ok": true,
+          "supported": true,
+          "preflight": CGPreflightScreenCaptureAccess(),
+          "displayCount": content.displays.count,
+          "windowCount": content.windows.count,
+        ])
+      } catch {
+        let ns = error as NSError
+        finish([
+          "ok": false,
+          "supported": true,
+          "preflight": CGPreflightScreenCaptureAccess(),
+          "errorDomain": ns.domain,
+          "errorCode": ns.code,
+          "errorMessage": ns.localizedDescription,
+        ])
+      }
+    }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
+      finish([
+        "ok": false,
+        "supported": true,
+        "preflight": CGPreflightScreenCaptureAccess(),
+        "errorDomain": "timeout",
+        "errorCode": -1,
+        "errorMessage": "ScreenCaptureKit probe timed out",
+      ])
+    }
+  }
+
+  /// Relaunches the app through LaunchServices (used after a permission grant
+  /// that macOS only applies to a fresh process).
+  private func relaunchApp(result: @escaping FlutterResult) {
+    let url = Bundle.main.bundleURL
+    let config = NSWorkspace.OpenConfiguration()
+    config.createsNewApplicationInstance = true
+    NSWorkspace.shared.openApplication(at: url, configuration: config) { _, error in
+      DispatchQueue.main.async {
+        if let error {
+          result(FlutterError(code: "relaunch_failed", message: error.localizedDescription, details: nil))
+          return
+        }
+        result(true)
+        NSApp.terminate(nil)
+      }
+    }
   }
 
   // MARK: - Capture targets (ScreenCaptureKit)
@@ -146,10 +273,6 @@ final class MacSkydive: NSObject {
   private func listCaptureTargets(result: @escaping FlutterResult) {
     guard #available(macOS 12.3, *) else {
       result(FlutterError(code: "unsupported_os", message: "ScreenCaptureKit needs macOS 12.3 or later.", details: nil))
-      return
-    }
-    guard CGPreflightScreenCaptureAccess() else {
-      result(FlutterError(code: "screen_permission_required", message: "Screen recording permission is required.", details: nil))
       return
     }
     Task { @MainActor in
@@ -164,6 +287,14 @@ final class MacSkydive: NSObject {
   @available(macOS 12.3, *)
   @MainActor
   private func listCaptureTargets12(result: @escaping FlutterResult) {
+    var finished = false
+    let finish: (Any) -> Void = { value in
+      DispatchQueue.main.async {
+        if finished { return }
+        finished = true
+        result(value)
+      }
+    }
     Task { @MainActor in
       do {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
@@ -202,20 +333,41 @@ final class MacSkydive: NSObject {
           ])
           if windows.count >= 40 { break }
         }
-        result(["displays": displays, "windows": windows])
+        finish(["displays": displays, "windows": windows])
       } catch {
-        result(FlutterError(code: "capture_list_failed", message: "ScreenCaptureKit could not list content.", details: nil))
+        let ns = error as NSError
+        let denied = Self.isScreenCaptureDenied(error: ns)
+        finish(FlutterError(
+          code: denied ? "screen_permission_required" : "capture_list_failed",
+          message: ns.localizedDescription,
+          details: [
+            "domain": ns.domain,
+            "code": ns.code,
+            "preflight": CGPreflightScreenCaptureAccess(),
+          ]
+        ))
       }
     }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 12) {
+      finish(FlutterError(
+        code: "capture_list_timeout",
+        message: "ScreenCaptureKit did not answer in time.",
+        details: ["domain": "timeout", "code": -1, "preflight": CGPreflightScreenCaptureAccess()]
+      ))
+    }
+  }
+
+  /// Maps a ScreenCaptureKit error to "permission declined" only when the
+  /// system actually says so; other failures stay capture-service errors.
+  private static func isScreenCaptureDenied(error: NSError) -> Bool {
+    if error.domain == SCStreamErrorDomain && error.code == -3801 { return true }
+    if error.domain == NSCocoaErrorDomain && error.code == 257 { return true }
+    return false
   }
 
   private func captureSnapshot(_ args: [String: Any], result: @escaping FlutterResult) {
     guard #available(macOS 14.0, *) else {
       result(FlutterError(code: "unsupported_os", message: "Single-frame preview needs macOS 14 or later.", details: nil))
-      return
-    }
-    guard CGPreflightScreenCaptureAccess() else {
-      result(FlutterError(code: "screen_permission_required", message: "Screen recording permission is required.", details: nil))
       return
     }
     let kind = args["kind"] as? String ?? "display"
@@ -264,7 +416,12 @@ final class MacSkydive: NSObject {
         try png.write(to: path, options: .atomic)
         result(["path": path.path, "width": image.width, "height": image.height, "bytes": png.count])
       } catch {
-        result(FlutterError(code: "capture_failed", message: "Screen capture failed.", details: nil))
+        let ns = error as NSError
+        result(FlutterError(
+          code: Self.isScreenCaptureDenied(error: ns) ? "screen_permission_required" : "capture_failed",
+          message: ns.localizedDescription,
+          details: ["domain": ns.domain, "code": ns.code, "preflight": CGPreflightScreenCaptureAccess()]
+        ))
       }
   }
 
@@ -368,10 +525,6 @@ final class MacSkydive: NSObject {
       result(FlutterError(code: "unsupported_os", message: "ScreenCaptureKit needs macOS 12.3 or later.", details: nil))
       return
     }
-    guard CGPreflightScreenCaptureAccess() else {
-      result(FlutterError(code: "screen_permission_required", message: "Screen recording permission is required.", details: nil))
-      return
-    }
     let kind = args["kind"] as? String ?? "display"
     let id = args["id"] as? String ?? ""
     let items = args["items"] as? [[String: Any]] ?? []
@@ -391,9 +544,10 @@ final class MacSkydive: NSObject {
   private func showAnnotation12(kind: String, id: String, items: [[String: Any]], durationMs: Int, paused: Bool, result: @escaping FlutterResult) async {
       var quartzFrame: CGRect?
       if kind == "display" {
-        if let displayId = UInt32(id), CGPreflightScreenCaptureAccess() {
-          let display = CGMainDisplayID() == displayId ? CGMainDisplayID() : displayId
-          let bounds = CGDisplayBounds(display)
+        // The overlay is an ordinary window and does not need screen-recording
+        // permission; display bounds come from CoreGraphics directly.
+        if let displayId = UInt32(id) {
+          let bounds = CGDisplayBounds(displayId)
           if bounds.width > 0 && bounds.height > 0 { quartzFrame = bounds }
         }
         if quartzFrame == nil, let screen = NSScreen.main {

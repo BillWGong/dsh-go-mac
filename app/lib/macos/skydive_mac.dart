@@ -18,12 +18,23 @@ const macSkydiveChannel = 'dsh/phone/skydive';
 const macSkydiveEventsChannel = 'dsh/phone/skydive/events';
 
 class MacSkydiveException implements Exception {
-  const MacSkydiveException(this.code, this.message);
+  const MacSkydiveException(this.code, this.message, {this.details = const <String, Object?>{}});
 
   final String code;
   final String message;
 
+  /// Structured native diagnostics (error domain/code, preflight flag, …).
+  final Map<String, Object?> details;
+
   bool get serviceUnavailable => code == 'skydive_service_unavailable';
+
+  /// One-line, redacted diagnostic: code + domain/code when present.
+  String get diagnostic {
+    final domain = details['domain'];
+    final nativeCode = details['code'];
+    if (domain is String && domain.isNotEmpty) return '$code ($domain $nativeCode)';
+    return code;
+  }
 
   @override
   String toString() => 'MacSkydiveException($code): $message';
@@ -35,6 +46,7 @@ MacSkydivePermission _permission(Object? raw) => switch (raw) {
   'granted' || 'authorized' => MacSkydivePermission.granted,
   'notDetermined' => MacSkydivePermission.notDetermined,
   'restricted' => MacSkydivePermission.restricted,
+  'unknown' => MacSkydivePermission.notDetermined,
   _ => MacSkydivePermission.denied,
 };
 
@@ -45,6 +57,11 @@ class MacSkydiveStatus {
     required this.screenCaptureKit,
     this.cloudAvailable = false,
     this.reason = 'skydive_service_unavailable',
+    this.bundleId = '',
+    this.appPath = '',
+    this.cdhash = '',
+    this.version = '',
+    this.osVersion = '',
   });
 
   final MacSkydivePermission screen;
@@ -55,12 +72,83 @@ class MacSkydiveStatus {
   final bool cloudAvailable;
   final String reason;
 
+  /// Identity of the running bundle: TCC ties screen-recording grants of an
+  /// ad-hoc signed build to [cdhash], so diagnostics show which build is running.
+  final String bundleId;
+  final String appPath;
+  final String cdhash;
+  final String version;
+  final String osVersion;
+
   static MacSkydiveStatus fromMap(Map<Object?, Object?> map) => MacSkydiveStatus(
     screen: _permission(map['screenPermission']),
     microphone: _permission(map['microphonePermission']),
     screenCaptureKit: map['screenCaptureKit'] == true,
     cloudAvailable: map['cloudAvailable'] == true,
     reason: map['reason'] as String? ?? 'skydive_service_unavailable',
+    bundleId: '${map['bundleId'] ?? ''}',
+    appPath: '${map['appPath'] ?? ''}',
+    cdhash: '${map['cdhash'] ?? ''}',
+    version: '${map['version'] ?? ''}',
+    osVersion: '${map['osVersion'] ?? ''}',
+  );
+}
+
+/// Result of asking macOS for screen recording (`CGRequestScreenCaptureAccess`).
+class MacScreenPermissionRequest {
+  const MacScreenPermissionRequest({
+    required this.granted,
+    this.alreadyGranted = false,
+    this.promptLikelyShown = false,
+    this.elapsedMs = 0,
+  });
+
+  final bool granted;
+  final bool alreadyGranted;
+  final bool promptLikelyShown;
+  final int elapsedMs;
+
+  static MacScreenPermissionRequest fromMap(Map<Object?, Object?> map) => MacScreenPermissionRequest(
+    granted: map['granted'] == true,
+    alreadyGranted: map['alreadyGranted'] == true,
+    promptLikelyShown: map['promptLikelyShown'] == true,
+    elapsedMs: (map['elapsedMs'] as num?)?.toInt() ?? 0,
+  );
+}
+
+/// Real ScreenCaptureKit availability probe (distinct from the TCC preflight).
+class MacScreenProbe {
+  const MacScreenProbe({
+    required this.ok,
+    required this.supported,
+    required this.preflight,
+    this.displayCount = 0,
+    this.windowCount = 0,
+    this.errorDomain = '',
+    this.errorCode = 0,
+    this.errorMessage = '',
+  });
+
+  final bool ok;
+  final bool supported;
+  final bool preflight;
+  final int displayCount;
+  final int windowCount;
+  final String errorDomain;
+  final int errorCode;
+  final String errorMessage;
+
+  String get diagnostic => ok ? 'ok ($displayCount displays, $windowCount windows)' : '$errorDomain $errorCode: $errorMessage';
+
+  static MacScreenProbe fromMap(Map<Object?, Object?> map) => MacScreenProbe(
+    ok: map['ok'] == true,
+    supported: map['supported'] == true,
+    preflight: map['preflight'] == true,
+    displayCount: (map['displayCount'] as num?)?.toInt() ?? 0,
+    windowCount: (map['windowCount'] as num?)?.toInt() ?? 0,
+    errorDomain: '${map['errorDomain'] ?? ''}',
+    errorCode: (map['errorCode'] as num?)?.toInt() ?? 0,
+    errorMessage: '${map['errorMessage'] ?? ''}',
   );
 }
 
@@ -186,7 +274,8 @@ class MacSkydivePlatform {
       final raw = await _methods.invokeMethod<Object?>(method, args);
       return raw is Map ? raw.cast<Object?, Object?>() : const {};
     } on PlatformException catch (e) {
-      throw MacSkydiveException(e.code, e.message ?? '');
+      final details = e.details is Map ? (e.details as Map).cast<String, Object?>() : const <String, Object?>{};
+      throw MacSkydiveException(e.code, e.message ?? '', details: details);
     } on MissingPluginException {
       throw const MacSkydiveException('unavailable', 'macOS Skydive layer is not attached');
     }
@@ -195,6 +284,18 @@ class MacSkydivePlatform {
   Future<MacSkydiveStatus> status() async => MacSkydiveStatus.fromMap(await _call('status'));
 
   Future<bool> requestScreenPermission() async => (await _call('requestScreenPermission'))['granted'] == true;
+
+  /// Asks macOS for screen recording and reports whether a system prompt was
+  /// likely shown, so the UI can guide the person through System Settings.
+  Future<MacScreenPermissionRequest> requestScreenCapture() async =>
+      MacScreenPermissionRequest.fromMap(await _call('requestScreenPermission'));
+
+  /// Real ScreenCaptureKit availability probe: separates TCC preflight from the
+  /// capture service actually working.
+  Future<MacScreenProbe> probeScreenCapture() async => MacScreenProbe.fromMap(await _call('probeScreenCapture'));
+
+  /// Relaunches the app (needed when macOS only applies a grant to a fresh process).
+  Future<bool> relaunchApp() async => (await _call('relaunchApp'))['ok'] != false;
 
   Future<bool> requestMicrophonePermission() async => (await _call('requestMicrophonePermission'))['granted'] == true;
 
