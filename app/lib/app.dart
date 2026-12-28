@@ -7,6 +7,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'announcements/announcement_host.dart';
+import 'newyear/new_year_2027.dart';
 import 'insights/insights_controller.dart';
 import 'macos/mac_architecture_page.dart';
 import 'macos/quick_task.dart';
@@ -366,11 +367,13 @@ class _DshAppState extends ConsumerState<DshApp> with WidgetsBindingObserver {
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    LaunchUnder(
-                      child: MacWindowInsets(
-                        child: Platform.operatingSystem == 'ohos'
-                            ? EasedKeyboardInset(child: MirroredSideInsets(child: child!))
-                            : MirroredSideInsets(child: child!),
+                    NewYear2027Host(
+                      child: LaunchUnder(
+                        child: MacWindowInsets(
+                          child: Platform.operatingSystem == 'ohos'
+                              ? EasedKeyboardInset(child: MirroredSideInsets(child: child!))
+                              : MirroredSideInsets(child: child!),
+                        ),
                       ),
                     ),
                     const LaunchLayer(),

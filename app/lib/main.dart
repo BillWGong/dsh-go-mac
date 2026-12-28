@@ -20,6 +20,7 @@ import 'insights/insights_models.dart';
 import 'launch/launch_state.dart';
 import 'links/page_links.dart' show registerPageLink, tavernPageLink;
 import 'macos/isolated_test_data.dart';
+import 'macos/launch_context.dart';
 import 'macos/mac_architecture.dart';
 import 'macos/mac_architecture_page.dart';
 import 'macos/mac_login_item.dart';
@@ -160,7 +161,10 @@ Future<void> _startApp([List<String> args = const []]) async {
     MacLoginItem.openedAtLogin()
         .timeout(const Duration(seconds: 2), onTimeout: () => false)
         .then((atLogin) {
-          if (atLogin) return MacWindow.hide();
+          if (atLogin) {
+            container.read(openedAtLoginProvider.notifier).set(true);
+            return MacWindow.hide();
+          }
         })
         .catchError((Object _) {}),
   );
