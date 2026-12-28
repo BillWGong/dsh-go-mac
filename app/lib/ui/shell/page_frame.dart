@@ -7,7 +7,6 @@ import 'package:flutter/services.dart';
 import '../../desktop/platform.dart';
 import '../../l10n/l10n.dart';
 import '../../macos/window_chrome.dart';
-import '../../macos/window_mode.dart';
 import '../common/ui_trace.dart';
 import '../common/side_insets.dart';
 import '../settings/index/spot_anchor.dart' show seekSpot;
@@ -175,8 +174,9 @@ class _AppPageState extends State<AppPage> {
     final theme = Theme.of(context);
     final padding = MediaQuery.paddingOf(context);
     const barHeight = 56.0;
-    final macInset = macDesktopUi && MacWindow.mode.value != MacWindowMode.phone ? MacWindowChrome.titleBarHeight : 0.0;
-    final top = padding.top + macInset + barHeight;
+    // macOS adaptive: padding.top already carries the native traffic-light inset
+    // (MacWindowInsets); phone mode has the system title bar; full screen none.
+    final top = padding.top + barHeight;
     // Wide windows: one centred column (zero on phones). A phone on its side
     // keeps the column and the bar's keys clear of the cutout or navigation
     // bar, on both sides alike.
@@ -276,7 +276,7 @@ class _AppPageState extends State<AppPage> {
           Positioned(
             left: 0,
             right: 0,
-            top: padding.top + macInset,
+            top: padding.top,
             height: barHeight,
             child: GestureDetector(
               behavior: HitTestBehavior.translucent,

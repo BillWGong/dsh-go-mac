@@ -80,8 +80,64 @@ final class MacHost: NSObject {
     MacStubs.attach(messenger: messenger)
 
     mode = MacWindowMode(rawValue: UserDefaults.standard.string(forKey: Self.modeKey) ?? "") ?? .adaptive
+    // Window chrome geometry (traffic lights) reaches Flutter on every layout
+    // change, so pages never draw under the native buttons.
+    let center = NotificationCenter.default
+    for name in [
+      NSWindow.didResizeNotification,
+      NSWindow.didEnterFullScreenNotification,
+      NSWindow.didExitFullScreenNotification,
+      NSWindow.didChangeScreenNotification,
+      NSWindow.didMoveNotification,
+    ] {
+      center.addObserver(self, selector: #selector(windowLayoutChanged(_:)), name: name, object: window)
+    }
     DispatchQueue.main.async { [weak self] in
       self?.applyMode(self?.mode ?? .adaptive, persist: false)
+      self?.emitChrome()
+    }
+  }
+
+  @objc private func windowLayoutChanged(_ notification: Notification) {
+    emitChrome()
+  }
+
+  /// Geometry the Flutter side needs to keep content clear of the native
+  /// window buttons: top/left insets in points, full-screen and phone state.
+  func chromeMetrics() -> [String: Any] {
+    guard let window else {
+      return ["type": "chrome", "topInset": 0.0, "leftInset": 0.0, "fullScreen": false, "phone": false]
+    }
+    let fullScreen = window.styleMask.contains(.fullScreen)
+    let phone = mode == .phone
+    let windowHeight = window.frame.height
+    var union = NSRect.null
+    for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+      guard let button = window.standardWindowButton(kind), let superview = button.superview else { continue }
+      let rect = superview.convert(button.frame, to: nil)
+      union = union.union(rect)
+    }
+    var topInset: Double = 0
+    var leftInset: Double = 0
+    if !fullScreen && !phone && !union.isNull && windowHeight > 0 {
+      // Buttons are reported in bottom-left window coordinates.
+      let bottomFromTop = windowHeight - union.minY
+      topInset = Double(max(0, bottomFromTop + 6))
+      leftInset = Double(max(0, union.maxX + 6))
+    }
+    return [
+      "type": "chrome",
+      "topInset": topInset,
+      "leftInset": leftInset,
+      "fullScreen": fullScreen,
+      "phone": phone,
+    ]
+  }
+
+  private func emitChrome() {
+    let metrics = chromeMetrics()
+    DispatchQueue.main.async { [weak self] in
+      self?.eventSink?(metrics)
     }
   }
 
@@ -108,6 +164,8 @@ final class MacHost: NSObject {
     switch call.method {
     case "getMode":
       result(mode.rawValue)
+    case "chrome":
+      result(chromeMetrics())
     case "setMode":
       guard let args = call.arguments as? [String: Any],
             let raw = args["mode"] as? String,
@@ -175,6 +233,7 @@ final class MacHost: NSObject {
     applyChrome(for: next)
     phoneMenuItem?.state = next == .phone ? .on : .off
     emit(["type": "mode", "mode": next.rawValue])
+    emitChrome()
 
     switch next {
     case .phone:
@@ -204,6 +263,8 @@ final class MacHost: NSObject {
         window.setFrame(frame, display: true, animate: true)
       }
     }
+    // Animated frame changes settle later; re-emit once the layout is final.
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in self?.emitChrome() }
   }
 
   private func emit(_ event: [String: Any]) {
@@ -214,6 +275,7 @@ final class MacHost: NSObject {
     eventSink = sink
     if sink != nil {
       sink?(["type": "mode", "mode": mode.rawValue])
+      sink?(chromeMetrics())
     }
   }
 

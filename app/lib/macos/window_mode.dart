@@ -29,6 +29,47 @@ enum MacWindowMode {
   static const double phoneWidth = 470;
 }
 
+/// Native window chrome geometry reported by `MacHost.chromeMetrics()`.
+///
+/// [topInset] and [leftInset] are in logical points and already include a small
+/// gap around the traffic-light buttons; both are 0 in full screen and in the
+/// phone layout (where the system title bar reserves its own space).
+class MacWindowChromeMetrics {
+  const MacWindowChromeMetrics({this.topInset = 0, this.leftInset = 0, this.fullScreen = false, this.phone = false});
+
+  final double topInset;
+  final double leftInset;
+  final bool fullScreen;
+  final bool phone;
+
+  static const MacWindowChromeMetrics zero = MacWindowChromeMetrics();
+
+  static MacWindowChromeMetrics? fromMap(Object? raw) {
+    if (raw is! Map) return null;
+    double metric(Object? v) => v is num && v.isFinite && v >= 0 ? v.toDouble() : 0;
+    return MacWindowChromeMetrics(
+      topInset: metric(raw['topInset']),
+      leftInset: metric(raw['leftInset']),
+      fullScreen: raw['fullScreen'] == true,
+      phone: raw['phone'] == true,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is MacWindowChromeMetrics &&
+      other.topInset == topInset &&
+      other.leftInset == leftInset &&
+      other.fullScreen == fullScreen &&
+      other.phone == phone;
+
+  @override
+  int get hashCode => Object.hash(topInset, leftInset, fullScreen, phone);
+
+  @override
+  String toString() => 'MacWindowChromeMetrics(top: $topInset, left: $leftInset, fullScreen: $fullScreen, phone: $phone)';
+}
+
 /// 原生窗口的 Dart 侧。所有调用都可以安全失败。
 class MacWindow {
   MacWindow._();
@@ -38,6 +79,9 @@ class MacWindow {
 
   /// 当前版式；原生菜单和 App 内设置都改它。
   static final ValueNotifier<MacWindowMode> mode = ValueNotifier(MacWindowMode.adaptive);
+
+  /// Native chrome geometry (traffic lights). Updated from window events.
+  static final ValueNotifier<MacWindowChromeMetrics> chrome = ValueNotifier(MacWindowChromeMetrics.zero);
 
   static StreamSubscription<Object?>? _subscription;
   static bool _started = false;
@@ -50,9 +94,13 @@ class MacWindow {
       _subscription = _events.receiveBroadcastStream().listen(
         (raw) {
           if (raw is! Map) return;
-          if (raw['type'] != 'mode') return;
-          final next = MacWindowMode.parse(raw['mode']);
-          if (next != null && next != mode.value) mode.value = next;
+          if (raw['type'] == 'mode') {
+            final next = MacWindowMode.parse(raw['mode']);
+            if (next != null && next != mode.value) mode.value = next;
+          } else if (raw['type'] == 'chrome') {
+            final next = MacWindowChromeMetrics.fromMap(raw);
+            if (next != null && next != chrome.value) chrome.value = next;
+          }
         },
         onError: (Object _) {},
       );
@@ -69,6 +117,17 @@ class MacWindow {
       // 非 macOS：无窗口版式。
     } on PlatformException {
       // 读不到就按默认。
+    }
+    try {
+      final raw = await _methods
+          .invokeMethod<Object?>('chrome')
+          .timeout(const Duration(seconds: 2), onTimeout: () => null);
+      final metrics = MacWindowChromeMetrics.fromMap(raw);
+      if (metrics != null) chrome.value = metrics;
+    } on MissingPluginException {
+      // 非 macOS：无窗口装饰。
+    } on PlatformException {
+      // 读不到就按 0 留白。
     }
   }
 
@@ -105,6 +164,7 @@ class MacWindow {
     _subscription = null;
     _started = false;
     mode.value = MacWindowMode.adaptive;
+    chrome.value = MacWindowChromeMetrics.zero;
   }
 }
 

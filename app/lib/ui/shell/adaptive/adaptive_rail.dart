@@ -52,7 +52,9 @@ class AdaptiveRail extends ConsumerWidget {
   /// Top of the first key: centred on the chat header's bar.
   static double topOf(BuildContext context) {
     final bar = macDesktopUi ? 44.0 : ChatHeader.barHeightOf(context);
-    final base = macDesktopUi ? MacWindowChrome.titleBarHeight : MediaQuery.paddingOf(context).top;
+    // MediaQuery.padding.top already carries the native traffic-light inset on
+    // macOS adaptive (MacWindowInsets) and is 0 in phone mode / full screen.
+    final base = MediaQuery.paddingOf(context).top;
     return base + (bar - AdaptiveMetrics.key) / 2;
   }
 
