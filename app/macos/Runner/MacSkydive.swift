@@ -360,7 +360,9 @@ final class MacSkydive: NSObject {
   /// Maps a ScreenCaptureKit error to "permission declined" only when the
   /// system actually says so; other failures stay capture-service errors.
   private static func isScreenCaptureDenied(error: NSError) -> Bool {
-    if error.domain == SCStreamErrorDomain && error.code == -3801 { return true }
+    // Literal domain: the SCStreamErrorDomain constant needs macOS 12.3 while
+    // this app still supports macOS 12.0.
+    if error.domain == "SCStreamErrorDomain" && error.code == -3801 { return true }
     if error.domain == NSCocoaErrorDomain && error.code == 257 { return true }
     return false
   }
