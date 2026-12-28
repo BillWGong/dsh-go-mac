@@ -413,7 +413,7 @@ void main() {
     TextEditingController input() => tester.widget<TextField>(find.byType(TextField).last).controller!;
     const draft = TextEditingValue(text: 'one two', selection: TextSelection(baseOffset: 2, extentOffset: 5));
     input().value = draft;
-    for (final width in [1100.0, 940.0]) {
+    for (final width in [1100.0, 800.0]) {
       tester.view.physicalSize = Size(width * 2, 1688);
       await run(tester, 500);
       expect(input().value, draft);
@@ -697,8 +697,9 @@ void main() {
       await run(tester, 400);
 
       expect(find.text('2 台设备 · 4 个 Agent'), findsOneWidget);
-      expect(find.text('这台电脑'), findsOneWidget);
-      expect(find.text('小米 14'), findsOneWidget);
+      // Device names appear on the map and in the desktop inspector.
+      expect(find.text('这台电脑'), findsWidgets);
+      expect(find.text('小米 14'), findsWidgets);
 
       // Tapping the neighbour phone cell opens its panel without a broken "进入对话"/"新对话" button,
       // and tapping it a second time never crashes or switches activeHostProvider.
@@ -803,10 +804,11 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(SchedulerBinding.instance.transientCallbackCount, 0);
     expect(find.text('3 台设备 · 3 个 Agent'), findsOneWidget);
-    expect(find.text('小米 14'), findsOneWidget);
-    expect(find.text('Pixel 9'), findsOneWidget);
+    // The map draws device names and the desktop inspector lists them too.
+    expect(find.text('小米 14'), findsWidgets);
+    expect(find.text('Pixel 9'), findsWidgets);
 
-    await tester.tap(find.text('小米 14'));
+    await tester.tap(find.descendant(of: find.byType(HiveMap), matching: find.text('小米 14')));
     await run(tester, 500);
     expect(find.text('已连接'), findsOneWidget);
     expect(find.text('这里还没有 Agent'), findsOneWidget);

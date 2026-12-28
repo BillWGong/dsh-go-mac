@@ -52,7 +52,15 @@ class HivePage extends ConsumerStatefulWidget {
   static Route<void> route() => MaterialPageRoute<void>(builder: (_) => const HiveInFront(child: HivePage()));
 
   /// From here on the rooms, the map and what was said stand side by side.
-  static const wideMin = 960.0;
+  ///
+  /// Matches the desktop shell's expanded width (840): the macOS window minimum
+  /// is 860, so a normal desktop window never falls back to the phone layout.
+  /// The phone layout only appears in the phone window mode (470pt content).
+  static const wideMin = 840.0;
+
+  /// From here on the right inspector (devices & agents, waiting, activity)
+  /// stands as its own column; narrower desktop windows open it over the map.
+  static const inspectorMin = 1120.0;
 
   @override
   ConsumerState<HivePage> createState() => _HivePageState();
@@ -68,6 +76,12 @@ class _HivePageState extends ConsumerState<HivePage> {
   late final Timer _clock;
   String? _picked;
   HostRef? _device;
+
+  /// Desktop: room search, collapsible inspector and the live strip memory.
+  final _search = TextEditingController();
+  String _query = '';
+  bool _inspectorOpen = false;
+  final _liveMemory = HiveLiveMemory();
 
   final _map = GlobalKey();
 
@@ -93,6 +107,7 @@ class _HivePageState extends ConsumerState<HivePage> {
   void dispose() {
     _play?.cancel();
     _clock.cancel();
+    _search.dispose();
     super.dispose();
   }
 
@@ -265,10 +280,6 @@ class _HivePageState extends ConsumerState<HivePage> {
     final index = model.devices.indexWhere((source) => source.host == _device);
     final device = index < 0 ? null : index;
     if (device == null) _device = null;
-    if (MediaQuery.sizeOf(context).width >= HivePage.wideMin) {
-      return _wide(context, live, model, news, picked, device, now, head);
-    }
-
     // Whoever is at work or held up, but for those whose question stands above already. Which
     // device is said where it is not all on one.
     final asked = head != null
@@ -286,6 +297,9 @@ class _HivePageState extends ConsumerState<HivePage> {
     final atWork = <HiveLiveOf>[
       for (final cell in busy) (cell: cell, task: cell.task, where: apart ? model.devices[cell.device].name : null),
     ];
+    if (MediaQuery.sizeOf(context).width >= HivePage.wideMin) {
+      return _wide(context, live, model, news, picked, device, now, head, atWork);
+    }
 
     return Stack(
       children: [
@@ -381,8 +395,10 @@ class _HivePageState extends ConsumerState<HivePage> {
     onHeight: _covered,
   );
 
-  /// A wide window: the rooms on the left, the map and the hour under it in the middle,
-  /// what was said on the right, all at once.
+  /// A wide desktop window: rooms on the left, the map and what is happening now in
+  /// the middle, and (from [HivePage.inspectorMin]) devices, waiting items and activity
+  /// on the right. Narrower desktop windows keep two columns and open the inspector
+  /// over the map on demand — the phone layout only appears in phone window mode.
   Widget _wide(
     BuildContext context,
     HiveModel live,
@@ -392,9 +408,18 @@ class _HivePageState extends ConsumerState<HivePage> {
     int? device,
     int now,
     int? head,
+    List<HiveLiveOf> atWork,
   ) {
     final l10n = context.l10n, theme = Theme.of(context), colors = DshColors.of(context);
-    final width = MediaQuery.sizeOf(context).width;
+    final media = MediaQuery.of(context);
+    final width = media.size.width;
+    final threeColumn = width >= HivePage.inspectorMin;
+    // Native traffic-light inset on macOS adaptive layout (0 in phone mode/full screen).
+    final top = media.padding.top;
+    final query = _query.trim().toLowerCase();
+    final roomsShown = query.isEmpty
+        ? model.rooms
+        : [for (final room in model.rooms) if (room.view.title.toLowerCase().contains(query)) room];
     Widget label(String text, [int? count]) => SizedBox(
       height: 28,
       child: Row(
@@ -406,121 +431,338 @@ class _HivePageState extends ConsumerState<HivePage> {
         ],
       ),
     );
-    final newRoom = live.agents == 0 ? null : HiveNewRoomRow(onTap: () => unawaited(_newRoom()));
+    final newRoom = live.agents == 0 ? null : HiveNewRoomRow(key: const ValueKey('hive-new-room-row'), onTap: () => unawaited(_newRoom()));
     final rooms = ListView(
       padding: const EdgeInsets.only(bottom: 16),
       children: [
-        for (final room in model.rooms)
+        for (final room in roomsShown)
           Padding(
             key: ValueKey(room.id),
             padding: const EdgeInsets.only(bottom: 10),
             child: HiveRoomCard(room: room, model: model, now: now, onTap: () => _open(room.id)),
           ),
         if (model.rooms.isEmpty) HiveFirstRoom(nobody: live.agents == 0),
+        if (model.rooms.isNotEmpty && roomsShown.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 24),
+            child: Text(
+              l10n.botsNoResults,
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
+            ),
+          ),
         ?newRoom,
       ],
     );
+    final header = Padding(
+      padding: EdgeInsets.fromLTRB(12, top + 8, 16, 8),
+      child: Row(
+        children: [
+          IconButton(
+            key: const ValueKey('hive-back'),
+            tooltip: l10n.commonBack,
+            icon: Icon(AppIcons.back, size: 20),
+            onPressed: () => Navigator.of(context).maybePop(),
+          ),
+          const SizedBox(width: 2),
+          Icon(AppIcons.hive, size: 20, color: HiveTint.of(context).honey),
+          const SizedBox(width: 8),
+          Semantics(
+            header: true,
+            child: Text(l10n.hiveTitle, style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600)),
+          ),
+          const SizedBox(width: 12),
+          Flexible(
+            child: Text(
+              _counts(context, model),
+              overflow: TextOverflow.ellipsis,
+              style: AppType.tabular(theme.textTheme.bodySmall!.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+            ),
+          ),
+          const Spacer(),
+          if (!threeColumn)
+            IconButton(
+              key: const ValueKey('hive-inspector-toggle'),
+              tooltip: l10n.desktopHiveActivity,
+              isSelected: _inspectorOpen,
+              icon: const Icon(Icons.view_sidebar_outlined, size: 20),
+              onPressed: () => setState(() => _inspectorOpen = !_inspectorOpen),
+            ),
+          if (live.agents > 0) ...[
+            const SizedBox(width: 6),
+            IconButton.filledTonal(
+              key: const ValueKey('hive-new-room'),
+              tooltip: l10n.hiveNewRoom,
+              onPressed: () => unawaited(_newRoom()),
+              icon: Icon(AppIcons.add, size: 18),
+            ),
+          ],
+        ],
+      ),
+    );
+    final leftColumn = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        TextField(
+          key: const ValueKey('hive-room-search'),
+          controller: _search,
+          onChanged: (value) => setState(() => _query = value),
+          decoration: InputDecoration(
+            isDense: true,
+            prefixIcon: const Icon(Icons.search_rounded, size: 18),
+            prefixIconConstraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+            suffixIcon: _query.isEmpty
+                ? null
+                : IconButton(
+                    tooltip: MaterialLocalizations.of(context).clearButtonTooltip,
+                    icon: const Icon(Icons.close_rounded, size: 16),
+                    onPressed: () {
+                      _search.clear();
+                      setState(() => _query = '');
+                    },
+                  ),
+            hintText: l10n.activityVerbSearch,
+            border: const OutlineInputBorder(),
+          ),
+          style: theme.textTheme.bodySmall,
+        ),
+        const SizedBox(height: 12),
+        if (head == null)
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 240),
+            child: SingleChildScrollView(
+              child: _waiting(live, shown: true, most: 1, padding: const EdgeInsets.only(bottom: 12)),
+            ),
+          ),
+        Padding(
+          padding: const EdgeInsetsDirectional.only(start: 4),
+          child: label(l10n.desktopHiveRooms, roomsShown.length),
+        ),
+        const SizedBox(height: 6),
+        Expanded(child: rooms),
+      ],
+    );
+    final rightInspector = _inspector(context, live, model, news, now, head, label);
     return HiveBackdrop(
       child: Scaffold(
         backgroundColor: Colors.transparent,
-        // Past this the three columns stop growing apart and stand together in the middle.
+        // Past this the columns stop growing apart and stand together in the middle.
         body: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 1760),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(28, 18, 28, 0),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                spacing: 28,
-                children: [
-                  SizedBox(
-                    width: (width * 0.22).clamp(256.0, 340.0),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Semantics(
-                          header: true,
-                          child: Text(
-                            l10n.hiveTitle,
-                            style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600),
-                          ),
-                        ),
-                        Text(
-                          _counts(context, model),
-                          style: AppType.tabular(
-                            theme.textTheme.bodySmall!.copyWith(color: theme.colorScheme.onSurfaceVariant),
-                          ),
-                        ),
-                        const SizedBox(height: 22),
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(maxHeight: 360),
-                          child: SingleChildScrollView(
-                            child: _waiting(
-                              live,
-                              shown: head == null,
-                              most: 1,
-                              padding: const EdgeInsets.only(bottom: 18),
-                            ),
-                          ),
-                        ),
-                        // In line with what waits, over cards as those are.
-                        Padding(
-                          padding: const EdgeInsetsDirectional.only(start: 4),
-                          child: label(l10n.desktopHiveRooms, model.rooms.length),
-                        ),
-                        const SizedBox(height: 8),
-                        Expanded(child: rooms),
-                      ],
-                    ),
-                  ),
-                  Expanded(
-                    child: LayoutBuilder(
-                      builder: (context, box) => MediaQuery(
-                        // The panel over the map keeps to this column.
-                        data: MediaQuery.of(context).copyWith(size: box.biggest),
-                        child: Stack(
+            child: Column(
+              children: [
+                header,
+                Expanded(
+                  child: Stack(
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 0, 20, 0),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          spacing: 20,
                           children: [
-                            _mapped(live, model, picked, device, roomy: true),
-                            _panel(model, picked, device, now),
+                            SizedBox(width: (width * 0.22).clamp(236.0, 320.0), child: leftColumn),
+                            Expanded(
+                              child: LayoutBuilder(
+                                builder: (context, box) => MediaQuery(
+                                  // The panel over the map keeps to this column.
+                                  data: MediaQuery.of(context).copyWith(size: box.biggest),
+                                  child: Stack(
+                                    children: [
+                                      Column(
+                                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                                        children: [
+                                          Expanded(child: _mapped(live, model, picked, device, roomy: true)),
+                                          if (atWork.isNotEmpty)
+                                            ConstrainedBox(
+                                              constraints: const BoxConstraints(maxHeight: 148),
+                                              child: SingleChildScrollView(
+                                                padding: const EdgeInsets.fromLTRB(4, 2, 4, 10),
+                                                child: HiveLive(
+                                                  who: atWork,
+                                                  now: now,
+                                                  memory: _liveMemory,
+                                                  trail: true,
+                                                  onOpen: (cell) => _pick(cell: cell.id),
+                                                ),
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                      _panel(model, picked, device, now),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                            if (threeColumn) SizedBox(width: (width * 0.24).clamp(280.0, 360.0), child: rightInspector),
                           ],
                         ),
                       ),
-                    ),
-                  ),
-                  SizedBox(
-                    width: (width * 0.24).clamp(280.0, 400.0),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        // On the rooms' line, under the page's title.
-                        SizedBox(height: theme.textTheme.titleLarge!.fontSize! * 1.4 + 18 + 22),
-                        label(l10n.desktopHiveActivity),
-                        const SizedBox(height: 8),
-                        Expanded(
-                          child: CustomScrollView(
-                            slivers: [
-                              SliverPadding(
-                                padding: const EdgeInsets.only(bottom: 16),
-                                sliver: HiveNewsList(
-                                  model: model,
-                                  events: news,
-                                  now: now,
-                                  onOpen: _open,
-                                  onPick: (cell) => _pick(cell: cell),
+                      if (!threeColumn && _inspectorOpen)
+                        Positioned(
+                          top: 0,
+                          right: 0,
+                          bottom: 0,
+                          width: (width * 0.34).clamp(280.0, 360.0),
+                          child: Material(
+                            key: const ValueKey('hive-inspector-overlay'),
+                            elevation: 8,
+                            color: theme.colorScheme.surfaceContainerLow,
+                            borderRadius: const BorderRadius.only(
+                              topLeft: Radius.circular(AppShape.lg),
+                              bottomLeft: Radius.circular(AppShape.lg),
+                            ),
+                            clipBehavior: Clip.antiAlias,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Padding(
+                                  padding: const EdgeInsets.fromLTRB(12, 8, 4, 0),
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          l10n.desktopHiveActivity,
+                                          style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+                                        ),
+                                      ),
+                                      IconButton(
+                                        key: const ValueKey('hive-inspector-close'),
+                                        tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+                                        icon: const Icon(Icons.close_rounded, size: 18),
+                                        onPressed: () => setState(() => _inspectorOpen = false),
+                                      ),
+                                    ],
+                                  ),
                                 ),
-                              ),
-                            ],
+                                Expanded(child: rightInspector),
+                              ],
+                            ),
                           ),
                         ),
-                      ],
-                    ),
+                    ],
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
         ),
       ),
+    );
+  }
+
+  /// Desktop inspector: devices & agents (with live state), what waits for the
+  /// person, and the room activity feed. Independent of the map's scroll.
+  Widget _inspector(
+    BuildContext context,
+    HiveModel live,
+    HiveModel model,
+    List<HiveEvent> news,
+    int now,
+    int? head,
+    Widget Function(String text, [int? count]) label,
+  ) {
+    final l10n = context.l10n, theme = Theme.of(context), scheme = theme.colorScheme, colors = DshColors.of(context);
+    final devices = <Widget>[];
+    for (var index = 0; index < model.devices.length; index++) {
+      final source = model.devices[index];
+      final cells = [
+        for (final cell in model.cells.values)
+          if (cell.device == index && !cell.isYou) cell,
+      ];
+      devices.add(
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    source.mobile ? Icons.phone_iphone_rounded : Icons.computer_rounded,
+                    size: 15,
+                    color: colors.textTertiary,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      source.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelMedium?.copyWith(color: scheme.onSurfaceVariant, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  if (cells.isNotEmpty)
+                    Text('${cells.length}', style: AppType.tabular(theme.textTheme.labelSmall!.copyWith(color: colors.textTertiary))),
+                ],
+              ),
+              const SizedBox(height: 4),
+              for (final cell in cells)
+                InkWell(
+                  key: ValueKey('hive-inspector-cell-${cell.id}'),
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () => _pick(cell: cell.id),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
+                    child: Row(
+                      children: [
+                        HiveGlyph.of(cell, size: 15),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            cell.task?.title ?? cell.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodySmall,
+                          ),
+                        ),
+                        Icon(
+                          cell.waiting
+                              ? Icons.pause_circle_filled_rounded
+                              : (cell.busy ? Icons.circle : Icons.circle_outlined),
+                          size: cell.busy || cell.waiting ? 10 : 8,
+                          color: cell.waiting
+                              ? scheme.tertiary
+                              : (cell.busy ? scheme.primary : scheme.onSurfaceVariant.withValues(alpha: 0.6)),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+    }
+    return CustomScrollView(
+      key: const ValueKey('hive-inspector'),
+      slivers: [
+        SliverToBoxAdapter(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              label(l10n.desktopDevices, model.devices.length),
+              ...devices,
+              if (head == null)
+                _waiting(live, shown: true, most: 2, padding: const EdgeInsets.only(bottom: 10)),
+              label(l10n.desktopHiveActivity, news.length),
+              const SizedBox(height: 2),
+            ],
+          ),
+        ),
+        SliverPadding(
+          padding: const EdgeInsets.only(bottom: 16),
+          sliver: HiveNewsList(
+            model: model,
+            events: news,
+            now: now,
+            onOpen: _open,
+            onPick: (cell) => _pick(cell: cell),
+          ),
+        ),
+      ],
     );
   }
 }

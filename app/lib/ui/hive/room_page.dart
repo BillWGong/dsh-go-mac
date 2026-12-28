@@ -215,8 +215,9 @@ class _RoomPageState extends ConsumerState<RoomPage> {
                                     ),
                                   ),
                                   // The tasks beside the talk, all of them in view.
+                                  // A narrower desktop window gives the talk more room.
                                   SizedBox(
-                                    width: 360,
+                                    width: size.width >= HivePage.inspectorMin ? 360 : 300,
                                     child: SingleChildScrollView(
                                       padding: const EdgeInsets.only(bottom: 16),
                                       child: RoomBoard(room: room, model: model, now: now, most: double.infinity),
