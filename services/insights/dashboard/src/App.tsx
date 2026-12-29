@@ -426,7 +426,7 @@ function Dashboard({ onSignedOut }: { onSignedOut: () => void }) {
                     <th>提示已展示</th>
                     <th>点击</th>
                     <th>已升级启动</th>
-                    <th>展示→升级转化</th>
+                    <th>升级启动数 / 检测数</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -437,7 +437,7 @@ function Dashboard({ onSignedOut }: { onSignedOut: () => void }) {
                       <td>{row.noticeShown.toLocaleString()}</td>
                       <td>{row.clicked.toLocaleString()}</td>
                       <td>{row.upgraded.toLocaleString()}</td>
-                      <td>{pct(row.conversion)}</td>
+                      <td>{row.detected ? pct(row.conversion) : '—'}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -445,7 +445,7 @@ function Dashboard({ onSignedOut }: { onSignedOut: () => void }) {
             </div>
           )}
           <p className="sub" style={{ marginTop: 10 }}>
-            更新到达为观察性转化，不代表因果；下载或打开 DMG 不计入升级，只有新版本实际启动成功才计为已升级。
+            各阶段分别按安装实例去重，可能涉及不同实例。升级启动数包括手动更新后首次启动的上报。仅下载或打开 DMG 不计入升级。
           </p>
         </section>
 
