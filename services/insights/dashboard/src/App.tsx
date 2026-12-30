@@ -341,7 +341,7 @@ function Dashboard({ onSignedOut }: { onSignedOut: () => void }) {
         <section id="features" className="section">
           <div className="section-head">
             <h2>功能使用</h2>
-            <span className="sub">白名单功能 · 近 30 日</span>
+            <span className="sub">近 30 日 · 同日快照去重 · 首次事件按安装计一次</span>
           </div>
           {features.length === 0 ? (
             <p className="empty">暂无功能使用数据</p>
@@ -377,10 +377,18 @@ function Dashboard({ onSignedOut }: { onSignedOut: () => void }) {
             <span className="sub">匿名聚合 · 近 30 日 · 首次任务完成率、任务成功率与后续复用</span>
           </div>
           <div className="stats" style={{ marginBottom: 14 }}>
-            <Stat label="首次任务完成率" value={pct(activation.firstTaskCompletionRate)} sub="首次发送安装中有首个成功任务" />
-            <Stat label="任务成功率" value={pct(activation.taskSuccessRate)} sub="成功 / (成功 + 失败 + 取消)" />
-            <Stat label="首次发送后复用" value={pct(activation.revisitAfterFirstSendRate)} sub="首次发送后在更晚日期再次活跃" />
+            <Stat label="发送后完成任务" value={pct(activation.firstTaskCompletionRate)}
+              sub={activation.resultObservedInstalls
+                ? `完成 ${activation.firstTaskCompletedInstalls} / 发送 ${activation.firstSendInstalls} 台，其中 ${activation.resultObservedInstalls} 台有结果上报`
+                : '暂无对应任务结果，暂不计算'} />
+            <Stat label="任务成功率" value={pct(activation.taskSuccessRate)}
+              sub={`成功 ${activation.tasks.done} · 失败 ${activation.tasks.failed} · 取消 ${activation.tasks.cancelled}`} />
+            <Stat label="首次发送后回访" value={pct(activation.revisitAfterFirstSendRate)}
+              sub={`后续日期再次活跃 ${activation.revisitedInstalls} / ${activation.revisitEligibleInstalls} 台，排除今日首次发送`} />
+            <Stat label="多日完成任务" value={activation.repeatTaskInstalls7d?.toLocaleString() ?? '—'}
+              sub="近 7 个 UTC 日内，至少 2 天有成功任务的安装数" />
           </div>
+          <p className="sub">仅统计已开启统计并成功上报的安装。旧版任务结果可能缺失。首次事件以统计窗口内可见记录为准，同日事件无法判断先后。</p>
           {activation.stages.length === 0 ? (
             <p className="empty">暂无激活数据</p>
           ) : (
@@ -426,7 +434,7 @@ function Dashboard({ onSignedOut }: { onSignedOut: () => void }) {
                     <th>提示已展示</th>
                     <th>点击</th>
                     <th>已升级启动</th>
-                    <th>展示→升级转化</th>
+                    <th>升级启动数 / 检测数</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -437,7 +445,7 @@ function Dashboard({ onSignedOut }: { onSignedOut: () => void }) {
                       <td>{row.noticeShown.toLocaleString()}</td>
                       <td>{row.clicked.toLocaleString()}</td>
                       <td>{row.upgraded.toLocaleString()}</td>
-                      <td>{pct(row.conversion)}</td>
+                      <td>{row.detected ? pct(row.conversion) : '—'}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -445,7 +453,7 @@ function Dashboard({ onSignedOut }: { onSignedOut: () => void }) {
             </div>
           )}
           <p className="sub" style={{ marginTop: 10 }}>
-            更新到达为观察性转化，不代表因果；下载或打开 DMG 不计入升级，只有新版本实际启动成功才计为已升级。
+            各阶段分别按安装实例去重，可能涉及不同实例。升级启动数包括手动更新后首次启动的上报。仅下载或打开 DMG 不计入升级。
           </p>
         </section>
 

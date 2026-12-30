@@ -208,3 +208,52 @@ function addDay(day: string, delta: number): string {
   date.setUTCDate(date.getUTCDate() + delta);
   return date.toISOString().slice(0, 10);
 }
+
+test('mixed 2.1.1 and 2.4.0 daily keys reconcile on read without altering existing rows', (t) => {
+  const store = tempStore(t);
+  const now = new Date('2026-12-30T12:00:00Z');
+  const day = utcDay(now);
+  for (const [key, count] of [['feature_use:chat:', 5], ['feature_use:chat:20261230', 7], ['feature_use:chat:', 4]] as const) {
+    store.ingest(batch(day, [event(day, 'chat', count, key)]), 'ZZ', now);
+  }
+  const read = () => (store.analytics(30, 5, now).features as { feature: string; uses: number }[]).find(f => f.feature === 'chat')!.uses;
+  assert.equal(read(), 7);
+  assert.equal(chatTotal(store), 12);
+  store.ingest(batch(day, [event(day, 'chat', 2, 'different:20261230')]), 'ZZ', now);
+  store.ingest(batch('2026-12-29', [event('2026-12-29', 'chat', 3, 'feature_use:chat:')]), 'ZZ', now);
+  store.ingest(batch(day, [event(day, 'chat', 2, 'feature_use:chat:')], 'install_another_001'), 'ZZ', now);
+  assert.equal(read(), 14);
+});
+
+test('first milestones deduplicate legacy repeats and require a matching sender and day', (t) => {
+  const store = tempStore(t);
+  const now = new Date('2026-12-30T12:00:00Z');
+  const day = utcDay(now);
+  const yesterday = addDay(day, -1);
+  const read = () => (store.analytics(30, 5, now) as Record<string, any>).activation;
+  store.ingest(batch(day, [event(day, 'first_send', 10)]), 'ZZ', now);
+  store.ingest(batch(day, [event(day, 'first_task_done')], 'install_unrelated_01'), 'ZZ', now);
+  store.ingest(batch(yesterday, [event(yesterday, 'first_task_done')]), 'ZZ', now);
+  assert.equal(read().firstTaskCompletionRate, null);
+  assert.equal(read().firstSendInstalls, 1);
+  assert.equal(read().revisitAfterFirstSendRate, null);
+  assert.equal(read().stages.find((s: any) => s.stage === 'first_send').uses, 1);
+  store.ingest(batch(day, [event(day, 'task_failed')]), 'ZZ', now);
+  assert.equal(read().firstTaskCompletionRate, 0);
+  store.ingest(batch(day, [event(day, 'task_done')]), 'ZZ', now);
+  assert.equal(read().firstTaskCompletionRate, 1);
+  assert.equal(read().taskSuccessRate, 0.5);
+});
+
+test('repeated task use needs two distinct success days in the last seven UTC days', (t) => {
+  const store = tempStore(t);
+  const now = new Date('2026-12-30T12:00:00Z');
+  const day = utcDay(now);
+  const repeat = () => (store.analytics(30, 5, now) as Record<string, any>).activation.repeatTaskInstalls7d;
+  store.ingest(batch(day, [event(day, 'task_done', 32)]), 'ZZ', now);
+  store.ingest(batch(addDay(day, -7), [event(addDay(day, -7), 'task_done')]), 'ZZ', now);
+  store.ingest(batch(addDay(day, -3), [event(addDay(day, -3), 'task_cancelled')]), 'ZZ', now);
+  assert.equal(repeat(), 0);
+  store.ingest(batch(addDay(day, -6), [event(addDay(day, -6), 'task_done')]), 'ZZ', now);
+  assert.equal(repeat(), 1);
+});
