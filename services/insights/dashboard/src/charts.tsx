@@ -1,5 +1,4 @@
-import { useMemo } from 'react';
-
+import { useEffect, useRef, useState, useId } from 'react';
 export interface LineSeries {
   label: string;
   color: string;
@@ -9,58 +8,164 @@ export interface LineSeries {
 export function LineChart({
   series,
   labels,
-  height = 200,
+  height = 252,
 }: {
   series: LineSeries[];
   labels: string[];
   height?: number;
 }) {
-  const width = 720;
-  const padding = { top: 14, right: 14, bottom: 24, left: 40 };
-  const innerW = width - padding.left - padding.right;
-  const innerH = height - padding.top - padding.bottom;
-  const max = useMemo(() => {
-    const all = series.flatMap((s) => s.values);
-    return Math.max(1, ...all);
-  }, [series]);
-  const count = Math.max(1, labels.length - 1);
-  const x = (i: number) => padding.left + (i / count) * innerW;
-  const y = (v: number) => padding.top + innerH - (v / max) * innerH;
-  const ticks = [0, 0.25, 0.5, 0.75, 1].map((t) => Math.round(max * t));
-  const labelStep = labels.length > 16 ? Math.ceil(labels.length / 8) : 1;
-
+  const box = useRef<HTMLDivElement>(null);
+  const uid = useId();
+  const [width, resize] = useState(720);
+  const [point, select] = useState<number | null>(null);
+  useEffect(() => {
+    const observer = new ResizeObserver(([item]) => {
+      if (item) resize(Math.max(180, item.contentRect.width));
+    });
+    observer.observe(box.current!);
+    return () => observer.disconnect();
+  }, []);
+  const count = labels.length - 1;
+  const top = 16,
+    bottom = height - 30;
+  const step = Math.max(1, Math.ceil(Math.max(...series.flatMap((s) => s.values), 0) / 4));
+  const x = (i: number) => 30 + (i * (width - 51)) / Math.max(1, count);
+  const y = (v: number) => bottom - (v / (4 * step)) * (bottom - top);
+  const ticks = Math.min(count, Math.max(1, Math.floor((width - 51) / 74)));
+  const i = point === null ? null : Math.min(point, count);
   return (
-    <svg className="chart" viewBox={`0 0 ${width} ${height}`} role="img" aria-label="趋势图">
-      {ticks.map((tick) => (
-        <g key={tick}>
-          <line x1={padding.left} x2={width - padding.right} y1={y(tick)} y2={y(tick)} className="grid" />
-          <text x={padding.left - 8} y={y(tick) + 4} className="axis" textAnchor="end">
-            {tick}
-          </text>
-        </g>
-      ))}
-      {labels.map((label, i) =>
-        i % labelStep === 0 ? (
-          <text key={label} x={x(i)} y={height - 6} className="axis" textAnchor="middle">
-            {label.slice(5)}
-          </text>
-        ) : null,
-      )}
-      {series.map((s) => {
-        if (s.values.length === 0) return null;
-        const points = s.values.map((v, i) => `${x(i)},${y(v)}`).join(' ');
-        return (
-          <g key={s.label}>
-            <polyline points={points} fill="none" stroke={s.color} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
-            {s.values.map((v, i) => (
-              <circle key={i} cx={x(i)} cy={y(v)} r={s.values.length > 40 ? 1.5 : 2.5} fill={s.color}>
-                <title>{`${labels[i] ?? ''} · ${s.label}: ${v}`}</title>
-              </circle>
+    <div className="plot" ref={box}>
+      {count < 0 ? (
+        <p className="empty">暂无趋势数据</p>
+      ) : (
+        <>
+          <svg
+            width="100%"
+            height={height}
+            viewBox={`0 0 ${width} ${height}`}
+            role="slider"
+            tabIndex={0}
+            aria-label="逐日趋势，左右键查看"
+            aria-valuemin={0}
+            aria-valuemax={count}
+            aria-valuenow={i ?? count}
+            aria-valuetext={
+              labels[i ?? count] + ' ' + series.map((s) => s.label + ' ' + s.values[i ?? count]).join(' ')
+            }
+            onKeyDown={(e) => {
+              if (['ArrowLeft', 'ArrowRight'].includes(e.key)) {
+                e.preventDefault();
+                select(Math.min(count, Math.max(0, (i ?? count) + (e.key === 'ArrowLeft' ? -1 : 1))));
+              }
+              if (e.key === 'Escape') select(null);
+            }}
+            onBlur={() => select(null)}
+            onPointerLeave={(e) => {
+              if (e.pointerType === 'mouse') select(null);
+            }}
+            onPointerMove={(e) =>
+              select(
+                Math.max(
+                  0,
+                  Math.min(
+                    count,
+                    Math.round(
+                      ((e.clientX - e.currentTarget.getBoundingClientRect().left - 30) * count) / (width - 51),
+                    ),
+                  ),
+                ),
+              )
+            }
+            onClick={(e) =>
+              select(
+                Math.max(
+                  0,
+                  Math.min(
+                    count,
+                    Math.round(
+                      ((e.clientX - e.currentTarget.getBoundingClientRect().left - 30) * count) / (width - 51),
+                    ),
+                  ),
+                ),
+              )
+            }
+          >
+            <defs>
+              <linearGradient id={uid} x1="0" x2="0" y1="0" y2="1">
+                <stop stopColor={series[0]?.color} stopOpacity=".16" />
+                <stop offset="100%" stopColor={series[0]?.color} stopOpacity="0" />
+              </linearGradient>
+            </defs>
+            {[0, 1, 2, 3, 4].map((j) => (
+              <g key={j}>
+                <line
+                  x1="30"
+                  x2={width - 21}
+                  y1={y(j * step)}
+                  y2={y(j * step)}
+                  stroke="var(--line)"
+                  strokeDasharray="3 4"
+                />
+                <text x="21" y={y(j * step) + 4} textAnchor="end">
+                  {j * step}
+                </text>
+              </g>
             ))}
-          </g>
-        );
-      })}
-    </svg>
+            {Array.from({ length: ticks + 1 }, (_, j) => Math.round((j * count) / (ticks || 1))).map((j) => (
+              <text key={j} x={x(j)} y={height - 4} textAnchor="middle">
+                {labels[j]?.slice(5)}
+              </text>
+            ))}
+            {series.map((s, j) => {
+              const points = s.values.map((v, k) => x(k) + ',' + y(v)).join(' ');
+              return (
+                <g key={s.label}>
+                  {!j && (
+                    <polygon
+                      points={`${x(0)},${bottom} ${points} ${x(count)},${bottom}`}
+                      fill={'url(#' + uid + ')'}
+                    />
+                  )}
+                  <polyline
+                    points={points}
+                    stroke={s.color}
+                    fill="none"
+                    strokeWidth={2.4}
+                    strokeLinejoin="round"
+                    strokeLinecap="round"
+                  />
+                  <circle
+                    cx={x(i ?? count)}
+                    cy={y(s.values[i ?? count] ?? 0)}
+                    r="4.5"
+                    fill={s.color}
+                    stroke="var(--card)"
+                    strokeWidth="2"
+                  />
+                </g>
+              );
+            })}
+            {i !== null && (
+              <line x1={x(i)} x2={x(i)} y1={top} y2={bottom} stroke="var(--muted)" strokeDasharray="3 4" />
+            )}
+          </svg>
+          {i !== null && (
+            <div
+              className="tip"
+              style={{ left: Math.max(0, Math.min(width - 158, x(i) + (x(i) > width / 2 ? -166 : 12))) }}
+            >
+              {labels[i]}
+              {series.map((s) => (
+                <div key={s.label}>
+                  {s.label}
+                  <b>{s.values[i]}</b>
+                </div>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+    </div>
   );
 }
 
@@ -88,7 +193,12 @@ export function BarList({
             </span>
           </div>
           <div className="bar-track">
-            <div className="bar-fill" style={{ width: `${Math.max(2, (item.value / max) * 100)}%` }} />
+            <div
+              className="bar-fill"
+              style={{
+                width: `${item.hint?.endsWith('%') ? Number.parseFloat(item.hint) : (item.value / max) * 100}%`,
+              }}
+            />
           </div>
         </li>
       ))}
@@ -103,7 +213,7 @@ export function Sparkbars({ values, labels }: { values: number[]; labels?: strin
     <div className="sparkbars" role="img" aria-label="每日接收量">
       {values.map((value, i) => (
         <div key={i} className="spark-col" title={`${labels?.[i] ?? ''}: ${value}`}>
-          <div className="spark-fill" style={{ height: `${Math.max(3, (value / max) * 100)}%` }} />
+          <div className="spark-fill" style={{ height: `${(value / max) * 100}%` }} />
         </div>
       ))}
     </div>
