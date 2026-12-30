@@ -396,7 +396,7 @@ void _observeRemoteLink(Ref ref, HostLink link, HostKind kind) {
   var reportedTry = false;
   var reportedOk = false;
   void Function(UsageOutcome, {UsageOperation? actual})? settle;
-  final sub = link.statuses.listen((status) {
+  void observe(HostLinkStatus status) {
     switch (status.phase) {
       case HostLinkPhase.connecting:
       case HostLinkPhase.reconnecting:
@@ -427,7 +427,12 @@ void _observeRemoteLink(Ref ref, HostLink link, HostKind kind) {
         settle?.call(UsageOutcome.unknown);
         settle = null;
     }
-  });
+  }
+
+  // A broadcast link may already be connecting when this observer attaches.
+  // Sample the actual phase. A connected snapshot alone cannot prove a retry.
+  final sub = link.statuses.listen(observe);
+  observe(link.status);
   ref.onDispose(() {
     settle?.call(UsageOutcome.cancelled);
     unawaited(sub.cancel());

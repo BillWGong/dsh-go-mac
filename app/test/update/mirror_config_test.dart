@@ -1,5 +1,5 @@
-// Update sources without a beta channel token: compare our release feed and
-// GitHub, with accelerators as a last resort. Never use go.chimneys.ai here.
+// The Mac app ships with GitHub and fallback accelerators. Also exercise
+// explicitly configured alternate feeds and channels.
 // The copy can be moved or dropped at build time
 // (DSH_UPDATE_MIRROR).
 
@@ -46,18 +46,32 @@ void main() {
       expect([for (final e in endpoints) e.url.host], isNot(contains('go.chimneys.ai')));
     });
 
-    test('the shipped configuration uses the DSH Go Mac mirror first', () {
+    test('the shipped Mac configuration has no retired feed or download mirror', () {
       final shipped = defaultUpdateSources();
       expect(shipped.channel, isNull);
-      expect(shipped.feed.toString(), macUpdateFeedUrl);
-      expect(shipped.mirrors.map((m) => m.id), ['dshgo', 'github', 'ghfast', 'gh-proxy']);
-      expect(shipped.metadataEndpoints().map((e) => e.id), [
-        'feed',
+      expect(shipped.feed, isNull);
+      expect(shipped.mirrors.map((m) => m.id), ['github', 'ghfast', 'gh-proxy']);
+      expect(shipped.metadataEndpoints(preferred: 'feed').map((e) => e.id), [
         'manifest:github',
         'api',
         'manifest:ghfast',
         'manifest:gh-proxy',
       ]);
+      final dmg = githubReleaseAsset('v2.4.0', 'dsh-go-mac-2.4.0-macos-arm64.dmg');
+      final downloads = shipped.downloadUrls([dmg], preferredMirror: 'dshgo');
+      expect(downloads.map((d) => d.url.host), ['github.com', 'ghfast.top', 'gh-proxy.com']);
+    });
+
+    test('Mac can reach its last resort when both GitHub endpoints fail', () async {
+      final http = FakeHttp({
+        _manifest: (_, _) => textResponse('Unavailable', status: 503),
+        _api: (_, _) => textResponse('Unavailable', status: 503),
+        'https://ghfast.top/$_manifest': (_, _) => textResponse(fixture('update.json')),
+        'https://gh-proxy.com/$_manifest': (_, _) => textResponse('Unavailable', status: 503),
+      });
+      final result = await UpdateChecker(http: http, sources: defaultUpdateSources()).check(preferred: 'feed');
+      expect((result as CheckFound).endpoint.id, 'manifest:ghfast');
+      expect(http.urls, [_manifest, _api, 'https://ghfast.top/$_manifest', 'https://gh-proxy.com/$_manifest']);
     });
 
     test('preference cannot move an accelerator ahead of official sources', () {

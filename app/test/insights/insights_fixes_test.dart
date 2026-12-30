@@ -53,6 +53,35 @@ void main() {
     expect(((batch['events'] as List).single as Map)['name'], 'first_send');
   });
 
+  test('activation markers survive reload and pruning without suppressing real task totals', () {
+    final queue = InsightsQueue();
+    for (final feature in [InsightsFeature.firstSend, InsightsFeature.firstReply, InsightsFeature.firstTaskDone]) {
+      queue.recordFeature('2026-12-24', '2.4.0', feature);
+      queue.recordFeature('2026-12-24', '2.4.0', feature);
+    }
+    expect(queue.days.values.single.events.values.map((e) => e.count), [1, 1, 1]);
+    final loaded = InsightsQueue.decode(queue.encode())..prune('2027-01-26');
+    expect(loaded.isEmpty, isTrue);
+    final again = InsightsQueue.decode(loaded.encode())
+      ..recordFeature('2027-01-26', '2.4.0', InsightsFeature.firstSend)
+      ..recordFeature('2027-01-26', '2.4.0', InsightsFeature.firstReply)
+      ..recordFeature('2027-01-26', '2.4.0', InsightsFeature.firstTaskDone)
+      ..recordFeature('2027-01-26', '2.4.0', InsightsFeature.taskDone)
+      ..recordFeature('2027-01-26', '2.4.0', InsightsFeature.taskDone);
+    expect(again.days.values.single.events.values.single.count, 2);
+  });
+
+  test('an older HTTP response cannot acknowledge new events added during a flush', () {
+    final q = InsightsQueue()..recordFeature('2026-12-24', '2.4.0', InsightsFeature.chat);
+    final day = q.days.values.single;
+    final sent = day.revision;
+    q.recordFeature(day.day, '2.4.0', InsightsFeature.taskDone);
+    q.markSent(day.day, revision: sent);
+    expect(q.dirtyDays(), [day.day]);
+    q.markSent(day.day, revision: day.revision);
+    expect(q.dirtyDays(), isEmpty);
+  });
+
   test('errors are classified into distinct categories instead of unknown', () {
     expect(
       insightsClassifyError(const SocketException('connection refused'), flutter: false, platform: false),

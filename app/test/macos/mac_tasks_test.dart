@@ -156,7 +156,7 @@ void main() {
     // A fresh container reloads the record from disk.
     final c2 = containerWithStore(storeDir);
     final registry2 = c2.read(macTaskRegistryProvider.notifier);
-    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await registry2.ready;
     expect(c2.read(macTaskRegistryProvider).single.id, id);
     expect(c2.read(macTaskRegistryProvider).single.verified, isTrue);
     expect(registry2, isNotNull);
@@ -172,11 +172,11 @@ void main() {
       sessionId: 's2',
       projectDir: project.path,
     );
-    await Future<void>.delayed(const Duration(milliseconds: 50));
     // Simulate a crash: reload the same file without finishing the task.
     final c2 = containerWithStore(storeDir);
-    c2.read(macTaskRegistryProvider.notifier);
-    await Future<void>.delayed(const Duration(milliseconds: 50));
+    final reloaded = c2.read(macTaskRegistryProvider.notifier);
+    await reloaded.ready;
+    reloaded.noteTurnEnded('s2', MacTaskOutcome.cancelled);
     final loaded = c2.read(macTaskRegistryProvider).single;
     expect(loaded.status, MacTaskStatus.disconnected);
     expect(loaded.verified, isFalse);

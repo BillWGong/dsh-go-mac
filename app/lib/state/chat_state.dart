@@ -14,8 +14,8 @@ import '../insights/insights_controller.dart';
 import '../insights/insights_models.dart';
 import '../l10n/l10n.dart';
 import '../macos/mac_tasks.dart';
-import '../macos/macos_support.dart';
 import '../usage/usage_stats.dart';
+import 'android_features.dart' show operatingSystemProvider;
 import 'attachments.dart';
 import 'chat_error_text.dart';
 import 'connection_state.dart';
@@ -1735,7 +1735,8 @@ class ChatController extends Notifier<ChatState> {
         _finishUsageTurn(UsageOutcome.unknown);
         final stats = ref.read(usageStatsProvider.notifier);
         _usageTurnEnd = stats.beginOperation(_sameClock ? UsageOperation.chatTurnLocal : UsageOperation.chatTurnRemote);
-        if (_usageTurnEnd == null) return;
+        // The optional usage clock is Android-only. Mac still needs the
+        // live turn ID to settle local tasks, even with Insights disabled.
         _usageTurn = turn;
         _usageFirstText = stats.beginOperation(
           _sameClock ? UsageOperation.chatFirstTextLocal : UsageOperation.chatFirstTextRemote,
@@ -1744,6 +1745,7 @@ class ChatController extends Notifier<ChatState> {
         _usageAttempt = attemptId;
       case AssistantChunkEvent(attemptId: final id, chunk: TextDeltaChunk(:final text))
           when id == _usageAttempt && text.trim().isNotEmpty:
+        _usageAttempt = null;
         _usageFirstText?.call(UsageOutcome.ready);
         _usageFirstText = null;
         if (ref.mounted) ref.read(insightsProvider.notifier).recordFeature(InsightsFeature.firstReply);
@@ -1755,7 +1757,7 @@ class ChatController extends Notifier<ChatState> {
           _ => UsageOutcome.unknown,
         };
         if (ref.mounted) {
-          if (isMacDesktop) {
+          if (ref.read(operatingSystemProvider) == 'macos') {
             ref.read(macTaskRegistryProvider.notifier).noteTurnEnded(
               sessionId,
               switch (outcome) {
