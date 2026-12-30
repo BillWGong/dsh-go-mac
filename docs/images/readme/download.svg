@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="210" height="48" viewBox="0 0 210 48" role="img" aria-label="Download for Mac">
+  <defs>
+    <linearGradient id="blue" x2="0" y2="1">
+      <stop stop-color="#516bd5"/>
+      <stop offset="1" stop-color="#354fb5"/>
+    </linearGradient>
+  </defs>
+  <rect width="210" height="48" rx="14" fill="url(#blue)"/>
+  <path d="M31 14v13m-5-5 5 5 5-5m-14 6v3q0 2 2 2h14q2 0 2-2v-3" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="52" y="30" font-family="-apple-system, BlinkMacSystemFont, Arial, sans-serif" font-weight="600" font-size="16" fill="white">Download for Mac</text>
+</svg>
