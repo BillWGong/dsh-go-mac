@@ -479,8 +479,9 @@ final macTaskStoreProvider = Provider<MacTaskStore>((ref) => MacTaskStore());
 class MacTaskRegistry extends Notifier<List<MacTaskRecord>> {
   final Map<String, Map<String, _FileStamp>> _baselines = {};
   int _seq = 0;
-  Future<void>? _ready;
-  bool _loaded = false;
+  late Future<void> _ready;
+  Future<void> get ready => _ready;
+  Future<void> _writes = Future.value();
 
   @override
   List<MacTaskRecord> build() {
@@ -489,18 +490,22 @@ class MacTaskRegistry extends Notifier<List<MacTaskRecord>> {
   }
 
   Future<void> _load() async {
-    if (_loaded) return;
-    _loaded = true;
     final stored = await ref.read(macTaskStoreProvider).load();
-    if (stored.isEmpty) return;
+    if (!ref.mounted || stored.isEmpty) return;
     // Keep any record created while loading.
     state = [...stored, ...state];
   }
 
-  Future<void> _persist() async {
-    try {
-      await ref.read(macTaskStoreProvider).save(state);
-    } catch (_) {}
+  // A fast turn can end before its initial "running" write finishes.
+  // Serialize snapshots so older writes cannot resurrect settled tasks.
+  Future<void> _persist() {
+    final store = ref.read(macTaskStoreProvider);
+    final records = state;
+    return _writes = _writes.then((_) async {
+      try {
+        await store.save(records);
+      } catch (_) {}
+    });
   }
 
   Future<String> begin({
@@ -535,13 +540,17 @@ class MacTaskRegistry extends Notifier<List<MacTaskRecord>> {
       conditions: conditions,
     );
     state = [...state, record];
-    unawaited(_persist());
+    await _persist();
     return id;
   }
 
   void noteTurnEnded(String? sessionId, MacTaskOutcome outcome, {String? error}) {
     if (sessionId == null) return;
-    final match = state.lastWhereOrNull((r) => r.sessionId == sessionId && r.isActive);
+    // Restored, disconnected tasks belong to a previous process. A new
+    // chat in the same session must not re-run their delivery checks.
+    final match = state.lastWhereOrNull(
+      (r) => r.sessionId == sessionId && r.isActive && r.status != MacTaskStatus.disconnected,
+    );
     if (match == null) return;
     unawaited(_finish(match.id, outcome, error: error));
   }
@@ -552,6 +561,7 @@ class MacTaskRegistry extends Notifier<List<MacTaskRecord>> {
     final record = state[index];
     final endedAt = DateTime.now();
     if (outcome != MacTaskOutcome.completed) {
+      _baselines.remove(id);
       state = [
         ...state.take(index),
         record.copyWith(
@@ -584,6 +594,7 @@ class MacTaskRegistry extends Notifier<List<MacTaskRecord>> {
       error: error,
     );
     // The record may have been removed while verification was running.
+    if (!ref.mounted) return;
     final now = state.indexWhere((r) => r.id == id);
     if (now < 0) return;
     state = [...state.take(now), updated, ...state.skip(now + 1)];
@@ -611,7 +622,8 @@ class MacTaskRegistry extends Notifier<List<MacTaskRecord>> {
   Future<void> clearAll() async {
     _baselines.clear();
     state = const [];
-    await ref.read(macTaskStoreProvider).clear();
+    final store = ref.read(macTaskStoreProvider);
+    await (_writes = _writes.then((_) => store.clear()));
   }
 }
 
