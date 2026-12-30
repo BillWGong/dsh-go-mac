@@ -109,7 +109,7 @@ class InsightsController extends Notifier<InsightsState> {
   static const minRetry = Duration(minutes: 30);
   static const maxRetry = Duration(hours: 24);
 
-  final InsightsQueue _queue = InsightsQueue();
+  InsightsQueue _queue = InsightsQueue();
   Future<void> _loaded = Future.value();
   bool _started = false;
   bool _sessionRecorded = false;
@@ -165,14 +165,7 @@ class InsightsController extends Notifier<InsightsState> {
       _acceptedPrivacy = prefs.getString(privacyKey) ?? '';
       _installId = prefs.getString(installIdKey);
       _deleteToken = prefs.getString(deleteTokenKey);
-      _queue
-        ..days.clear()
-        ..lastAttemptAt = null
-        ..failures = 0;
-      final decoded = InsightsQueue.decode(prefs.getString(queueKey));
-      _queue.days.addAll(decoded.days);
-      _queue.lastAttemptAt = decoded.lastAttemptAt;
-      _queue.failures = decoded.failures;
+      _queue = InsightsQueue.decode(prefs.getString(queueKey));
       final lastSent = prefs.getInt('insights.last_sent_at');
       _lastSentAt = lastSent == null ? null : DateTime.fromMillisecondsSinceEpoch(lastSent, isUtc: true);
       // A newer privacy notice needs a fresh, explicit opt-in before sending.
@@ -352,10 +345,7 @@ class InsightsController extends Notifier<InsightsState> {
     _sessionRecorded = false;
     _flushTimer?.cancel();
     _retryTimer?.cancel();
-    _queue
-      ..days.clear()
-      ..failures = 0
-      ..lastAttemptAt = null;
+    _queue = InsightsQueue();
     _syncState(consent: InsightsConsent.denied, deleteStatus: state.deleteStatus);
     await _write((prefs) async {
       await prefs.setString(consentKey, 'denied');
@@ -393,10 +383,7 @@ class InsightsController extends Notifier<InsightsState> {
       if (!ref.mounted) return;
       if (status == 200) {
         await _clearLocalIdentity();
-        _queue
-          ..days.clear()
-          ..failures = 0
-          ..lastAttemptAt = null;
+        _queue = InsightsQueue();
         _sessionRecorded = false;
         // Deleted data stays off until the person opts in again (never resurrected on next launch).
         await _write((prefs) => prefs.setString(consentKey, 'denied'));
@@ -442,7 +429,7 @@ class InsightsController extends Notifier<InsightsState> {
   }
 
   void recordFeature(InsightsFeature feature, {int count = 1}) {
-    if (!state.enrolled || count < 1) return;
+    if (!state.enrolled || count < 1 || _queue.hasMilestone(feature)) return;
     _record((queue, day, version) => queue.recordFeature(day, version, feature, count: count));
   }
 
@@ -510,6 +497,7 @@ class InsightsController extends Notifier<InsightsState> {
       if (!current()) return;
       final entry = _queue.days[day];
       if (entry == null || !entry.dirty) continue;
+      final revision = entry.revision;
       final payload = _queue.batchFor(
         day,
         installId: _installId!,
@@ -525,7 +513,7 @@ class InsightsController extends Notifier<InsightsState> {
       }
       if (!current()) return;
       if (status == 200) {
-        _queue.markSent(day);
+        _queue.markSent(day, revision: revision);
         _queue.failures = 0;
         _queue.lastAttemptAt = now;
         _lastSentAt = now;
@@ -533,7 +521,7 @@ class InsightsController extends Notifier<InsightsState> {
         await _write((prefs) => prefs.setInt('insights.last_sent_at', now.millisecondsSinceEpoch));
       } else if (status == 400 || status == 403 || status == 413) {
         // Refused by schema/token: drop this batch instead of retrying forever.
-        _queue.markSent(day);
+        _queue.markSent(day, revision: revision);
         _queue.failures = 0;
         _queue.lastAttemptAt = now;
         await _persistQueue();
