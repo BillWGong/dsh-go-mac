@@ -29,18 +29,13 @@ void main() {
     test('dl.chimneys.ai and GitHub first; nothing on go.chimneys.ai', () {
       expect(sources.channel, isNull);
       expect(sources.feed.toString(), _dlFeed);
-      expect(sources.mirrors.map((m) => m.id), ['dshgo', 'github', 'ghfast', 'gh-proxy']);
+      expect(sources.mirrors.map((m) => m.id), ['dshgo', 'github', 'gh-proxy']);
       final endpoints = sources.metadataEndpoints();
-      expect(endpoints.map((e) => e.id), ['feed', 'manifest:github', 'api', 'manifest:ghfast', 'manifest:gh-proxy']);
+      expect(endpoints.map((e) => e.id), ['feed', 'manifest:github', 'api', 'manifest:gh-proxy']);
       expect(endpoints.map((e) => e.url.toString()).take(3), [_dlFeed, _manifest, _api]);
       expect(endpoints.every((e) => e.headers.isEmpty), isTrue);
       final urls = sources.downloadUrls([Uri.parse(_githubApk)]);
-      expect(urls.map((u) => u.url.toString()), [
-        _dlApk,
-        _githubApk,
-        'https://ghfast.top/$_githubApk',
-        'https://gh-proxy.com/$_githubApk',
-      ]);
+      expect(urls.map((u) => u.url.toString()), [_dlApk, _githubApk, 'https://gh-proxy.com/$_githubApk']);
       expect(urls.first.label, 'dl.chimneys.ai');
       expect(urls.every((u) => u.headers.isEmpty), isTrue);
       expect([for (final e in endpoints) e.url.host], isNot(contains('go.chimneys.ai')));
@@ -50,28 +45,26 @@ void main() {
       final shipped = defaultUpdateSources();
       expect(shipped.channel, isNull);
       expect(shipped.feed, isNull);
-      expect(shipped.mirrors.map((m) => m.id), ['github', 'ghfast', 'gh-proxy']);
+      expect(shipped.mirrors.map((m) => m.id), ['github', 'gh-proxy']);
       expect(shipped.metadataEndpoints(preferred: 'feed').map((e) => e.id), [
         'manifest:github',
         'api',
-        'manifest:ghfast',
         'manifest:gh-proxy',
       ]);
       final dmg = githubReleaseAsset('v2.4.0', 'dsh-go-mac-2.4.0-macos-arm64.dmg');
       final downloads = shipped.downloadUrls([dmg], preferredMirror: 'dshgo');
-      expect(downloads.map((d) => d.url.host), ['github.com', 'ghfast.top', 'gh-proxy.com']);
+      expect(downloads.map((d) => d.url.host), ['github.com', 'gh-proxy.com']);
     });
 
     test('Mac can reach its last resort when both GitHub endpoints fail', () async {
       final http = FakeHttp({
         _manifest: (_, _) => textResponse('Unavailable', status: 503),
         _api: (_, _) => textResponse('Unavailable', status: 503),
-        'https://ghfast.top/$_manifest': (_, _) => textResponse(fixture('update.json')),
-        'https://gh-proxy.com/$_manifest': (_, _) => textResponse('Unavailable', status: 503),
+        'https://gh-proxy.com/$_manifest': (_, _) => textResponse(fixture('update.json')),
       });
       final result = await UpdateChecker(http: http, sources: defaultUpdateSources()).check(preferred: 'feed');
-      expect((result as CheckFound).endpoint.id, 'manifest:ghfast');
-      expect(http.urls, [_manifest, _api, 'https://ghfast.top/$_manifest', 'https://gh-proxy.com/$_manifest']);
+      expect((result as CheckFound).endpoint.id, 'manifest:gh-proxy');
+      expect(http.urls, [_manifest, _api, 'https://gh-proxy.com/$_manifest']);
     });
 
     test('preference cannot move an accelerator ahead of official sources', () {
@@ -82,7 +75,6 @@ void main() {
         'manifest:github',
         'api',
         'manifest:gh-proxy',
-        'manifest:ghfast',
       ]);
     });
 
@@ -110,15 +102,14 @@ void main() {
       expect(http.urls, [_dlFeed, _manifest]);
       expect((result as CheckFound).endpoint.id, 'manifest:github');
 
-      // ghfast.top refusing a network (403) costs one request.
+      // The accelerator answers when both GitHub routes failed.
       http = FakeHttp({
         _dlFeed: (_, _) => textResponse('<html>502</html>', status: 502),
-        'https://ghfast.top/$_manifest': (_, _) => textResponse('Forbidden', status: 403),
         'https://gh-proxy.com/$_manifest': (_, _) => textResponse(fixture('update.json')),
       });
       result = await UpdateChecker(http: http, sources: sources).check();
       expect((result as CheckFound).endpoint.id, 'manifest:gh-proxy');
-      expect(http.urls, [_dlFeed, _manifest, _api, 'https://ghfast.top/$_manifest', 'https://gh-proxy.com/$_manifest']);
+      expect(http.urls, [_dlFeed, _manifest, _api, 'https://gh-proxy.com/$_manifest']);
 
       http = FakeHttp({_api: (_, _) => textResponse(fixture('github_release.json'))});
       result = await UpdateChecker(http: http, sources: sources).check();
@@ -132,25 +123,15 @@ void main() {
 
     test('its update.json comes first, then GitHub; downloads try it first', () {
       expect(sources.feed.toString(), _mirrorFeed);
-      expect(sources.mirrors.map((m) => m.id), ['dshgo', 'github', 'ghfast', 'gh-proxy']);
+      expect(sources.mirrors.map((m) => m.id), ['dshgo', 'github', 'gh-proxy']);
       final urls = sources.downloadUrls([Uri.parse(_githubApk)]);
-      expect(urls.map((u) => u.url.toString()), [
-        _mirrorApk,
-        _githubApk,
-        'https://ghfast.top/$_githubApk',
-        'https://gh-proxy.com/$_githubApk',
-      ]);
+      expect(urls.map((u) => u.url.toString()), [_mirrorApk, _githubApk, 'https://gh-proxy.com/$_githubApk']);
       expect(urls.first.label, 'dl.example.com');
     });
 
     test('a manifest from the mirror: its URL first, no duplicate', () {
       final urls = sources.downloadUrls([Uri.parse(_mirrorApk), Uri.parse(_githubApk)]);
-      expect(urls.map((u) => u.url.toString()), [
-        _mirrorApk,
-        _githubApk,
-        'https://ghfast.top/$_githubApk',
-        'https://gh-proxy.com/$_githubApk',
-      ]);
+      expect(urls.map((u) => u.url.toString()), [_mirrorApk, _githubApk, 'https://gh-proxy.com/$_githubApk']);
     });
 
     test('whatever worked last still moves to the front', () {
@@ -227,11 +208,10 @@ void main() {
     test('no copy at all: GitHub and its fallbacks', () {
       final sources = buildUpdateSources(mirror: '');
       expect(sources.feed, isNull);
-      expect(sources.mirrors.map((m) => m.id), ['github', 'ghfast', 'gh-proxy']);
+      expect(sources.mirrors.map((m) => m.id), ['github', 'gh-proxy']);
       expect(sources.metadataEndpoints().map((e) => e.id), [
         'manifest:github',
         'api',
-        'manifest:ghfast',
         'manifest:gh-proxy',
       ]);
     });

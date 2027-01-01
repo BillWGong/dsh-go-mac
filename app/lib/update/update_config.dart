@@ -140,11 +140,9 @@ class UpdateMirror {
 /// Public GitHub accelerators, tried in order after GitHub itself. They come
 /// and go (domains change every few months); everything they serve is checked
 /// against the release's SHA-256 and, at install time, against the installed
-/// app's signing key.
-const publicMirrors = [
-  UpdateMirror(id: 'ghfast', label: 'ghfast.top', prefix: 'https://ghfast.top/'),
-  UpdateMirror(id: 'gh-proxy', label: 'gh-proxy.com', prefix: 'https://gh-proxy.com/'),
-];
+/// app's signing key. `ghfast.top` was dropped after it stopped answering
+/// (403 from our network since 2026-11, no DNS afterwards).
+const publicMirrors = [UpdateMirror(id: 'gh-proxy', label: 'gh-proxy.com', prefix: 'https://gh-proxy.com/')];
 
 const _unset = '\u0000';
 const _mirrorDefine = String.fromEnvironment('DSH_UPDATE_MIRROR');
