@@ -57,7 +57,16 @@ void main() {
     addTearDown(() async {
       container.dispose();
       await client.events.close();
-      await dir.delete(recursive: true);
+      // A task's serialized snapshot write can land just after dispose; retry
+      // the delete instead of racing it (macOS reports ENOTEMPTY).
+      for (var i = 0; i < 40; i++) {
+        try {
+          await dir.delete(recursive: true);
+          break;
+        } on FileSystemException {
+          await Future<void>.delayed(const Duration(milliseconds: 25));
+        }
+      }
     });
     final insights = container.read(insightsProvider.notifier);
     await insights.ready;
