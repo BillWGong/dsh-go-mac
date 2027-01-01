@@ -127,6 +127,25 @@ else
 fi
 
 if [[ "$mode" == release ]]; then
+  # 版本号：用户可见版本（2.4.1-rc.3）写进 DSHUserVersion；CFBundleShortVersionString
+  # 只允许数字段（macOS 要求），用主版本 2.4.1；CFBundleVersion 是构建号 8。
+  # Flutter 会把 2.4.1-rc.3 拍平成 2.4.1.3，旧版客户端因此无法比较 RC 与正式版。
+  bundle_full="$(grep -m1 '^version:' "$APP/pubspec.yaml" | awk '{print $2}')"
+  bundle_name="${bundle_full%%+*}"
+  bundle_short="${bundle_name%%-*}"
+  bundle_number="${bundle_full##*+}"
+  [[ "$bundle_short" =~ ^[0-9]+(\.[0-9]+){1,2}$ ]] || die "CFBundleShortVersionString 必须为数字段：$bundle_short"
+  [[ "$bundle_number" =~ ^[0-9]+$ ]] || die "CFBundleVersion 必须为整数：$bundle_number"
+  plist="$app/Contents/Info.plist"
+  /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $bundle_short" "$plist"
+  /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $bundle_number" "$plist"
+  if /usr/libexec/PlistBuddy -c "Print :DSHUserVersion" "$plist" >/dev/null 2>&1; then
+    /usr/libexec/PlistBuddy -c "Set :DSHUserVersion $bundle_name" "$plist"
+  else
+    /usr/libexec/PlistBuddy -c "Add :DSHUserVersion string $bundle_name" "$plist"
+  fi
+  echo "== 版本：$bundle_name（CFBundleShortVersionString=$bundle_short，CFBundleVersion=$bundle_number）"
+
   # 每个 Mach-O 都必须是目标架构单架构。
   while IFS= read -r -d '' bin; do
     if file -b "$bin" | grep -q 'Mach-O'; then

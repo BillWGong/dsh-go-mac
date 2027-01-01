@@ -111,7 +111,12 @@ class MacUpdateInstaller implements UpdateInstaller {
       if (await _info(next, 'CFBundleIdentifier') != await _info(app, 'CFBundleIdentifier')) {
         return const InstallResult(InstallStatus.invalid);
       }
-      final version = AppVersion.tryParse(await _info(next, 'CFBundleShortVersionString'));
+      // `DSHUserVersion` carries the real version name (`2.4.1-rc.3`); the
+      // bundle's short version must stay numeric (`2.4.1`) for macOS. Builds
+      // before 2.4.1-rc.3 only have the (flattened) short version.
+      final version = AppVersion.tryParse(
+        await _info(next, 'DSHUserVersion') ?? await _info(next, 'CFBundleShortVersionString'),
+      );
       if (AppVersion.tryParse(_currentVersion)?.withBuild(null) case final current? when version == null || current.isNewerThan(version)) {
         return const InstallResult(InstallStatus.downgrade);
       }

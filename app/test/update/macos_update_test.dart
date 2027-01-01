@@ -42,8 +42,11 @@ void main() {
     temporary.deleteSync(recursive: true);
   });
 
-  MacUpdateInstaller installer({String executable = '$app/Contents/MacOS/DSH Go'}) => MacUpdateInstaller(
-    currentVersion: '2.3.0+12222116',
+  MacUpdateInstaller installer({
+    String executable = '$app/Contents/MacOS/DSH Go',
+    String currentVersion = '2.3.0+12222116',
+  }) => MacUpdateInstaller(
+    currentVersion: currentVersion,
     executable: executable,
     temporary: () async => temporary,
     reopen: (_, app) async => reopened.add(app),
@@ -119,14 +122,38 @@ void main() {
     answers = {'CFBundleIdentifier next': result(0, '', 'someone.else\n')};
     expect((await installer().install('/tmp/new.dmg')).status, InstallStatus.invalid);
 
-    answers = {'CFBundleShortVersionString next': result(0, '', '2.2.0\n')};
+    answers = {'DSHUserVersion next': result(0, '', '2.2.0\n')};
     expect((await installer().install('/tmp/new.dmg')).status, InstallStatus.downgrade);
+
+    // A stable build must not be replaced by a release candidate.
+    answers = {'DSHUserVersion next': result(0, '', '2.4.1-rc.3\n')};
+    expect((await installer(currentVersion: '2.4.1+9').install('/tmp/new.dmg')).status, InstallStatus.downgrade);
 
     answers = {'hdiutil attach': result(1)};
     expect((await installer().install('/tmp/new.dmg')).status, InstallStatus.invalid);
     expect(calls, isEmpty);
     expect(reopened, isEmpty);
     expect(quits, 0);
+  });
+
+  test('release candidates upgrade to the next candidate and to the final release', () async {
+    answers = {'DSHUserVersion next': result(0, '', '2.4.1-rc.3\n')};
+    expect((await installer(currentVersion: '2.4.1-rc.2+7').install('/tmp/new.dmg')).status, InstallStatus.success);
+    answers = {'DSHUserVersion next': result(0, '', '2.4.1\n')};
+    expect((await installer(currentVersion: '2.4.1-rc.3+8').install('/tmp/new.dmg')).status, InstallStatus.success);
+    // A build from before 2.4.1-rc.3 only has the numeric short version, which
+    // Flutter flattened from `2.4.1-rc.2` into `2.4.1.2`. It still reads as a
+    // pre-release, so it upgrades to rc.3 and never beats the final release.
+    answers = {
+      'DSHUserVersion next': result(1, 'does not exist'),
+      'CFBundleShortVersionString next': result(0, '', '2.4.1.2\n'),
+    };
+    expect((await installer(currentVersion: '2.4.0+5').install('/tmp/new.dmg')).status, InstallStatus.success);
+    answers = {
+      'DSHUserVersion next': result(1, 'does not exist'),
+      'CFBundleShortVersionString next': result(0, '', '2.4.1\n'),
+    };
+    expect((await installer(currentVersion: '2.4.1-rc.3+8').install('/tmp/new.dmg')).status, InstallStatus.success);
   });
 
   test('macOS refusing the replacement leaves the disk image to open by hand', () async {

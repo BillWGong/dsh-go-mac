@@ -49,6 +49,19 @@ class BuildMacOSArchTest(unittest.TestCase):
         text = BUILD.read_text(encoding="utf-8")
         self.assertRegex(text, r'\$manifest_abi" != "\$arch"')
 
+    def test_bundle_versions_separate_user_name_from_numeric_short_version(self):
+        text = BUILD.read_text(encoding="utf-8")
+        # CFBundleShortVersionString must stay numeric (2.4.1); the user-facing
+        # prerelease name goes to DSHUserVersion; the build number to CFBundleVersion.
+        self.assertIn("bundle_name=\"${bundle_full%%+*}\"", text)
+        self.assertIn("bundle_short=\"${bundle_name%%-*}\"", text)
+        self.assertIn("bundle_number=\"${bundle_full##*+}\"", text)
+        self.assertIn('Set :CFBundleShortVersionString $bundle_short', text)
+        self.assertIn('Set :CFBundleVersion $bundle_number', text)
+        self.assertIn('Add :DSHUserVersion string $bundle_name', text)
+        # The plist is edited before signing, or the signature would be stale.
+        self.assertLess(text.index("Add :DSHUserVersion"), text.index('codesign "${sign_args[@]}" --entitlements'))
+
 
 if __name__ == "__main__":
     unittest.main()
