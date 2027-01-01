@@ -28,6 +28,20 @@ jobs:
           channel: stable
           cache: true
 
+      - name: install test fonts (Noto Sans CJK)
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/noto-cjk"
+          mkdir -p "$dir"
+          # Pinned to notofonts/noto-cjk@f8d1575; the same faces the local
+          # test environment uses (test/support/test_fonts.dart).
+          base="https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Sans/OTC"
+          for weight in Light Regular Bold; do
+            curl -fsSL --retry 3 -o "$dir/NotoSansCJK-$weight.ttc" "$base/NotoSansCJK-$weight.ttc"
+          done
+          ls -l "$dir"
+          echo "DSH_TEST_FONT_DIR=$dir" >> "$GITHUB_ENV"
+
       - name: focused macOS tests
         working-directory: app
         run: |
@@ -36,6 +50,11 @@ jobs:
           # runner image (pre-existing on main), see KNOWN_ISSUES.md.
           files=$(ls test/macos/*_test.dart test/insights/*_test.dart test/update/*_test.dart | grep -v golden)
           flutter test $files
+
+      - name: tooling tests
+        run: |
+          python3 --version
+          python3 -m unittest discover -s tooling -p 'test_*.py'
 
       - name: insights server tests
         working-directory: services/insights
@@ -113,6 +132,13 @@ jobs:
           grep -q "\"abi\": \"$ARCH\"" "$manifest"
           bash tooling/build-macos.sh --arch "$ARCH" --dmg
 
+      - name: verify runtime native modules
+        run: |
+          set -euo pipefail
+          # Extracts the archive just built and loads/runs every native addon
+          # with the runtime's own Node (x64 runs under Rosetta when available).
+          bash runtime/verify-runtime-native.sh "$ARCH" "app/assets/runtime-macos/runtime-$ARCH.tar.xz"
+
       - name: verify dmg and bundle architecture
         working-directory: app/build/macos
         run: |
@@ -127,9 +153,18 @@ jobs:
           [[ -d "$app" ]] || { echo "::error::app bundle missing in DMG"; exit 1; }
           bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")"
           bundle_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
-          echo "bundle=$bundle_id version=$bundle_version arch=$ARCH"
+          bundle_build="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Contents/Info.plist")"
+          bundle_user="$(/usr/libexec/PlistBuddy -c 'Print :DSHUserVersion' "$app/Contents/Info.plist")"
+          full="$(grep -m1 '^version:' ../../pubspec.yaml | awk '{print $2}')"
+          want_user="${full%%+*}"
+          want_short="${want_user%%-*}"
+          want_build="${full##*+}"
+          echo "bundle=$bundle_id version=$bundle_version ($bundle_user build $bundle_build) arch=$ARCH"
           [[ "$bundle_id" == "io.github.billwgong.dshgomac" ]]
-          [[ "$bundle_version" == "$version" ]]
+          # 2.4.1-rc.3+8 -> short 2.4.1 (numeric only), build 8, user 2.4.1-rc.3
+          [[ "$bundle_user" == "$want_user" ]]
+          [[ "$bundle_version" == "$want_short" ]]
+          [[ "$bundle_build" == "$want_build" ]]
           expect="${ARCH/x64/x86_64}"
           bad=0
           while IFS= read -r -d '' bin; do
