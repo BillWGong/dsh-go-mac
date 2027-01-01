@@ -953,6 +953,23 @@ export class InsightsStore {
         )
         .all(activeStart, today) as Row[]
     ).map((row) => ({ category: str(row.name).replace(/^error_/, ''), uses: num(row.uses), installs: num(row.installs) }));
+    // Fixed diagnostic codes: which failure, as opposed to the coarse category.
+    const diagnosticCodes = (
+      this.db
+        .prepare(
+          `SELECT name, SUM(count) AS uses, COUNT(DISTINCT install_id) AS installs FROM events
+           WHERE type = 'stability' AND name LIKE 'diag_%' AND day >= ? AND day <= ?
+           GROUP BY name ORDER BY uses DESC`,
+        )
+        .all(activeStart, today) as Row[]
+    ).map((row) => ({ code: str(row.name).replace(/^diag_/, ''), uses: num(row.uses), installs: num(row.installs) }));
+    const systemQuitInstalls = num(
+      (this.db
+        .prepare(
+          `SELECT COUNT(DISTINCT install_id) AS n FROM events WHERE type = 'stability' AND name = 'system_quit' AND day >= ? AND day <= ?`,
+        )
+        .get(activeStart, today) as Row | undefined)?.n,
+    );
 
     const sessionRows = this.db
       .prepare(
@@ -1055,8 +1072,10 @@ export class InsightsStore {
       retention,
       stability: {
         errorCategories,
+        diagnosticCodes,
         byVersion: stabilityByVersion,
         abnormalInstalls: abnormalInstallsAll,
+        systemQuitInstalls,
         crashFreeRate,
       },
       ingestion: {

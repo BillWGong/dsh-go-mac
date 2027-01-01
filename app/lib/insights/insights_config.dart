@@ -7,7 +7,7 @@
 import '../state/app_info.dart';
 
 const insightsDefaultOrigin = 'https://dshgomac.lz-s.cn';
-const insightsPrivacyVersion = '2026-12-17';
+const insightsPrivacyVersion = '2027-01-01';
 const insightsSchemaVersion = 1;
 const insightsClientId = 'dsh-go-mac/${AppInfo.telemetryVersion}';
 

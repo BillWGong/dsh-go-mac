@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { addDays, InsightsStore, utcDay } from '../src/store.ts';
-import type { WireBatch, WireEvent } from '../src/types.ts';
+import { DIAGNOSTIC_CODES, type WireBatch, type WireEvent } from '../src/types.ts';
+import { parseBatch, ValidationError } from '../src/schema.ts';
 
 const TOKEN = 'A'.repeat(43);
 
@@ -168,4 +169,50 @@ test('missing signals are null with a zero sample, never a fabricated zero rate'
   assert.equal(metrics.telemetryCoverage.value, 0);
   assert.equal(metrics.telemetryCoverage.denominator, 5);
   assert.equal(coverage.byVersion[0].telemetryCoverage, 0);
+});
+
+test('diagnostic codes and system quits are reported apart from error categories', (t) => {
+  const now = new Date('2027-01-02T12:00:00Z');
+  const today = utcDay(now);
+  const store = tempStore(t);
+  store.ingest(
+    batch(today, INSTALL_A, '2.4.1-rc.3', [
+      stability(today, 'session_start', '2.4.1-rc.3'),
+      stability(today, 'error_engine_start', '2.4.1-rc.3'),
+      stability(today, 'diag_engine_start_timeout', '2.4.1-rc.3'),
+      stability(today, 'system_quit', '2.4.1-rc.3'),
+      stability(today, 'abnormal_exit', '2.4.1-rc.3'),
+      stability(today, 'clean_exit', '2.4.1-rc.3'),
+    ]),
+    'ZZ',
+    now,
+  );
+  const dashboard = store.analytics(30, 5, now) as {
+    stability: {
+      errorCategories: { category: string; uses: number; installs: number }[];
+      diagnosticCodes: { code: string; uses: number; installs: number }[];
+      systemQuitInstalls: number;
+      abnormalInstalls: number;
+    };
+  };
+  assert.deepEqual(dashboard.stability.errorCategories.map((e) => e.category), ['engine_start']);
+  assert.deepEqual(dashboard.stability.diagnosticCodes, [{ code: 'engine_start_timeout', uses: 1, installs: 1 }]);
+  assert.equal(dashboard.stability.systemQuitInstalls, 1);
+  assert.equal(dashboard.stability.abnormalInstalls, 1);
+});
+
+test('the schema accepts every fixed diagnostic code and rejects unknown ones', () => {
+  const now = new Date('2027-01-02T12:00:00Z');
+  const today = utcDay(now);
+  const events: WireEvent[] = DIAGNOSTIC_CODES.map((code) => stability(today, code, '2.4.1-rc.3'));
+  assert.equal(parseBatch(batch(today, INSTALL_A, '2.4.1-rc.3', events.slice(0, 64)), now).events?.length, 24);
+  assert.throws(
+    () => parseBatch(batch(today, INSTALL_A, '2.4.1-rc.3', [stability(today, 'diag_not_a_real_code', '2.4.1-rc.3')]), now),
+    ValidationError,
+  );
+  // New coarse categories are accepted; an old privacy version still parses (no protocol break).
+  for (const name of ['error_runtime_install', 'error_engine_process', 'error_bridge', 'error_model_request', 'error_dart', 'error_native', 'system_quit']) {
+    assert.doesNotThrow(() => parseBatch(batch(today, INSTALL_A, '2.4.1-rc.3', [stability(today, name, '2.4.1-rc.3')]), now));
+  }
+  assert.doesNotThrow(() => parseBatch({ ...batch(today, INSTALL_A, '2.4.1-rc.3'), privacyVersion: '2026-12-17' }, now));
 });

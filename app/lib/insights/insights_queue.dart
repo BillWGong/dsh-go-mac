@@ -3,6 +3,7 @@
 
 import 'dart:convert';
 
+import '../diagnostics/diagnostic_codes.dart';
 import 'insights_config.dart';
 import 'insights_models.dart';
 
@@ -216,6 +217,11 @@ class InsightsQueue {
 
   void recordStabilityName(String day, String appVersion, String name, {int count = 1}) {
     _addEvent(day, appVersion, 'stability', name, appVersion, count: count);
+  }
+
+  /// A fixed diagnostic code with the number of occurrences it stands for.
+  void recordDiagnostic(String day, String appVersion, DiagnosticCode code, {int count = 1}) {
+    _addEvent(day, appVersion, 'stability', code.wire, appVersion, count: count);
   }
 
   /// Drops days older than [today] minus [maxDays] - 1; keeps order stable.

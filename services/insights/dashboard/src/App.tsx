@@ -753,7 +753,7 @@ function Dashboard({ onSignedOut }: { onSignedOut: () => void }) {
         <section id="stability" className="section">
           <div className="section-head">
             <h2>稳定性</h2>
-            <span className="sub">标准化错误类别 · 异常退出标志 · 近 30 日</span>
+            <span className="sub">标准化错误类别 · 诊断代码 · 异常退出标志 · 近 30 日</span>
           </div>
           <div className="grid-2">
             <div>
@@ -771,6 +771,17 @@ function Dashboard({ onSignedOut }: { onSignedOut: () => void }) {
               <p className="sub" style={{ marginTop: 8 }}>
                 次数为节流后的上报计数，台数为去重后的受影响安装数；未知错误不等于崩溃。
               </p>
+              <div className="sub" style={{ margin: '14px 0 8px' }}>
+                诊断代码（固定枚举，不含错误文本）
+              </div>
+              <BarList
+                items={(stability.diagnosticCodes ?? []).map((e) => ({
+                  label: e.code,
+                  value: e.uses,
+                  hint: `影响 ${e.installs} 台（去重）`,
+                }))}
+                empty="暂无诊断代码上报（2.4.1-rc.3 起启用）"
+              />
             </div>
             <div>
               <div className="sub" style={{ marginBottom: 8 }}>
@@ -802,6 +813,10 @@ function Dashboard({ onSignedOut }: { onSignedOut: () => void }) {
                   </table>
                 </div>
               )}
+              <p className="sub" style={{ marginTop: 8 }}>
+                「异常日」是未经过正常退出流程的安装日：崩溃、强制退出、断电与未知原因都记在这里，无法区分时保留为未知，不等同于应用崩溃。系统注销 / 重启 / 关机单独记为 system_quit
+                {stability.systemQuitInstalls ? `（近 30 日 ${stability.systemQuitInstalls} 台）` : ''}，不计入异常。
+              </p>
             </div>
           </div>
         </section>

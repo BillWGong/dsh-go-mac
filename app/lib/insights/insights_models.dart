@@ -79,6 +79,12 @@ enum InsightsErrorCategory {
   platform('error_platform'),
   engineStart('error_engine_start'),
   engineRun('error_engine_run'),
+  runtimeInstall('error_runtime_install'),
+  engineProcess('error_engine_process'),
+  bridge('error_bridge'),
+  modelRequest('error_model_request'),
+  dart('error_dart'),
+  native('error_native'),
   unknown('error_unknown');
 
   const InsightsErrorCategory(this.wire);
@@ -103,6 +109,14 @@ InsightsErrorCategory insightsClassifyError(Object error, {required bool flutter
     return InsightsErrorCategory.auth;
   }
   if (has(RegExp(r'platformexception'))) {
+    // PlatformException.toString() starts with the channel code:
+    // `PlatformException(arch_mismatch, message, …)`. The app's own codes name
+    // the failure class exactly.
+    if (has(RegExp(r'platformexception\((arch_mismatch|install_failed|install_busy|reset_busy|keep_failed|not_installed)\b'))) {
+      return InsightsErrorCategory.runtimeInstall;
+    }
+    if (has(RegExp(r'platformexception\(replace_failed\b'))) return InsightsErrorCategory.update;
+    if (has(RegExp(r'platformexception\((native_|mac_)'))) return InsightsErrorCategory.native;
     if (has(RegExp(r'network|socket|connection|timeout'))) return InsightsErrorCategory.network;
     if (has(RegExp(r'auth|permission|denied|unauthorized'))) return InsightsErrorCategory.auth;
     if (has(RegExp(r'storage|keychain|preferences|database'))) return InsightsErrorCategory.storage;
@@ -110,8 +124,9 @@ InsightsErrorCategory insightsClassifyError(Object error, {required bool flutter
     if (has(RegExp(r'voice|audio|mic|speech'))) return InsightsErrorCategory.voice;
     return InsightsErrorCategory.platform;
   }
-  if (platform) return InsightsErrorCategory.platform;
   if (flutter) return InsightsErrorCategory.flutter;
+  // `PlatformDispatcher.onError` reports unhandled asynchronous Dart errors.
+  if (platform) return InsightsErrorCategory.dart;
   return InsightsErrorCategory.unknown;
 }
 

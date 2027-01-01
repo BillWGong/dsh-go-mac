@@ -5,6 +5,7 @@ import 'dart:ui';
 import 'package:flutter/foundation.dart';
 
 import '../insights/insights_models.dart';
+import 'diagnostic_codes.dart';
 import 'diagnostics_channel.dart';
 import 'redact.dart';
 
@@ -48,6 +49,10 @@ class AppErrorLog {
   final Queue<AppErrorRecord> _records = Queue();
   bool _recording = false;
   final Map<InsightsErrorCategory, DateTime> _lastReported = <InsightsErrorCategory, DateTime>{};
+  final DiagnosticThrottle _codes = DiagnosticThrottle();
+
+  /// First-seen/repeat bookkeeping for the diagnostic codes (in memory only).
+  DiagnosticThrottle get diagnosticThrottle => _codes;
 
   /// Identical categories reported in a tight loop (a broken rebuild, a
   /// retrying stream) count once per window instead of inflating error totals.
@@ -69,9 +74,10 @@ class AppErrorLog {
       );
       if (_records.length == maxRecords) _records.removeFirst();
       _records.addLast(record);
-      // Only the standardized category leaves this collector (no-op unless
-      // the person joined DSH Insights).
+      // Only the standardized category and code leave this collector (no-op
+      // unless the person joined DSH Insights).
       _reportCategory(source, error);
+      _reportCode(source, error);
       _changed();
       unawaited(_persist(record, error));
     } catch (_) {
@@ -93,6 +99,26 @@ class AppErrorLog {
     _lastReported[category] = now;
     InsightsErrorBus.report(category);
   }
+
+  void _reportCode(AppErrorSource source, Object error) {
+    final code = diagnosticCodeFor(
+      error,
+      flutter: source == AppErrorSource.flutter,
+      platform: source == AppErrorSource.platform,
+    );
+    final count = _codes.record(code, _clock());
+    if (count > 0) InsightsDiagnosticBus.report(code, count: count);
+  }
+
+  /// Repeats folded inside the throttle window: report their counts now.
+  void flushDiagnostics() {
+    for (final signal in _codes.drain(_clock())) {
+      InsightsDiagnosticBus.report(signal.code, count: signal.count);
+    }
+  }
+
+  /// Consent revoked: drop held-back repeats with the rest of the queue.
+  void clearDiagnostics() => _codes.clear();
 
   void _changed() {
     // Coalesce bursts; an error raised by a listener must not recursively notify.

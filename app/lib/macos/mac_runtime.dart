@@ -24,6 +24,7 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../insights/insights_models.dart';
+import '../diagnostics/diagnostic_codes.dart';
 import '../launch/startup_marks.dart';
 import '../runtime/background_protection.dart';
 import '../state/app_info.dart';
@@ -462,6 +463,7 @@ class MacRuntimeBridge implements RuntimeBridge {
         _phase = RuntimePhase.error;
         _error = mismatch;
         _emit();
+        InsightsDiagnosticBus.report(DiagnosticCode.runtimeArchMismatch);
         throw PlatformException(code: 'arch_mismatch', message: mismatch);
       }
       _phase = RuntimePhase.installing;
@@ -593,7 +595,14 @@ class MacRuntimeBridge implements RuntimeBridge {
         await _syncInstalledFromDisk();
         _phase = RuntimePhase.error;
         _error = 'install failed: $error';
-        InsightsErrorBus.report(InsightsErrorCategory.storage);
+        final code = switch (error) {
+          StateError e when e.message == 'archive checksum mismatch' => DiagnosticCode.runtimeChecksumMismatch,
+          StateError e when '${e.message}'.startsWith('tar exited') => DiagnosticCode.runtimeExtractionFailed,
+          StateError e when '${e.message}'.startsWith('runtime download failed') => DiagnosticCode.runtimeDownloadFailed,
+          _ => DiagnosticCode.runtimeInstallFailed,
+        };
+        InsightsDiagnosticBus.report(code);
+        InsightsErrorBus.report(InsightsErrorCategory.runtimeInstall);
         _emit();
         try {
           if (await staging.exists()) await staging.delete(recursive: true);
@@ -816,7 +825,10 @@ class MacRuntimeBridge implements RuntimeBridge {
       // A runtime for another CPU architecture must never be started: its
       // Node binary and native modules are single-architecture.
       final mismatch = manifestArchMismatch(manifest);
-      if (mismatch != null) throw PlatformException(code: 'arch_mismatch', message: mismatch);
+      if (mismatch != null) {
+        InsightsDiagnosticBus.report(DiagnosticCode.runtimeArchMismatch);
+        throw PlatformException(code: 'arch_mismatch', message: mismatch);
+      }
       final runtimeDir = await _runtimeDir();
       final home = await _homeDir();
       await home.create(recursive: true);
@@ -926,6 +938,9 @@ class MacRuntimeBridge implements RuntimeBridge {
       _error = 'start failed: $error';
       // 引擎失败只由 main.dart 的 phase 监听按 starting→error / running→error 上报一次
       // （error_engine_start / error_engine_run），这里不再重复上报 error_runtime。
+      if (error is! PlatformException || error.code != 'arch_mismatch') {
+        InsightsDiagnosticBus.report(DiagnosticCode.engineStartFailed);
+      }
       _emit();
       rethrow;
     } finally {
@@ -1040,7 +1055,12 @@ class MacRuntimeBridge implements RuntimeBridge {
     }
     if (!current()) return;
     _log('[dsh-go] token seen but port $port never accepted connections', 'stderr');
-    await _fail(kind: FailureKind.startupFailed, exitCode: 0, summary: 'engine did not listen');
+    await _fail(
+      kind: FailureKind.startupFailed,
+      exitCode: 0,
+      summary: 'engine did not listen',
+      code: DiagnosticCode.engineStartTimeout,
+    );
   }
 
   Future<void> _onExit(int code, Process process) async {
@@ -1072,7 +1092,21 @@ class MacRuntimeBridge implements RuntimeBridge {
     }
   }
 
-  Future<void> _fail({required FailureKind kind, required int exitCode, String? summary, int? upSeconds}) async {
+  Future<void> _fail({
+    required FailureKind kind,
+    required int exitCode,
+    String? summary,
+    int? upSeconds,
+    DiagnosticCode? code,
+  }) async {
+    final diagnostic = code ?? switch (kind) {
+      FailureKind.startupFailed || FailureKind.launchFailed => DiagnosticCode.engineStartFailed,
+      FailureKind.crashedEarly => DiagnosticCode.engineExitedEarly,
+      FailureKind.crashedLate => DiagnosticCode.engineExitedLate,
+      FailureKind.noSpace => DiagnosticCode.storageWriteFailed,
+      FailureKind.killed => null,
+    };
+    if (diagnostic != null) InsightsDiagnosticBus.report(diagnostic);
     final safeMode = _safeState != SafeModeState.off;
     final failure = RuntimeFailure(
       kind: kind,

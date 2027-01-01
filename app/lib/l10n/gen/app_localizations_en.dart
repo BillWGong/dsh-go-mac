@@ -17542,7 +17542,7 @@ class L10nEn extends L10n {
 
   @override
   String get insightsFooter =>
-      'A separate, off-by-default product analytics pipeline, fully independent from the upstream usage statistics above (own consent, install ID, queue and server). Only installs that explicitly turn it on are counted: feature usage, version, platform, coarse region, model category, update funnel and standardized error categories. It never collects chats, prompts, replies, code, file paths, commands, keys, serial numbers or raw logs. Counts describe installs, not natural persons. Turn it on, turn it off and delete data below at any time.';
+      'A separate, off-by-default product analytics pipeline, fully independent from the upstream usage statistics above (own consent, install ID, queue and server). Only installs that explicitly turn it on are counted: feature usage, version, platform, coarse region, model category, update funnel, standardized error categories, fixed-enum diagnostic error codes (for example engine start failure or runtime verification failure; never error text or stack traces) and termination reasons (clean exit, system shutdown or restart, abnormal exit). It never collects chats, prompts, replies, code, file paths, commands, keys, serial numbers or raw logs. Counts describe installs, not natural persons. Turn it on, turn it off and delete data below at any time.';
 
   @override
   String get insightsStatusUndecided => 'Off';

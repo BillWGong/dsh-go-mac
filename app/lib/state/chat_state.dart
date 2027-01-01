@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../companion/companion_state.dart';
 import '../diagnostics/app_error_log.dart';
+import '../diagnostics/diagnostic_codes.dart';
 import '../insights/insights_controller.dart';
 import '../insights/insights_models.dart';
 import '../l10n/l10n.dart';
@@ -1051,6 +1052,7 @@ class ChatController extends Notifier<ChatState> {
               return;
             }
             appErrorLog.record(AppErrorSource.session, e, stack);
+            InsightsDiagnosticBus.report(DiagnosticCode.chatStreamInterrupted);
             final message = chatErrorText(e, action: appL10n.stateChatSyncInterrupted);
             state = state.copyWith(error: message, syncError: message, streamLost: true, loading: false);
           },

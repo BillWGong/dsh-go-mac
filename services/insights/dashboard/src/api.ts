@@ -138,8 +138,10 @@ export interface Analytics {
   retention: CohortRow[];
   stability: {
     errorCategories: { category: string; uses: number; installs: number }[];
+    diagnosticCodes?: { code: string; uses: number; installs: number }[];
     byVersion: { version: string; sessions: number; abnormalSessions: number; sessionCrashFreeRate: number | null }[];
     abnormalInstalls: number;
+    systemQuitInstalls?: number;
     crashFreeRate: number | null;
   };
   ingestion: {
