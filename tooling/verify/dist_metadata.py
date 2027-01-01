@@ -94,6 +94,11 @@ def main() -> int:
     (dist / "SHA256SUMS.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     commit = run("git", "-C", str(repo), "rev-parse", "HEAD")
+    binary_commit = run(
+        "git", "-C", str(repo), "log", "-1", "--format=%H", "--",
+        "app/lib", "app/macos", "app/pubspec.yaml", "runtime", "tooling/build-macos.sh",
+    )
+    binary_subject = run("git", "-C", str(repo), "log", "-1", "--format=%s", binary_commit) if binary_commit else ""
     branch = run("git", "-C", str(repo), "rev-parse", "--abbrev-ref", "HEAD")
     base = run("git", "-C", str(repo), "rev-parse", "main") or run("git", "-C", str(repo), "rev-parse", "origin/main")
     commits = run("git", "-C", str(repo), "log", "--oneline", f"{base}..HEAD").splitlines()
@@ -121,7 +126,16 @@ def main() -> int:
             "xcode": xcode[0].replace("Xcode ", "") if xcode else "unknown",
             "flutter": flutter[0] if flutter else "unknown",
         },
-        "source": {"branch": branch, "commit": commit, "base": base, "commits": commits},
+        "source": {
+            "branch": branch,
+            "commit": commit,
+            "base": base,
+            "commits": commits,
+            # Last commit that changed application/runtime/build sources; the
+            # DMGs and runtime archives in this dist were built from this code.
+            "binarySourceCommit": binary_commit,
+            "binarySourceSubject": binary_subject,
+        },
         "runtime": {
             "runtimeVersion": runtime_manifest.get("runtimeVersion"),
             "dshVersion": runtime_manifest.get("dshVersion"),

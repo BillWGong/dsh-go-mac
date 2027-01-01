@@ -50,7 +50,9 @@ function sha256(file) {
 
 function walk(dir) {
   const files = [];
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+  // Sorted by name so the tar archive order does not depend on readdir order.
+  const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+  for (const entry of entries) {
     const full = join(dir, entry.name);
     if (entry.isDirectory()) files.push(...walk(full));
     else if (entry.isFile()) files.push(full);
@@ -151,10 +153,21 @@ if (epoch !== null) {
 
 const tarball = join(dist, `dsh-insights-${pkgVersion}.tar.gz`);
 rmSync(tarball, { force: true });
+// Explicit sorted member list: tar's own directory iteration order depends on
+// the filesystem, which would make the archive differ between identical builds.
+const members = walk(out).map((file) => relative(out, file).split(sep).join('/'));
+const tarList = join(dist, '.tar-members');
+// Files only: listing a directory member would make tar archive its contents
+// again. Parent directories are created implicitly on extraction.
+writeFileSync(tarList, `${members.sort((a, b) => a.localeCompare(b)).join('\n')}\n`);
 const tarArgs = ['-czf', tarball];
 if (process.platform === 'darwin') tarArgs.push('--no-mac-metadata');
-tarArgs.push('-C', out, '.');
-execFileSync('tar', tarArgs, { env: { ...process.env, COPYFILE_DISABLE: '1' } });
+tarArgs.push('-C', out, '-T', tarList);
+try {
+  execFileSync('tar', tarArgs, { env: { ...process.env, COPYFILE_DISABLE: '1' } });
+} finally {
+  rmSync(tarList, { force: true });
+}
 
 console.log(`insights package: ${pkgVersion} (${metadata.commit.slice(0, 12)}) schema=${schema} privacy=${privacyVersion}`);
 console.log(`tree:    ${relative(repo, out)} (${files.length + 2} files)`);
