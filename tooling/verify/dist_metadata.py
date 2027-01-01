@@ -94,9 +94,13 @@ def main() -> int:
     (dist / "SHA256SUMS.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     commit = run("git", "-C", str(repo), "rev-parse", "HEAD")
+    # Only sources that end up in the app bundle or the runtime archive count;
+    # verification scripts (e.g. runtime/verify-runtime-native.sh) do not.
     binary_commit = run(
         "git", "-C", str(repo), "log", "-1", "--format=%H", "--",
-        "app/lib", "app/macos", "app/pubspec.yaml", "runtime", "tooling/build-macos.sh",
+        "app/lib", "app/macos", "app/pubspec.yaml", "app/pubspec.lock",
+        "runtime/build-runtime-macos.sh", "runtime/locks", "runtime/patches", "runtime/bridge",
+        "tooling/build-macos.sh",
     )
     binary_subject = run("git", "-C", str(repo), "log", "-1", "--format=%s", binary_commit) if binary_commit else ""
     branch = run("git", "-C", str(repo), "rev-parse", "--abbrev-ref", "HEAD")
