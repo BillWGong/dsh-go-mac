@@ -77,6 +77,11 @@ export interface Analytics {
   activation: {
     stages: { stage: string; installs: number; uses: number; share: number }[];
     firstSendInstalls: number;
+    firstTaskCompletedInstalls: number;
+    resultObservedInstalls: number;
+    revisitEligibleInstalls: number;
+    revisitedInstalls: number;
+    repeatTaskInstalls7d: number;
     firstTaskCompletionRate: number | null;
     taskSuccessRate: number | null;
     revisitAfterFirstSendRate: number | null;
