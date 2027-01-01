@@ -826,6 +826,49 @@ void main() {
       await restarted.stop();
     });
 
+    test('a start requested while the install is still finishing waits and starts', () async {
+      final support = await _support();
+      final archive = await xzArchive(await _support());
+      final manifest = await downloadManifest(archive, url: 'http://127.0.0.1:9/unused.tar.xz');
+      final home = await Directory.systemTemp.createTemp('dsh-test-home-');
+      addTearDown(() => home.delete(recursive: true));
+      String? seenPort;
+      late final MacRuntimeBridge bridge;
+      Future<void>? startRequested;
+      bridge = MacRuntimeBridge(
+        appSupportPath: support.path,
+        manifestOverride: manifest,
+        archiveFileOverride: archive,
+        userHomeOverride: home.path,
+        processStarterOverride: (argv, env, cwd) async {
+          seenPort = argv[argv.indexOf('--port') + 1];
+          return Process.start('/bin/sh', [
+            '-c',
+            'printf "dsh web: http://127.0.0.1:$seenPort/?token=AFTER_INSTALL\\n"; sleep 20',
+          ]);
+        },
+      );
+      // The setup-beside flow reacts to the `installed` status, which is
+      // emitted before the install's own cleanup has finished.
+      final sub = bridge.events.listen((event) {
+        if (event is RuntimeStatusEvent && event.status.phase == RuntimePhase.installed) {
+          startRequested ??= bridge.start();
+        }
+      });
+      addTearDown(sub.cancel);
+      await bridge.install();
+      expect(startRequested, isNotNull);
+      await startRequested;
+      final listener = await ServerSocket.bind(InternetAddress.loopbackIPv4, int.parse(seenPort!));
+      addTearDown(listener.close);
+      final deadline = DateTime.now().add(const Duration(seconds: 5));
+      while (DateTime.now().isBefore(deadline) && (await bridge.status()).phase != RuntimePhase.running) {
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+      }
+      expect((await bridge.status()).phase, RuntimePhase.running);
+      await bridge.stop();
+    });
+
     test('runtime install errors are humanized for the UI in both languages', () {
       expect(
         humanizeRuntimeError('install failed: 存储空间不足：需要约 8192 MB，当前可用 512 MB'),

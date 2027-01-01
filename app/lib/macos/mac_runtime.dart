@@ -145,6 +145,7 @@ class MacRuntimeBridge implements RuntimeBridge {
   /// (or its readiness probe) notices it is stale and cleans itself up.
   int _epoch = 0;
   Completer<void>? _startAttempt;
+  Completer<void>? _installDone;
   Completer<void>? _exitHandled;
   Future<void>? _stoppingFuture;
 
@@ -453,6 +454,7 @@ class MacRuntimeBridge implements RuntimeBridge {
       throw PlatformException(code: 'install_busy');
     }
     _installing = true;
+    final installDone = _installDone = Completer<void>();
     _epoch += 1;
     try {
       // Never swap the runtime directory under a live or starting engine.
@@ -640,6 +642,8 @@ class MacRuntimeBridge implements RuntimeBridge {
       }
     } finally {
       _installing = false;
+      if (identical(_installDone, installDone)) _installDone = null;
+      if (!installDone.isCompleted) installDone.complete();
     }
   }
 
@@ -865,7 +869,15 @@ class MacRuntimeBridge implements RuntimeBridge {
       _emitMap(_officialStatusMap(found));
       return;
     }
-    if (_starting || _process != null || _installing || _resetting) return;
+    if (_starting || _process != null || _resetting) return;
+    // A first install reports `installed` before its cleanup finishes. A start
+    // requested by that status (the setup-beside flow) waits for the install to
+    // end instead of silently returning while `_installing` is still set.
+    if (_installing) {
+      final done = _installDone;
+      if (done != null) await done.future;
+      if (_starting || _process != null || _installing || _resetting) return;
+    }
     // 占位必须在第一个 await 之前：自动启动可能从 build 和 listener 各来一次。
     _starting = true;
     final epoch = _epoch;
