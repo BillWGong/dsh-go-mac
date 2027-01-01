@@ -10,7 +10,10 @@
     "dev": "node --experimental-strip-types src/server.ts",
     "hash-password": "node scripts/hash-password.mjs",
     "dashboard:build": "npm --prefix dashboard run build",
-    "dashboard:dev": "npm --prefix dashboard run dev"
+    "dashboard:dev": "npm --prefix dashboard run dev",
+    "package": "node scripts/package.mjs",
+    "rehearse": "node scripts/rehearse.mjs",
+    "release": "npm run typecheck && npm test && npm run build && npm run dashboard:build && npm run package && npm run rehearse"
   },
   "devDependencies": {
     "@types/node": "24.10.1",
