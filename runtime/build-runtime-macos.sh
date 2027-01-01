@@ -43,7 +43,7 @@ done
 
 case "$ARCH" in
   arm64 | x64) ;;
-  *) echo "build-runtime-macos: 不支持的架构 $ARCH（只支持 arm64 / x64）" >&2; exit 2 ;;
+  *) echo "build-runtime-macos: 不支持的架构 ${ARCH}（只支持 arm64 / x64）" >&2; exit 2 ;;
 esac
 PLATFORM="darwin-$ARCH"
 HOST_ARCH="$(uname -m)"
@@ -56,10 +56,10 @@ command -v npm >/dev/null || { echo "build-runtime-macos: 需要 npm" >&2; exit 
 # 并显式指定目标平台（npm 按本机平台挑可选原生依赖，不指定就会缺 darwin-x64 的 .node）。
 if ((CROSS)); then
   NPM_BIN="$(command -v npm)"
-  NPM_PLATFORM_ARGS=(--os=darwin --cpu="$ARCH")
+  NPM_PLATFORM_ARGS="--os=darwin --cpu=$ARCH"
 else
   NPM_BIN=""
-  NPM_PLATFORM_ARGS=()
+  NPM_PLATFORM_ARGS=""
 fi
 
 mkdir -p "$CACHE" "$WORK" "$OUT"
@@ -99,7 +99,7 @@ if ((CROSS)); then
   # 交叉构建时本机无法执行目标架构的 node：核对二进制架构与版本头文件。
   expect_file="${ARCH/x64/x86_64}"
   file -b "$NODE_DIR/bin/node" | grep -q "Mach-O 64-bit executable $expect_file" || {
-    echo "Node 二进制架构不是 $ARCH：$(file -b "$NODE_DIR/bin/node")" >&2
+    echo "Node 二进制架构不是 ${ARCH}：$(file -b "$NODE_DIR/bin/node")" >&2
     exit 1
   }
   node_major="${NODE_VERSION%%.*}"
@@ -110,7 +110,7 @@ if ((CROSS)); then
   grep -q "^#define NODE_MAJOR_VERSION $node_major$" "$ver_header" &&
     grep -q "^#define NODE_MINOR_VERSION $node_minor$" "$ver_header" &&
     grep -q "^#define NODE_PATCH_VERSION $node_patch$" "$ver_header" || {
-    echo "Node 版本不是 $NODE_VERSION（$ver_header）" >&2
+    echo "Node 版本不是 ${NODE_VERSION}（$ver_header）" >&2
     exit 1
   }
 else
@@ -130,11 +130,13 @@ lock_dir="$HERE/locks/dsh-$DSH_VERSION-macos"
 [[ -d "$lock_dir" ]] || lock_dir="$HERE/locks/dsh-$DSH_VERSION"
 [[ -d "$lock_dir" ]] || { echo "缺少 DSH ${DSH_VERSION} 的锁文件：$lock_dir" >&2; exit 1; }
 if [[ ! -d "$DSH_DIR/node_modules/@deepseek-ai/dsh" ]]; then
-  say "安装 DSH ${DSH_VERSION}（npm ci，$PLATFORM）"
+  say "安装 DSH ${DSH_VERSION}（npm ci，${PLATFORM}）"
   rm -rf "$DSH_DIR"
   mkdir -p "$DSH_DIR"
   cp "$lock_dir/package.json" "$lock_dir/package-lock.json" "$DSH_DIR/"
-  (cd "$DSH_DIR" && HOME="$CACHE/home" "$NPM_BIN" ci --no-audit --no-fund --loglevel=error "${NPM_PLATFORM_ARGS[@]}")
+  # bash 3.2 treats an empty array expansion as unbound under set -u: plain words.
+  # shellcheck disable=SC2086
+  (cd "$DSH_DIR" && HOME="$CACHE/home" "$NPM_BIN" ci --no-audit --no-fund --loglevel=error $NPM_PLATFORM_ARGS)
 fi
 installed_dsh="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$DSH_DIR/node_modules/@deepseek-ai/dsh/package.json")"
 [[ "$installed_dsh" == "$DSH_VERSION" ]] || { echo "DSH 版本不符：$installed_dsh != $DSH_VERSION" >&2; exit 1; }
@@ -144,8 +146,9 @@ installed_dsh="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1
 
 if [[ ! -x "$NODE_DIR/bin/pnpm" ]]; then
   say "安装 pnpm $PNPM_VERSION"
+  # shellcheck disable=SC2086
   HOME="$CACHE/home" "$NPM_BIN" install -g "pnpm@$PNPM_VERSION" --prefix "$NODE_DIR" \
-    --no-audit --no-fund --loglevel=error "${NPM_PLATFORM_ARGS[@]}"
+    --no-audit --no-fund --loglevel=error $NPM_PLATFORM_ARGS
 fi
 
 # ---------------------------------------------------------------------------
@@ -153,9 +156,13 @@ fi
 
 say "组装运行时"
 rm -rf "$STAGE"
-mkdir -p "$STAGE/runtime"
-cp -R "$NODE_DIR" "$STAGE/runtime/node"
-cp -R "$DSH_DIR" "$STAGE/runtime/dsh"
+mkdir -p "$STAGE/runtime/node" "$STAGE/runtime/dsh"
+# $NODE_DIR / $DSH_DIR 可能是指向共享缓存的符号链接：拷贝内容而不是链接本身，
+# 否则归档里只有一个悬空链接，App 安装后会缺少 Node。
+cp -R "$NODE_DIR/." "$STAGE/runtime/node/"
+cp -R "$DSH_DIR/." "$STAGE/runtime/dsh/"
+[[ -x "$STAGE/runtime/node/bin/node" ]] || { echo "运行时组装失败：缺少 node/bin/node" >&2; exit 1; }
+[[ -f "$STAGE/runtime/dsh/node_modules/@deepseek-ai/dsh/lib/bin.js" ]] || { echo "运行时组装失败：缺少 DSH 入口" >&2; exit 1; }
 # bridge 的 PDF 文本提取依赖（pdfjs-dist）有自己的锁文件；按上游 bridge_dependencies.py
 # 只装并拷贝运行时实际用到的子集（含许可证）。
 say "安装 bridge 与锁定依赖"
