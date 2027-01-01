@@ -30,11 +30,16 @@ ok() { echo "ok: $*"; }
 hdiutil verify "$dmg" >/dev/null || fail "hdiutil verify failed"
 ok "hdiutil verify"
 
-mount_out="$(hdiutil attach "$dmg" -nobrowse -readonly)"
-mountpoint="$(echo "$mount_out" | awk '/\/Volumes\// {print $NF; exit}')"
-cleanup() { [[ -n "${mountpoint:-}" ]] && hdiutil detach "$mountpoint" -quiet >/dev/null 2>&1 || true; }
+mountpoint="$(mktemp -d /tmp/dsh-verify-XXXXXX)"
+cleanup() {
+  if [[ -n "${mountpoint:-}" ]]; then
+    hdiutil detach "$mountpoint" -quiet >/dev/null 2>&1 || true
+    rmdir "$mountpoint" 2>/dev/null || true
+  fi
+}
 trap cleanup EXIT
-[[ -d "$mountpoint" ]] || fail "mount point not found"
+hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$mountpoint" >/dev/null || fail "hdiutil attach failed"
+[[ -d "$mountpoint/DSH Go Mac.app" ]] || fail "app bundle missing at mount point"
 
 app="$mountpoint/DSH Go Mac.app"
 [[ -d "$app" ]] || fail "app bundle missing in DMG"
