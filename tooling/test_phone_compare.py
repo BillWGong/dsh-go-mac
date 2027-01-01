@@ -1,6 +1,7 @@
 """Synthetic contract tests; no real-device measurements or success claims."""
 from decimal import Decimal
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -195,7 +196,7 @@ class PhoneCompareTest(unittest.TestCase):
             self.assertEqual((rejected.returncode, rejected.stderr), (2, "invalid: output_is_input\n"))
             self.assertEqual(before.read_bytes(), original)
             linked = Path(directory) / "input-alias.tsv"
-            linked.hardlink_to(before)
+            os.link(before, linked)
             after_original = after.read_bytes()
             rejected = subprocess.run(command + ["--output", str(linked)], capture_output=True, text=True)
             self.assertEqual((rejected.returncode, rejected.stderr), (2, "invalid: output_is_input\n"))
