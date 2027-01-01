@@ -109,6 +109,12 @@ String? humanizeRuntimeError(String? raw) {
   if (text.contains('No space left') || text.contains('ENOSPC')) {
     return appL10n.commonStorageFull;
   }
+  if (text.contains('runtime download failed') || text.contains('no runtime archive bundled')) {
+    return appL10n.shellRuntimeDownloadFailed;
+  }
+  if (text.contains('checksum mismatch')) {
+    return appL10n.shellRuntimeChecksumFailed;
+  }
   if (text.startsWith('DSH exited unexpectedly')) {
     return appL10n.phoneEngineExited;
   }

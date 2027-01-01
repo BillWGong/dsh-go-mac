@@ -27670,6 +27670,23 @@ class L10nZh extends L10n {
   String get shellRuntimeExtractFailed => '解压时出错';
 
   @override
+  String get shellRuntimeDownloading => '正在下载运行环境';
+
+  @override
+  String shellRuntimeDownloadBody(int mb) {
+    return '需要联网下载约 $mb MB，请保持网络连接';
+  }
+
+  @override
+  String get shellRuntimeDownloadBodyUnknown => '需要联网下载运行环境，请保持网络连接';
+
+  @override
+  String get shellRuntimeDownloadFailed => '下载运行环境失败，请检查网络后重试';
+
+  @override
+  String get shellRuntimeChecksumFailed => '运行环境文件校验失败，请重试';
+
+  @override
   String get shellInstallLogs => '安装日志';
 
   @override

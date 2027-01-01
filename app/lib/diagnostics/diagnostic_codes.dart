@@ -18,6 +18,7 @@ enum DiagnosticCode {
   runtimeExtractionFailed('diag_runtime_extraction_failed'),
   runtimeChecksumMismatch('diag_runtime_checksum_mismatch'),
   runtimeDownloadFailed('diag_runtime_download_failed'),
+  runtimeDiskSpace('diag_runtime_disk_space'),
   engineStartFailed('diag_engine_start_failed'),
   engineStartTimeout('diag_engine_start_timeout'),
   engineExitedEarly('diag_engine_exited_early'),

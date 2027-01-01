@@ -28992,6 +28992,24 @@ class L10nEn extends L10n {
   String get shellRuntimeExtractFailed => 'Couldn’t extract files';
 
   @override
+  String get shellRuntimeDownloading => 'Downloading the runtime';
+
+  @override
+  String shellRuntimeDownloadBody(int mb) {
+    return 'Needs about $mb MB over the internet. Keep your connection active.';
+  }
+
+  @override
+  String get shellRuntimeDownloadBodyUnknown =>
+      'Needs an internet connection to download the runtime. Keep your connection active.';
+
+  @override
+  String get shellRuntimeDownloadFailed => 'Couldn’t download the runtime. Check your connection and try again.';
+
+  @override
+  String get shellRuntimeChecksumFailed => 'The runtime download failed verification. Please try again.';
+
+  @override
   String get shellInstallLogs => 'Installation logs';
 
   @override

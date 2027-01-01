@@ -67,18 +67,24 @@ class MacRuntimeBridge implements RuntimeBridge {
     @visibleForTesting
     Future<Process> Function(List<String> argv, Map<String, String> env, String cwd)? processStarterOverride,
     @visibleForTesting String? userHomeOverride,
+    @visibleForTesting Duration? downloadIdleTimeoutOverride,
+    @visibleForTesting int? freeDiskBytesOverride,
   }) : _appSupportOverride = appSupportPath,
        _official = official, // ignore: prefer_initializing_formals
        _manifestOverride = manifestOverride,
        _archiveFileOverride = archiveFileOverride,
        _processStarterOverride = processStarterOverride,
-       _userHomeOverride = userHomeOverride;
+       _userHomeOverride = userHomeOverride,
+       _downloadIdleTimeoutOverride = downloadIdleTimeoutOverride,
+       _freeDiskBytesOverride = freeDiskBytesOverride;
 
   final String? _appSupportOverride;
   final Map<String, Object?>? _manifestOverride;
   final File? _archiveFileOverride;
   final Future<Process> Function(List<String> argv, Map<String, String> env, String cwd)? _processStarterOverride;
   final String? _userHomeOverride;
+  final Duration? _downloadIdleTimeoutOverride;
+  final int? _freeDiskBytesOverride;
 
   String? get _userHome => _userHomeOverride ?? Platform.environment['HOME'];
 
@@ -474,7 +480,27 @@ class MacRuntimeBridge implements RuntimeBridge {
       final staging = Directory('${runtimeDir.path}.staging');
       final backup = Directory('${runtimeDir.path}.old');
       var committed = false;
+      var hadRuntime = false;
+      var oldMoved = false;
       try {
+        // A crash between moving the old runtime aside and installing the new
+        // one leaves only the backup. Put it back before doing anything else.
+        if (await backup.exists() && !await runtimeDir.exists()) {
+          await _moveDirectory(backup, runtimeDir);
+        }
+        hadRuntime = await runtimeDir.exists();
+        // Fail fast when the volume cannot hold the archive plus the unpacked
+        // runtime: an existing installation must survive a failed install, and
+        // a half-extracted tree only hides the real reason (ENOSPC).
+        final need =
+            ((manifest['archiveBytes'] as num?)?.toInt() ?? 0) + ((manifest['uncompressedBytes'] as num?)?.toInt() ?? 0);
+        if (need > 0) {
+          final free = await _freeDiskBytes(support.path);
+          if (free != null && free < need) {
+            int mb(int bytes) => (bytes / 1048576).ceil();
+            throw _RuntimeInstallError('存储空间不足：需要约 ${mb(need)} MB，当前可用 ${mb(free)} MB');
+          }
+        }
         if (await staging.exists()) await staging.delete(recursive: true);
         await staging.create(recursive: true);
 
@@ -522,16 +548,13 @@ class MacRuntimeBridge implements RuntimeBridge {
         final source = await root.exists() ? root : unpack;
 
         // A crash between moving the old runtime aside and installing the new
-        // one leaves only the backup. Put it back before doing anything else.
-        if (await backup.exists() && !await runtimeDir.exists()) {
-          await _moveDirectory(backup, runtimeDir);
-        }
-        final hadRuntime = await runtimeDir.exists();
+        // one leaves only the backup; it was restored at the start of install.
         Directory? homeKeep;
         if (hadRuntime) {
           // Move the old runtime aside and delete it only after the new one is in place.
           if (await backup.exists()) await backup.delete(recursive: true);
           await _moveDirectory(runtimeDir, backup);
+          oldMoved = true;
           final oldHome = Directory('${backup.path}/home');
           if (await oldHome.exists()) {
             // Keep only home; the old node/dsh binaries are disposable.
@@ -585,12 +608,17 @@ class MacRuntimeBridge implements RuntimeBridge {
         }
       } catch (error) {
         if (committed) rethrow;
-        // The new runtime did not commit: remove the partial tree and restore the old one.
+        // The new runtime did not commit. Only a tree this install created
+        // (fresh install, or after moving the old one aside) may be removed:
+        // a failed download, checksum or extraction must leave an existing
+        // working installation exactly where it was.
         try {
-          if (await runtimeDir.exists()) await runtimeDir.delete(recursive: true);
-        } catch (_) {}
-        try {
-          if (await backup.exists() && !await runtimeDir.exists()) await _moveDirectory(backup, runtimeDir);
+          if (!hadRuntime || oldMoved) {
+            if (await runtimeDir.exists()) await runtimeDir.delete(recursive: true);
+          }
+          if (oldMoved && await backup.exists() && !await runtimeDir.exists()) {
+            await _moveDirectory(backup, runtimeDir);
+          }
         } catch (_) {}
         await _syncInstalledFromDisk();
         _phase = RuntimePhase.error;
@@ -599,6 +627,7 @@ class MacRuntimeBridge implements RuntimeBridge {
           StateError e when e.message == 'archive checksum mismatch' => DiagnosticCode.runtimeChecksumMismatch,
           StateError e when '${e.message}'.startsWith('tar exited') => DiagnosticCode.runtimeExtractionFailed,
           StateError e when '${e.message}'.startsWith('runtime download failed') => DiagnosticCode.runtimeDownloadFailed,
+          _RuntimeInstallError e when e.message.startsWith('存储空间不足') => DiagnosticCode.runtimeDiskSpace,
           _ => DiagnosticCode.runtimeInstallFailed,
         };
         InsightsDiagnosticBus.report(code);
@@ -694,28 +723,88 @@ class MacRuntimeBridge implements RuntimeBridge {
     return out;
   }
 
-  Future<void> _downloadArchive(DownloadUrl source, File target) async {
-    _log('[dsh-go] downloading runtime from ${source.url}');
-    final client = HttpClient();
+  static const Duration _downloadConnectTimeout = Duration(seconds: 15);
+  static const Duration _downloadIdleTimeout = Duration(seconds: 30);
+  static const int _downloadAttempts = 2;
+
+  /// Available bytes on the volume holding [path], or null when unknown.
+  Future<int?> _freeDiskBytes(String path) async {
+    if (_freeDiskBytesOverride case final bytes?) return bytes;
     try {
-      final request = await client.getUrl(source.url);
+      final result = await Process.run('/bin/df', <String>['-kP', path]);
+      if (result.exitCode != 0) return null;
+      final lines = '${result.stdout}'.trim().split('\n');
+      if (lines.length < 2) return null;
+      final cols = lines.last.trim().split(RegExp(r'\s+'));
+      // POSIX df: Filesystem 1024-blocks Used Available Capacity Mounted on
+      final available = cols.length >= 4 ? int.tryParse(cols[3]) : null;
+      return available == null ? null : available * 1024;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _downloadArchive(DownloadUrl source, File target) async {
+    final idle = _downloadIdleTimeoutOverride ?? _downloadIdleTimeout;
+    Object? lastError;
+    for (var attempt = 1; attempt <= _downloadAttempts; attempt++) {
+      try {
+        await _downloadArchiveOnce(source, target, idle);
+        return;
+      } catch (error) {
+        lastError = error;
+        // A missing asset (404/403) will not appear on retry: let the caller
+        // move on to the next mirror. Transient errors get one more attempt.
+        if (attempt == _downloadAttempts || !_isTransientDownloadError(error)) rethrow;
+        _log('[dsh-go] runtime download attempt $attempt failed from ${source.url}: $error; retrying');
+        try {
+          if (await target.exists()) await target.delete();
+        } catch (_) {}
+        await Future<void>.delayed(Duration(milliseconds: 250 * attempt));
+      }
+    }
+    throw lastError!;
+  }
+
+  Future<void> _downloadArchiveOnce(DownloadUrl source, File target, Duration idle) async {
+    _log('[dsh-go] downloading runtime from ${source.url}');
+    final client = HttpClient()..connectionTimeout = _downloadConnectTimeout;
+    IOSink? sink;
+    try {
+      final request = await client.getUrl(source.url).timeout(_downloadConnectTimeout);
       for (final entry in source.headers.entries) {
         request.headers.set(entry.key, entry.value);
       }
-      final response = await request.close();
-      if (response.statusCode != 200) throw StateError('HTTP ${response.statusCode}');
+      final response = await request.close().timeout(idle);
+      if (response.statusCode != 200) throw _DownloadHttpError(response.statusCode);
       final total = response.contentLength > 0 ? response.contentLength : 0;
       var done = 0;
-      final sink = target.openWrite();
-      await for (final chunk in response) {
+      sink = target.openWrite();
+      // A stalled connection fails after [idle] instead of hanging the install
+      // forever; a body shorter than its content length is not accepted.
+      await for (final chunk in response.timeout(idle)) {
         sink.add(chunk);
         done += chunk.length;
         _progress('download', done, total);
       }
       await sink.close();
+      sink = null;
+      if (total > 0 && done < total) {
+        throw HttpException('incomplete download: $done of $total bytes', uri: source.url);
+      }
     } finally {
+      try {
+        await sink?.close();
+      } catch (_) {}
       client.close(force: true);
     }
+  }
+
+  bool _isTransientDownloadError(Object error) {
+    if (error is _DownloadHttpError) {
+      return error.statusCode >= 500 || error.statusCode == 429 || error.statusCode == 408;
+    }
+    return error is SocketException || error is HttpException || error is TimeoutException || error is HandshakeException;
   }
 
   Future<void> _moveDirectory(Directory from, Directory to) async {
@@ -2155,3 +2244,23 @@ const String macSafeOverlay = '''
 - id: tool-plugin-manager
   disabled: true
 ''';
+
+/// A failed runtime install whose message is meant for the UI as-is (and for
+/// the localized humanizer in engine_status.dart).
+class _RuntimeInstallError implements Exception {
+  const _RuntimeInstallError(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+class _DownloadHttpError implements Exception {
+  const _DownloadHttpError(this.statusCode);
+
+  final int statusCode;
+
+  @override
+  String toString() => 'HTTP $statusCode';
+}

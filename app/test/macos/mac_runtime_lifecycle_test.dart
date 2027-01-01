@@ -8,9 +8,12 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:dsh_app/diagnostics/diagnostic_codes.dart';
 import 'package:dsh_app/insights/insights_models.dart';
+import 'package:dsh_app/macos/mac_architecture.dart' show macProcessAbi;
 import 'package:dsh_app/macos/mac_runtime.dart';
 import 'package:dsh_app/runtime/runtime_bridge.dart';
+import 'package:dsh_app/ui/engine/engine_status.dart' show humanizeRuntimeError;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -549,6 +552,287 @@ void main() {
       // 校验失败不落盘：运行时目录被清掉，状态回到未安装（可重试）。
       expect(await Directory('${support.path}/runtime').exists(), isFalse);
       expect((await bridge.status()).phase, RuntimePhase.notInstalled);
+    });
+
+    test('a 404 mirror is not retried while a transient 500 is retried and succeeds', () async {
+      final support = await _support();
+      final archive = await xzArchive(await _support());
+      final bytes = await archive.readAsBytes();
+      var missingHits = 0;
+      var flakyHits = 0;
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((request) {
+        if (request.uri.path == '/missing.tar.xz') {
+          missingHits += 1;
+          request.response.statusCode = 404;
+        } else if (request.uri.path == '/flaky.tar.xz') {
+          flakyHits += 1;
+          if (flakyHits == 1) {
+            request.response.statusCode = 500;
+          } else {
+            request.response.statusCode = 200;
+            request.response.contentLength = bytes.length;
+            request.response.add(bytes);
+          }
+        } else {
+          request.response.statusCode = 404;
+        }
+        unawaited(request.response.close());
+      });
+      final manifest = await downloadManifest(
+        archive,
+        url: 'http://127.0.0.1:${server.port}/missing.tar.xz',
+        urls: ['http://127.0.0.1:${server.port}/flaky.tar.xz'],
+      );
+      final bridge = MacRuntimeBridge(appSupportPath: support.path, manifestOverride: manifest);
+      await realHttp(bridge.install);
+      expect((await bridge.status()).phase, RuntimePhase.installed);
+      expect(missingHits, 1);
+      expect(flakyHits, 2);
+    });
+
+    test('a stalled mirror times out, cleans up, and a later install succeeds', () async {
+      final support = await _support();
+      final archive = await xzArchive(await _support());
+      final bytes = await archive.readAsBytes();
+      var stall = true;
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((request) async {
+        try {
+          request.response.statusCode = 200;
+          request.response.contentLength = bytes.length;
+          if (stall) {
+            request.response.add(bytes.sublist(0, 16));
+            await request.response.flush(); // then never finish the body
+          } else {
+            request.response.add(bytes);
+            await request.response.close();
+          }
+        } catch (_) {
+          // The client gave up on the stalled response; that is the point.
+        }
+      });
+      final manifest = await downloadManifest(archive, url: 'http://127.0.0.1:${server.port}/runtime.tar.xz');
+      final diagnostics = <DiagnosticSignal>[];
+      final sub = InsightsDiagnosticBus.stream.listen(diagnostics.add);
+      addTearDown(sub.cancel);
+      final bridge = MacRuntimeBridge(
+        appSupportPath: support.path,
+        manifestOverride: manifest,
+        downloadIdleTimeoutOverride: const Duration(milliseconds: 400),
+      );
+      await expectLater(
+        realHttp(bridge.install),
+        throwsA(isA<PlatformException>().having((e) => e.code, 'code', 'install_failed')),
+      );
+      // Nothing was installed: the status reloads from disk as not installed
+      // while the error message is kept for the failure card.
+      expect((await bridge.status()).phase, RuntimePhase.notInstalled);
+      expect(await Directory('${support.path}/runtime').exists(), isFalse);
+      expect(await Directory('${support.path}/runtime.staging').exists(), isFalse);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(diagnostics.map((d) => d.code), contains(DiagnosticCode.runtimeDownloadFailed));
+
+      // Recovery: the mirror is healthy again; the same install can be retried.
+      stall = false;
+      await realHttp(bridge.install);
+      expect((await bridge.status()).phase, RuntimePhase.installed);
+      expect(await File('${support.path}/runtime/node/bin/node').exists(), isTrue);
+      expect(await Directory('${support.path}/runtime.staging').exists(), isFalse);
+    });
+
+    test('a truncated download is rejected without leaving a partial runtime', () async {
+      final support = await _support();
+      final archive = await xzArchive(await _support());
+      final bytes = await archive.readAsBytes();
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      server.listen((request) async {
+        try {
+          request.response.statusCode = 200;
+          request.response.contentLength = bytes.length + 4096;
+          request.response.add(bytes.sublist(0, bytes.length ~/ 2));
+          await request.response.close(); // short body: fewer bytes than promised
+        } catch (_) {}
+      });
+      final manifest = await downloadManifest(archive, url: 'http://127.0.0.1:${server.port}/runtime.tar.xz');
+      final bridge = MacRuntimeBridge(appSupportPath: support.path, manifestOverride: manifest);
+      await expectLater(
+        realHttp(bridge.install),
+        throwsA(isA<PlatformException>().having((e) => e.code, 'code', 'install_failed')),
+      );
+      // Nothing was installed: the status reloads from disk as not installed
+      // while the error message is kept for the failure card.
+      expect((await bridge.status()).phase, RuntimePhase.notInstalled);
+      expect(await Directory('${support.path}/runtime').exists(), isFalse);
+      expect(await Directory('${support.path}/runtime.staging').exists(), isFalse);
+    });
+
+    test('a corrupt archive fails extraction and keeps the existing runtime and data', () async {
+      final support = await _support();
+      await _writeInstalled(support, skills: {'keep-skill'});
+      final garbage = File('${support.path}/garbage.tar.gz')..writeAsBytesSync(List<int>.generate(2048, (i) => i % 251));
+      final digest = await sha256.bind(garbage.openRead()).first;
+      final manifest = <String, Object?>{
+        ..._manifest,
+        'runtimeVersion': 'test-corrupt',
+        'archive': 'assets/runtime-macos/runtime-download-test.tar.xz',
+        'archiveSha256': digest.toString(),
+        'uncompressedBytes': 0,
+      };
+      final diagnostics = <DiagnosticSignal>[];
+      final sub = InsightsDiagnosticBus.stream.listen(diagnostics.add);
+      addTearDown(sub.cancel);
+      final bridge = MacRuntimeBridge(
+        appSupportPath: support.path,
+        manifestOverride: manifest,
+        archiveFileOverride: garbage,
+      );
+      await expectLater(
+        bridge.install(),
+        throwsA(isA<PlatformException>().having((e) => e.code, 'code', 'install_failed')),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(diagnostics.map((d) => d.code), contains(DiagnosticCode.runtimeExtractionFailed));
+      // The previous installation is intact and usable; staging is gone.
+      expect(await File('${support.path}/runtime/node/bin/node').exists(), isTrue);
+      expect(await File('${support.path}/runtime/home/.dsh/skills/keep-skill/SKILL.md').exists(), isTrue);
+      expect(await Directory('${support.path}/runtime.staging').exists(), isFalse);
+      expect((await bridge.status()).installedVersion, 'test-r1');
+    });
+
+    test('insufficient disk space fails fast with a clear reason and keeps the existing runtime', () async {
+      final support = await _support();
+      await _writeInstalled(support, skills: {'keep-skill'});
+      final archive = await xzArchive(await _support());
+      final manifest = await downloadManifest(archive, url: 'http://127.0.0.1:9/unused.tar.xz');
+      manifest['uncompressedBytes'] = 8 * 1024 * 1024 * 1024;
+      final diagnostics = <DiagnosticSignal>[];
+      final sub = InsightsDiagnosticBus.stream.listen(diagnostics.add);
+      addTearDown(sub.cancel);
+      final bridge = MacRuntimeBridge(
+        appSupportPath: support.path,
+        manifestOverride: manifest,
+        archiveFileOverride: archive,
+        freeDiskBytesOverride: 512 * 1024 * 1024,
+      );
+      await expectLater(
+        bridge.install(),
+        throwsA(isA<PlatformException>().having((e) => e.code, 'code', 'install_failed')),
+      );
+      final status = await bridge.status();
+      // The existing installation is still the one on disk, and the failure
+      // reason is kept for the failure card.
+      expect(status.phase, RuntimePhase.installed);
+      expect(status.installedVersion, 'test-r1');
+      expect(status.error, contains('存储空间不足：需要约 8192 MB，当前可用 512 MB'));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(diagnostics.map((d) => d.code), contains(DiagnosticCode.runtimeDiskSpace));
+      // Nothing was written or removed: the old runtime and its data survive.
+      expect(await File('${support.path}/runtime/node/bin/node').exists(), isTrue);
+      expect(await File('${support.path}/runtime/home/.dsh/skills/keep-skill/SKILL.md').exists(), isTrue);
+      expect(await Directory('${support.path}/runtime.staging').exists(), isFalse);
+    });
+
+    test('a runtime archive for another architecture is rejected before downloading', () async {
+      final process = macProcessAbi();
+      if (process == null) return;
+      final support = await _support();
+      final archive = await xzArchive(await _support());
+      final manifest = await downloadManifest(archive, url: 'http://127.0.0.1:9/unused.tar.xz');
+      manifest['abi'] = process == 'x64' ? 'arm64' : 'x64';
+      final diagnostics = <DiagnosticSignal>[];
+      final sub = InsightsDiagnosticBus.stream.listen(diagnostics.add);
+      addTearDown(sub.cancel);
+      final bridge = MacRuntimeBridge(appSupportPath: support.path, manifestOverride: manifest);
+      await expectLater(
+        bridge.install(),
+        throwsA(isA<PlatformException>().having((e) => e.code, 'code', 'arch_mismatch')),
+      );
+      // Nothing was installed: the status reloads from disk as not installed
+      // while the error message is kept for the failure card.
+      expect((await bridge.status()).phase, RuntimePhase.notInstalled);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(diagnostics.map((d) => d.code), contains(DiagnosticCode.runtimeArchMismatch));
+      expect(await Directory('${support.path}/runtime').exists(), isFalse);
+    });
+
+    test('installing over the same version keeps the engine home and removes staging', () async {
+      final support = await _support();
+      final archive = await xzArchive(await _support());
+      final manifest = await downloadManifest(archive, url: 'http://127.0.0.1:9/unused.tar.xz');
+      final bridge = MacRuntimeBridge(
+        appSupportPath: support.path,
+        manifestOverride: manifest,
+        archiveFileOverride: archive,
+      );
+      await bridge.install();
+      final note = File('${support.path}/runtime/home/.dsh/user-note.md');
+      await note.parent.create(recursive: true);
+      await note.writeAsString('my data');
+      await bridge.install();
+      expect((await bridge.status()).phase, RuntimePhase.installed);
+      expect(await note.readAsString(), 'my data');
+      expect(await Directory('${support.path}/runtime.staging').exists(), isFalse);
+      expect(await Directory('${support.path}/runtime.old').exists(), isFalse);
+    });
+
+    test('after a restart the installed runtime starts without the download source', () async {
+      final support = await _support();
+      final archive = await xzArchive(await _support());
+      final manifest = await downloadManifest(archive, url: 'http://127.0.0.1:9/unused.tar.xz');
+      final first = MacRuntimeBridge(
+        appSupportPath: support.path,
+        manifestOverride: manifest,
+        archiveFileOverride: archive,
+      );
+      await first.install();
+
+      // A new process: no archive override, the download URL is dead, yet the
+      // installed runtime must come from disk and start.
+      final home = await Directory.systemTemp.createTemp('dsh-test-home-');
+      addTearDown(() => home.delete(recursive: true));
+      String? seenPort;
+      final restarted = MacRuntimeBridge(
+        appSupportPath: support.path,
+        manifestOverride: manifest,
+        userHomeOverride: home.path,
+        processStarterOverride: (argv, env, cwd) async {
+          seenPort = argv[argv.indexOf('--port') + 1];
+          return Process.start('/bin/sh', [
+            '-c',
+            'printf "dsh web: http://127.0.0.1:$seenPort/?token=OFFLINE_1\\n"; sleep 20',
+          ]);
+        },
+      );
+      final phases = <RuntimePhase>[];
+      final sub = restarted.events.listen((event) {
+        if (event is RuntimeStatusEvent) phases.add(event.status.phase);
+      });
+      addTearDown(sub.cancel);
+      final status = await restarted.status();
+      expect(status.phase, RuntimePhase.installed);
+      expect(status.installedVersion, 'test-download');
+      await restarted.start();
+      final listener = await ServerSocket.bind(InternetAddress.loopbackIPv4, int.parse(seenPort!));
+      addTearDown(listener.close);
+      final deadline = DateTime.now().add(const Duration(seconds: 5));
+      while (DateTime.now().isBefore(deadline) && !phases.contains(RuntimePhase.running)) {
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+      }
+      expect(phases, contains(RuntimePhase.running));
+      await restarted.stop();
+    });
+
+    test('runtime install errors are humanized for the UI in both languages', () {
+      expect(
+        humanizeRuntimeError('install failed: 存储空间不足：需要约 8192 MB，当前可用 512 MB'),
+        isNotNull,
+      );
+      expect(humanizeRuntimeError('install failed: StateError: runtime download failed: HTTP 404'), isNotNull);
+      expect(humanizeRuntimeError('install failed: Bad state: archive checksum mismatch'), isNotNull);
     });
   });
 

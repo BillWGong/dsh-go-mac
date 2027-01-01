@@ -50640,6 +50640,36 @@ abstract class L10n {
   /// **'解压时出错'**
   String get shellRuntimeExtractFailed;
 
+  /// No description provided for @shellRuntimeDownloading.
+  ///
+  /// In zh, this message translates to:
+  /// **'正在下载运行环境'**
+  String get shellRuntimeDownloading;
+
+  /// No description provided for @shellRuntimeDownloadBody.
+  ///
+  /// In zh, this message translates to:
+  /// **'需要联网下载约 {mb} MB，请保持网络连接'**
+  String shellRuntimeDownloadBody(int mb);
+
+  /// No description provided for @shellRuntimeDownloadBodyUnknown.
+  ///
+  /// In zh, this message translates to:
+  /// **'需要联网下载运行环境，请保持网络连接'**
+  String get shellRuntimeDownloadBodyUnknown;
+
+  /// No description provided for @shellRuntimeDownloadFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'下载运行环境失败，请检查网络后重试'**
+  String get shellRuntimeDownloadFailed;
+
+  /// No description provided for @shellRuntimeChecksumFailed.
+  ///
+  /// In zh, this message translates to:
+  /// **'运行环境文件校验失败，请重试'**
+  String get shellRuntimeChecksumFailed;
+
   /// No description provided for @shellInstallLogs.
   ///
   /// In zh, this message translates to:

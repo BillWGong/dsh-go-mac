@@ -205,7 +205,10 @@ test('the schema accepts every fixed diagnostic code and rejects unknown ones', 
   const now = new Date('2027-01-02T12:00:00Z');
   const today = utcDay(now);
   const events: WireEvent[] = DIAGNOSTIC_CODES.map((code) => stability(today, code, '2.4.1-rc.3'));
-  assert.equal(parseBatch(batch(today, INSTALL_A, '2.4.1-rc.3', events.slice(0, 64)), now).events?.length, 24);
+  assert.equal(
+    parseBatch(batch(today, INSTALL_A, '2.4.1-rc.3', events.slice(0, 64)), now).events?.length,
+    Math.min(DIAGNOSTIC_CODES.length, 64),
+  );
   assert.throws(
     () => parseBatch(batch(today, INSTALL_A, '2.4.1-rc.3', [stability(today, 'diag_not_a_real_code', '2.4.1-rc.3')]), now),
     ValidationError,

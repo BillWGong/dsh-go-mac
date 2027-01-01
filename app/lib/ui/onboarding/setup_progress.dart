@@ -575,15 +575,22 @@ class _SetupStatusSheet extends ConsumerWidget {
         : failed
         ? 0
         : progress?.fraction;
+    final downloading = runtime == SetupRuntime.unpacking && progress?.step == 'download';
     final title = failed
         ? l10n.shellRuntimeIncomplete
         : ready
         ? l10n.shellRuntimeReady
+        : downloading
+        ? l10n.shellRuntimeDownloading
         : l10n.shellRuntimePreparing;
     final body = failed
         ? humanizeRuntimeError(state.status.error) ?? l10n.shellRuntimeExtractFailed
         : ready
         ? l10n.shellRuntimeLocalOnly
+        : downloading
+        ? (progress!.total > 0
+              ? l10n.shellRuntimeDownloadBody((progress.total / 1048576).round())
+              : l10n.shellRuntimeDownloadBodyUnknown)
         : l10n.shellRuntimeFirstSetup;
     final meta = installMetaLine(l10n, progress, eta);
     final navigator = Navigator.of(context);

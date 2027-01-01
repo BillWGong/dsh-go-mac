@@ -66,6 +66,7 @@ export const DIAGNOSTIC_CODES = [
   'diag_runtime_extraction_failed',
   'diag_runtime_checksum_mismatch',
   'diag_runtime_download_failed',
+  'diag_runtime_disk_space',
   'diag_engine_start_failed',
   'diag_engine_start_timeout',
   'diag_engine_exited_early',

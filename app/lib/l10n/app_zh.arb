@@ -16919,6 +16919,18 @@
   "shellRuntimeContinuing": "即将继续",
   "shellRuntimeRestoreFailed": "没能放回保留的内容",
   "shellRuntimeExtractFailed": "解压时出错",
+  "shellRuntimeDownloading": "正在下载运行环境",
+  "shellRuntimeDownloadBody": "需要联网下载约 {mb} MB，请保持网络连接",
+  "@shellRuntimeDownloadBody": {
+    "placeholders": {
+      "mb": {
+        "type": "int"
+      }
+    }
+  },
+  "shellRuntimeDownloadBodyUnknown": "需要联网下载运行环境，请保持网络连接",
+  "shellRuntimeDownloadFailed": "下载运行环境失败，请检查网络后重试",
+  "shellRuntimeChecksumFailed": "运行环境文件校验失败，请重试",
   "shellInstallLogs": "安装日志",
   "shellRuntimeLocalOnly": "全程在本机完成",
   "shellRuntimeContinueWithoutKept": "不保留，继续安装",
