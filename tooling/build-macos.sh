@@ -22,28 +22,28 @@ host_arch="$(uname -m)"
 arch=""
 [[ "$host_arch" == arm64 ]] && arch=arm64 || arch=x64
 
-for arg in "$@"; do
-  case "$arg" in
+while [[ $# -gt 0 ]]; do
+  case "$1" in
     --debug) mode=debug ;;
     --release) mode=release ;;
     --dmg) dmg=1 ;;
     --slim) slim=1 ;;
-    --arch=*) arch="${arg#--arch=}" ;;
+    --arch=*) arch="${1#--arch=}" ;;
     --arch)
-      next="${2:-}"
-      [[ -n "$next" ]] || { echo "build-macos: --arch 需要 arm64 或 x64" >&2; exit 2; }
-      arch="$next"
+      arch="${2:-}"
+      [[ -n "$arch" ]] || { echo "build-macos: --arch 需要 arm64 或 x64" >&2; exit 2; }
       shift
       ;;
     -h | --help) sed -n '2,16p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
-    *) echo "build-macos: 未知参数 $arg" >&2; exit 2 ;;
+    *) echo "build-macos: 未知参数 $1" >&2; exit 2 ;;
   esac
+  shift
 done
 
 case "$arch" in
   arm64) ditto_arch=arm64; lipo_arch=arm64 ;;
   x64) ditto_arch=x86_64; lipo_arch=x86_64 ;;
-  *) echo "build-macos: 不支持的架构 $arch（只支持 arm64 / x64）" >&2; exit 2 ;;
+  *) echo "build-macos: 不支持的架构 ${arch}（只支持 arm64 / x64）" >&2; exit 2 ;;
 esac
 
 die() { echo "build-macos: $*" >&2; exit 1; }
@@ -84,7 +84,7 @@ manifest_version="$(manifest_field runtimeVersion)"
 manifest_abi="$(manifest_field abi)"
 archive_name="$(python3 -c 'import json,os,sys;print(os.path.basename(json.load(open(sys.argv[1])).get("archive","")))' "$manifest" 2>/dev/null || true)"
 if [[ -z "$archive_name" || ! -f "$APP/assets/runtime-macos/$archive_name" || ! -f "$manifest" || "$manifest_version" != "$runtime_version" || "$manifest_abi" != "$arch" ]]; then
-  echo "== 生成引擎运行时（$arch，版本 ${runtime_version:-?}，约 2–5 分钟）"
+  echo "== 生成引擎运行时（${arch}，版本 ${runtime_version:-?}，约 2–5 分钟）"
   rm -f "$APP/assets/runtime-macos"/runtime-arm64.tar.* "$APP/assets/runtime-macos"/runtime-x64.tar.* "$manifest"
   ARCH="$arch" bash "$ROOT/runtime/build-runtime-macos.sh"
   manifest_version="$(manifest_field runtimeVersion)"
@@ -118,7 +118,7 @@ runtime_assets="$app/Contents/Frameworks/App.framework/Resources/flutter_assets/
 if ((slim)); then
   rm -f "$runtime_assets"/runtime-arm64.tar.* "$runtime_assets"/runtime-x64.tar.*
 else
-  [[ -f "$runtime_assets/$archive_name" ]] || die "运行时不完整：App 里缺少 $archive_name（先跑 runtime/build-runtime-macos.sh，或加 --slim 构建按需下载版）"
+  [[ -f "$runtime_assets/$archive_name" ]] || die "运行时不完整：App 里缺少 ${archive_name}（先跑 runtime/build-runtime-macos.sh，或加 --slim 构建按需下载版）"
 fi
 
 if [[ "$mode" == release ]]; then

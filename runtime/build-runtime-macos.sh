@@ -136,8 +136,29 @@ if [[ ! -d "$DSH_DIR/node_modules/@deepseek-ai/dsh" ]]; then
   cp "$lock_dir/package.json" "$lock_dir/package-lock.json" "$DSH_DIR/"
   # bash 3.2 treats an empty array expansion as unbound under set -u: plain words.
   # shellcheck disable=SC2086
-  (cd "$DSH_DIR" && HOME="$CACHE/home" "$NPM_BIN" ci --no-audit --no-fund --loglevel=error $NPM_PLATFORM_ARGS)
+  if ((CROSS)); then
+    # 交叉构建时 install 脚本会用本机架构的 node 跑（例如 koffi 找不到本机预编译包就
+    # 尝试源码编译并失败）：跳过脚本，只装包。原生模块都来自目标架构的可选包，无需构建；
+    # 安装后恢复 spawn-helper 的可执行位。
+    (cd "$DSH_DIR" && HOME="$CACHE/home" "$NPM_BIN" ci --ignore-scripts --no-audit --no-fund --loglevel=error $NPM_PLATFORM_ARGS)
+    chmod +x "$DSH_DIR/node_modules/node-pty/prebuilds/$PLATFORM/spawn-helper" 2>/dev/null || true
+  else
+    (cd "$DSH_DIR" && HOME="$CACHE/home" "$NPM_BIN" ci --no-audit --no-fund --loglevel=error $NPM_PLATFORM_ARGS)
+  fi
 fi
+# 目标架构的原生依赖必须齐全：缺任何一个都不允许产出「能装但跑不起来」的运行时。
+for rel in \
+  "@koromix/koffi-$PLATFORM" \
+  "@img/sharp-$PLATFORM" \
+  "@vscode/ripgrep-$PLATFORM" \
+  "node-addon-require-builtin-$PLATFORM" \
+  "sherpa-onnx-$PLATFORM" \
+  "@deepseek-ai/libreoffice-kit-$PLATFORM" \
+  "@deepseek-ai/node-addon-system-$PLATFORM" \
+  "node-pty/prebuilds/$PLATFORM/pty.node" \
+  "@deepseek-ai/dsh-cua-macos/native/bin/$PLATFORM/current.json"; do
+  [[ -e "$DSH_DIR/node_modules/$rel" ]] || { echo "缺少 $PLATFORM 原生依赖：$rel" >&2; exit 1; }
+done
 installed_dsh="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$DSH_DIR/node_modules/@deepseek-ai/dsh/package.json")"
 [[ "$installed_dsh" == "$DSH_VERSION" ]] || { echo "DSH 版本不符：$installed_dsh != $DSH_VERSION" >&2; exit 1; }
 
