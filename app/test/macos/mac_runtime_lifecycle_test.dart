@@ -888,5 +888,47 @@ exec /usr/bin/nc -k -l 127.0.0.1 "\$port" >/dev/null 2>&1
       expect(await bridge.logs().then((lines) => lines.any((l) => l.contains('upgrading runtime test-r0 -> test-r1'))), isTrue);
       await bridge.stop();
     });
+
+    test('runtime upgrade keeps preferences, sessions, workspace and consent', () async {
+      final support = await _support();
+      await _writeInstalled(support, skills: {'keep-skill'});
+      await File(
+        '${support.path}/runtime-state.json',
+      ).writeAsString(jsonEncode({'installedVersion': 'test-r0', 'managedSkillGeneration': 0}));
+      final prefs = File('${support.path}/shared_preferences.json');
+      await prefs.writeAsString(jsonEncode({'flutter.insights_consent': true, 'flutter.last_session': 'sess-1'}));
+      final prefsBefore = await prefs.readAsString();
+      final session = File('${support.path}/runtime/home/.dsh/sessions/sess-1.jsonl');
+      await session.parent.create(recursive: true);
+      await session.writeAsString('{"turn":1}\n');
+      final workspace = File('${support.path}/runtime/home/work/project/notes.md');
+      await workspace.parent.create(recursive: true);
+      await workspace.writeAsString('my notes');
+
+      final pkgRoot = await _support();
+      final pkg = Directory('${pkgRoot.path}/pkg/runtime');
+      final node = File('${pkg.path}/node/bin/node');
+      await node.parent.create(recursive: true);
+      await node.writeAsString('#!/bin/sh\nexit 0\n');
+      final archive = File('${pkgRoot.path}/runtime.tar.gz');
+      expect((await Process.run('/usr/bin/tar', ['-czf', archive.path, '-C', '${pkgRoot.path}/pkg', 'runtime'])).exitCode, 0);
+      final manifest = await _manifestFor(archive);
+      final bridge = MacRuntimeBridge(
+        appSupportPath: support.path,
+        manifestOverride: manifest,
+        archiveFileOverride: archive,
+      );
+      await bridge.install();
+      final status = await bridge.status();
+      expect(status.phase, RuntimePhase.installed);
+      expect(status.installedVersion, 'test-r1');
+      // User preferences, Insights consent, session history and workspace
+      // files survive the runtime replacement untouched.
+      expect(await prefs.readAsString(), prefsBefore);
+      expect(await session.readAsString(), '{"turn":1}\n');
+      expect(await workspace.readAsString(), 'my notes');
+      expect(await File('${support.path}/runtime/home/.dsh/skills/keep-skill/SKILL.md').exists(), isTrue);
+      expect(await Directory('${support.path}/runtime.old').exists(), isFalse);
+    });
   });
 }
