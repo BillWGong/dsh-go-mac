@@ -7,9 +7,9 @@
 #   bash runtime/verify-runtime-native.sh x64 /path/to/extracted/runtime
 #
 # The target architecture must be executable on this host: arm64 natively on
-# Apple Silicon, x64 through Rosetta 2. Without Rosetta the x64 check reports
-# SKIP (exit 0) so CI on a runner without Rosetta is not a false failure;
-# pass --require to turn that into an error.
+# Apple Silicon, x64 natively on Intel or through Rosetta 2 on Apple Silicon.
+# Without Rosetta the x64 check reports SKIP (exit 0) so CI on a runner without
+# Rosetta is not a false failure; pass --require to turn that into an error.
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -32,6 +32,10 @@ case "$arch" in
 esac
 
 host="$(uname -m)"
+case "$host" in
+  arm64 | aarch64) host=arm64 ;;
+  x86_64 | x86-64) host=x64 ;;
+esac
 prefix=()
 if [[ "$arch" != "$host" ]]; then
   if [[ "$arch" == x64 && "$host" == arm64 ]]; then

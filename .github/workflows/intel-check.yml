@@ -67,6 +67,7 @@ jobs:
           key: runtime-macos-r9-x64-xz-${{ hashFiles('runtime/build-runtime-macos.sh', 'runtime/locks/**', 'runtime/patches/**', 'runtime/bridge/**') }}
           restore-keys: |
             runtime-macos-r9-x64-xz-
+          save-always: true
 
       - name: build x64 runtime natively when the cache is cold
         run: |
@@ -87,7 +88,7 @@ jobs:
       - name: verify native modules on Intel
         run: |
           set -euo pipefail
-          bash runtime/verify-runtime-native.sh x64 "app/assets/runtime-macos/runtime-x64.tar.xz"
+          bash runtime/verify-runtime-native.sh --require x64 "app/assets/runtime-macos/runtime-x64.tar.xz"
 
       - name: architecture and version tests
         working-directory: app
