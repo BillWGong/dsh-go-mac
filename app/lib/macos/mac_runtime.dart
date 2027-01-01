@@ -28,6 +28,7 @@ import '../runtime/background_protection.dart';
 import '../state/app_info.dart';
 import '../runtime/runtime_bridge.dart';
 import '../update/update_config.dart';
+import 'mac_architecture.dart' show macProcessAbi;
 import 'official_dsh.dart';
 import 'official_proxy.dart';
 
@@ -455,6 +456,13 @@ class MacRuntimeBridge implements RuntimeBridge {
         _emit();
         throw PlatformException(code: 'install_failed', message: _error);
       }
+      final mismatch = manifestArchMismatch(manifest);
+      if (mismatch != null) {
+        _phase = RuntimePhase.error;
+        _error = mismatch;
+        _emit();
+        throw PlatformException(code: 'arch_mismatch', message: mismatch);
+      }
       _phase = RuntimePhase.installing;
       _error = null;
       _emit();
@@ -803,6 +811,10 @@ class MacRuntimeBridge implements RuntimeBridge {
         return;
       }
       if (manifest == null) throw StateError('runtime manifest missing');
+      // A runtime for another CPU architecture must never be started: its
+      // Node binary and native modules are single-architecture.
+      final mismatch = manifestArchMismatch(manifest);
+      if (mismatch != null) throw PlatformException(code: 'arch_mismatch', message: mismatch);
       final runtimeDir = await _runtimeDir();
       final home = await _homeDir();
       await home.create(recursive: true);
@@ -1995,6 +2007,17 @@ List<String> expandMacLaunchArgs(
   return args;
 }
 
+/// A manifest built for another CPU architecture cannot run here: the bundled
+/// Node binary and native modules are single-architecture. Null when the
+/// manifest does not name its abi or the process architecture is unknown.
+String? manifestArchMismatch(Map<String, Object?> manifest) {
+  final abi = manifest['abi'];
+  final process = macProcessAbi();
+  if (abi is! String || abi.isEmpty || process == null) return null;
+  if (abi == process) return null;
+  return '运行环境（$abi）与当前进程（$process）架构不一致，请安装对应架构的 DSH Go Mac 安装包。';
+}
+
 /// DSH's own Computer Use helper (`DSH Computer Use.app`), when this Mac can
 /// run it and the person turned Mac control on. The helper ships inside the
 /// bundled runtime's `@deepseek-ai/dsh-cua-macos` package.
@@ -2011,7 +2034,9 @@ Future<String?> cuaHelperPath(Directory runtimeDir) async {
   } catch (_) {
     return null;
   }
-  final bin = Directory('${runtimeDir.path}/dsh/node_modules/@deepseek-ai/dsh-cua-macos/native/bin/darwin-arm64');
+  final abi = macProcessAbi();
+  if (abi == null) return null;
+  final bin = Directory('${runtimeDir.path}/dsh/node_modules/@deepseek-ai/dsh-cua-macos/native/bin/darwin-$abi');
   final current = File('${bin.path}/current.json');
   if (!await current.exists()) return null;
   try {

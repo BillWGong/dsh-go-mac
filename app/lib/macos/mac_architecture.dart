@@ -94,6 +94,14 @@ class MacArchitectureInfo {
   int get hashCode => Object.hash(hardware, process, translation, runtime);
 }
 
+/// 当前进程的架构，命名与运行时 manifest 的 `abi` 一致（`arm64` / `x64`）；
+/// 无法判断时为 null。运行时的 Node 与原生模块都是单架构的，靠它阻止跨架构启动。
+String? macProcessAbi() => switch (Abi.current()) {
+  Abi.macosArm64 => 'arm64',
+  Abi.macosX64 => 'x64',
+  _ => null,
+};
+
 /// 通过 `dsh/app` 的 `architecture` 方法读取原生检测结果，并缓存给
 /// [InsightsPlatformFacts.current] 这类同步调用使用。
 abstract final class MacArchitecture {

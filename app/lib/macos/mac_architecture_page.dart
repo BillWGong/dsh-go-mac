@@ -3,6 +3,7 @@ import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../state/app_info.dart';
 import '../state/locale_state.dart';
@@ -46,20 +47,30 @@ class MacUnsupportedHardwareApp extends StatelessWidget {
                   const SizedBox(height: 16),
                   Text(
                     zh
-                        ? 'DSH Go Mac 目前仅支持 Apple Silicon（M 系列芯片）的 Mac。'
-                            '这台设备是 Intel Mac，无法运行内置的 ARM64 引擎，因此不会继续启动，也不会下载任何运行时组件。'
-                        : 'DSH Go Mac currently supports Apple Silicon (M-series) Macs only. '
-                            'This is an Intel Mac, so the bundled ARM64 engine cannot run here. '
-                            'The app will not start or download any runtime components.',
+                        ? '这个 DSH Go Mac 安装包内置的运行环境不适用于这台 Mac 的处理器架构'
+                            '（例如仅带 Apple Silicon 运行时的安装包在 Intel Mac 上运行）。'
+                            '应用不会启动不兼容的引擎，也不会下载任何运行时组件。'
+                            '请到发布页下载与这台 Mac 架构对应的安装包。'
+                        : 'The engine bundled with this DSH Go Mac build does not match this Mac’s processor '
+                            'architecture (for example an Apple Silicon-only build on an Intel Mac). '
+                            'The app will not start an incompatible engine or download any runtime components. '
+                            'Download the installer that matches this Mac from the releases page.',
                     style: Theme.of(context).textTheme.bodyMedium,
                   ),
                   const SizedBox(height: 24),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: FilledButton(
-                      onPressed: () => exit(0),
-                      child: Text(zh ? '退出' : 'Quit'),
-                    ),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      TextButton(
+                        onPressed: () => launchUrl(Uri.parse(AppInfo.releasesUrl), mode: LaunchMode.externalApplication),
+                        child: Text(zh ? '打开发布页' : 'Open releases'),
+                      ),
+                      const SizedBox(width: 8),
+                      FilledButton(
+                        onPressed: () => exit(0),
+                        child: Text(zh ? '退出' : 'Quit'),
+                      ),
+                    ],
                   ),
                 ],
               ),

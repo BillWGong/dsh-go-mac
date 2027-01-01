@@ -5,12 +5,26 @@ import 'package:dsh_app/insights/insights_models.dart';
 import 'package:dsh_app/insights/insights_queue.dart';
 import 'package:dsh_app/macos/mac_architecture.dart';
 import 'package:dsh_app/macos/mac_architecture_page.dart';
+import 'package:dsh_app/macos/mac_runtime.dart' show manifestArchMismatch;
 import 'package:dsh_app/state/locale_state.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   tearDown(() => MacArchitecture.debugSetCached(null));
+
+  group('runtime architecture guard', () {
+    test('a runtime manifest built for another abi is refused before launch', () {
+      final process = macProcessAbi();
+      expect(process, anyOf('arm64', 'x64'));
+      expect(manifestArchMismatch({'abi': process}), isNull);
+      final other = process == 'arm64' ? 'x64' : 'arm64';
+      expect(manifestArchMismatch({'abi': other}), contains('架构不一致'));
+      // Manifests from older builds did not name an abi: no refusal on that alone.
+      expect(manifestArchMismatch(const {}), isNull);
+      expect(manifestArchMismatch(const {'abi': ''}), isNull);
+    });
+  });
 
   group('MacArchitectureInfo.fromMap', () {
     test('classifies Apple Silicon native', () {

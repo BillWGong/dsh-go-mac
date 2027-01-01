@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
@@ -104,10 +105,11 @@ Future<void> _startApp([List<String> args = const []]) async {
   }
   // macOS: 窗口版式。原生缺席时立刻返回。
   await startMacSupport();
-  // 原生运行环境：真正的 Intel Mac 不进入主界面（内置引擎只有 ARM64，也不安装运行时）；
+  // 原生运行环境：真正的 Intel Mac 只有在这个安装包内置了同架构运行时时才进入主界面；
+  // 仅带 ARM64 运行时的包仍显示不受支持页（不下载、不启动不兼容的二进制）。
   // Apple Silicon 上的 Rosetta 转译由 MacRosettaNoticeHost 提示，不阻断。
   final architecture = await MacArchitecture.detect();
-  if (architecture.isIntelMac) {
+  if (architecture.isIntelMac && !await _bundledRuntimeRunsHere()) {
     runApp(const MacUnsupportedHardwareApp());
     return;
   }
@@ -179,6 +181,22 @@ Future<void> _startApp([List<String> args = const []]) async {
   });
   runApp(UncontrolledProviderScope(container: container, child: const DshApp()));
   _scheduleDeferredWarmup();
+}
+
+/// The runtime bundled in this build must be built for the architecture this
+/// process runs as. A missing manifest or an unknown abi is not proof of
+/// compatibility, so Intel Macs stay on the unsupported screen without one.
+Future<bool> _bundledRuntimeRunsHere() async {
+  final process = macProcessAbi();
+  if (process == null) return false;
+  try {
+    final raw = await rootBundle.loadString('assets/runtime-macos/manifest.json');
+    final decoded = jsonDecode(raw);
+    final abi = decoded is Map ? decoded['abi'] : null;
+    return abi is String && abi == process;
+  } catch (_) {
+    return false;
+  }
 }
 
 void _scheduleDeferredWarmup() {
