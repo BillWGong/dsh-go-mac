@@ -97,9 +97,10 @@ class ArchiveHandler(http.server.BaseHTTPRequestHandler):
     requests: list[tuple[str, int]] = []
 
     def do_GET(self):  # noqa: N802
-        if self.path == f"/{self.archive_name}" and not (
-            self.missing_first and not any(code == 200 for _, code in self.requests)
-        ):
+        # The archive URL is always healthy; --missing-first only adds a second
+        # (404) URL in front of it in the app's manifest, so the app has to
+        # fall back to this one.
+        if self.path == f"/{self.archive_name}":
             size = self.archive_path.stat().st_size
             self.send_response(200)
             self.send_header("Content-Length", str(size))

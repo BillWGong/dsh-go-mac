@@ -147,8 +147,11 @@ jobs:
           dmg="dsh-go-mac-$version-macos-$ARCH.dmg"
           [[ -f "$dmg" ]] || { echo "::error::missing $dmg"; ls -lh; exit 1; }
           hdiutil verify "$dmg"
-          mountpoint="$(hdiutil attach "$dmg" -nobrowse -readonly | awk '/\/Volumes\// {print $NF; exit}')"
-          trap 'hdiutil detach "$mountpoint" -quiet || true' EXIT
+          # Mount at an explicit path: the volume name "DSH Go Mac" has a space,
+          # so parsing the mount point out of `hdiutil attach` output breaks.
+          mountpoint="$(mktemp -d /tmp/dsh-dmg-XXXXXX)"
+          hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$mountpoint" >/dev/null
+          trap 'hdiutil detach "$mountpoint" -quiet || true; rmdir "$mountpoint" 2>/dev/null || true' EXIT
           app="$mountpoint/DSH Go Mac.app"
           [[ -d "$app" ]] || { echo "::error::app bundle missing in DMG"; exit 1; }
           bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")"
