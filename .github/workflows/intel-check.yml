@@ -3,9 +3,17 @@ name: intel-check
 # Non-interactive verification on a real Intel (x86_64) GitHub-hosted runner:
 # host architecture facts, the x64 runtime built and verified natively (Node
 # and every native module), and the architecture/version unit tests.
-# Separate from the release build workflow; run manually with workflow_dispatch.
+# Separate from the release build workflow. workflow_dispatch needs the file on
+# the default branch, so release-branch runs are triggered by changes to the
+# files this check covers.
 on:
   workflow_dispatch:
+  push:
+    branches: [release-candidate/v2.4.1]
+    paths:
+      - '.github/workflows/intel-check.yml'
+      - 'runtime/verify-runtime-native.*'
+      - 'runtime/build-runtime-macos.sh'
 
 permissions:
   contents: read
