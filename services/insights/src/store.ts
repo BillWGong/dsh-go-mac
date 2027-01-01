@@ -577,11 +577,24 @@ export class InsightsStore {
       share: activeInstalls ? Math.round((num(row.installs) / activeInstalls) * 1000) / 1000 : 0,
     }));
 
+    // Legacy clients kept a running daily total under "feature_use:name:".
+    // Since 2.4.0 the wire key also has YYYYMMDD. Both can represent the
+    // same snapshot after an in-place upgrade. Normalize only that exact
+    // pair on read, so old overlaps are corrected without rewriting history.
     const features = (
       this.db
         .prepare(
-          `SELECT name, COUNT(DISTINCT install_id) AS installs, SUM(count) AS uses FROM events
-           WHERE type = 'feature_use' AND day >= ? AND day <= ? GROUP BY name ORDER BY uses DESC, name ASC`,
+          `WITH daily AS (
+             SELECT install_id, day, name, MAX(count) AS uses FROM events
+             WHERE type = 'feature_use' AND day BETWEEN ? AND ?
+             GROUP BY install_id, day, name, version,
+               CASE WHEN event_key = 'feature_use:' || name || ':' || version || replace(day, '-', '')
+                    THEN 'feature_use:' || name || ':' || version ELSE event_key END
+           )
+           SELECT name, COUNT(DISTINCT install_id) AS installs,
+                  CASE WHEN name IN ('first_send','first_reply','first_task_done')
+                       THEN COUNT(DISTINCT install_id) ELSE SUM(uses) END AS uses
+           FROM daily GROUP BY name ORDER BY uses DESC, name ASC`,
         )
         .all(activeStart, today) as Row[]
     ).map((row) => ({
@@ -591,16 +604,8 @@ export class InsightsStore {
       share: activeInstalls ? Math.round((num(row.installs) / activeInstalls) * 1000) / 1000 : 0,
     }));
 
-    // Activation funnel and task outcomes (last 30 days, installs and uses).
-    const featureStat = (name: string): { installs: number; uses: number } => {
-      const row = this.db
-        .prepare(
-          `SELECT COUNT(DISTINCT install_id) AS installs, SUM(count) AS uses FROM events
-           WHERE type = 'feature_use' AND name = ? AND day >= ? AND day <= ?`,
-        )
-        .get(name, activeStart, today) as Row | undefined;
-      return { installs: num(row?.installs), uses: num(row?.uses) };
-    };
+    // Use the same deduplicated totals in both sections.
+    const featureStat = (name: string) => features.find((f) => f.feature === name) ?? { installs: 0, uses: 0 };
     const activationStages = [
       'first_send',
       'engine_install_ok',
@@ -631,23 +636,47 @@ export class InsightsStore {
     const failed = featureStat('task_failed');
     const cancelled = featureStat('task_cancelled');
     const taskTotal = done.uses + failed.uses + cancelled.uses;
-    const returnedAfterFirstSend = num(
-      (
-        this.db
-          .prepare(
-            `SELECT COUNT(DISTINCT e.install_id) AS n FROM events e
-             JOIN daily_active da ON da.install_id = e.install_id AND da.day > e.day
-             WHERE e.type = 'feature_use' AND e.name = 'first_send' AND e.day >= ? AND e.day <= ?`,
-          )
-          .get(activeStart, today) as Row | undefined
-      )?.n,
-    );
+    // Match task results to a sending install within the window. Daily
+    // aggregates cannot establish the order of events on the same UTC date.
+    const outcomes = this.db.prepare(
+      `WITH sends AS (
+         SELECT install_id, MIN(day) AS sent FROM events
+         WHERE type = 'feature_use' AND name = 'first_send' AND day BETWEEN ? AND ?
+         GROUP BY install_id
+       ), results AS (
+         SELECT s.install_id, s.sent, COUNT(e.name) AS observed,
+                MAX(CASE WHEN e.name IN ('task_done','first_task_done') THEN 1 ELSE 0 END) AS completed
+         FROM sends s LEFT JOIN events e ON e.install_id = s.install_id AND e.day BETWEEN s.sent AND ?
+           AND e.type = 'feature_use' AND e.name IN ('task_done','first_task_done','task_failed','task_cancelled')
+         GROUP BY s.install_id, s.sent
+       )
+       SELECT SUM(completed) AS completed, SUM(observed > 0) AS observed,
+              SUM(sent < ?) AS eligible,
+              SUM(EXISTS(SELECT 1 FROM daily_active d WHERE d.install_id = r.install_id
+                          AND d.day > r.sent AND d.day <= ?)) AS returned
+       FROM results r`,
+    ).get(activeStart, today, today, today, today) as Row;
+    const completed = num(outcomes.completed);
+    const observed = num(outcomes.observed);
+    const eligible = num(outcomes.eligible);
+    const returned = num(outcomes.returned);
+    const repeat = this.db.prepare(
+      `SELECT COUNT(*) AS n FROM (
+         SELECT install_id FROM events WHERE type = 'feature_use' AND name = 'task_done' AND day BETWEEN ? AND ?
+         GROUP BY install_id HAVING COUNT(DISTINCT day) >= 2
+       )`,
+    ).get(addDays(today, -6), today) as Row;
     const activation = {
       stages: activationStages,
       firstSendInstalls: sentInstalls,
-      firstTaskCompletionRate: sentInstalls ? Math.round((featureStat('first_task_done').installs / sentInstalls) * 1000) / 1000 : null,
+      firstTaskCompletedInstalls: completed,
+      resultObservedInstalls: observed,
+      firstTaskCompletionRate: observed && sentInstalls ? Math.round((completed / sentInstalls) * 1000) / 1000 : null,
       taskSuccessRate: taskTotal ? Math.round((done.uses / taskTotal) * 1000) / 1000 : null,
-      revisitAfterFirstSendRate: sentInstalls ? Math.round((returnedAfterFirstSend / sentInstalls) * 1000) / 1000 : null,
+      revisitEligibleInstalls: eligible,
+      revisitedInstalls: returned,
+      revisitAfterFirstSendRate: eligible ? Math.round((returned / eligible) * 1000) / 1000 : null,
+      repeatTaskInstalls7d: num(repeat.n),
       tasks: { done: done.uses, failed: failed.uses, cancelled: cancelled.uses },
     };
 
@@ -681,6 +710,194 @@ export class InsightsStore {
         };
       })
       .sort((a, b) => compareVersions(b.targetVersion, a.targetVersion));
+
+    // Telemetry coverage and headline product metrics. Each metric carries its
+    // own numerator, denominator, sample size and a sufficiency flag so a
+    // missing signal reads as "not enough data", never as a zero rate.
+    const activeSet = new Set(
+      (
+        this.db.prepare('SELECT DISTINCT install_id FROM daily_active WHERE day BETWEEN ? AND ?').all(activeStart, today) as Row[]
+      ).map((row) => str(row.install_id)),
+    );
+    const installsWith = (sql: string, ...params: (string | number)[]): Set<string> =>
+      new Set((this.db.prepare(sql).all(...params) as Row[]).map((row) => str(row.install_id)));
+    const featureInstalls = installsWith(
+      "SELECT DISTINCT install_id FROM events WHERE type = 'feature_use' AND day BETWEEN ? AND ?",
+      activeStart,
+      today,
+    );
+    const taskOutcomeInstalls = installsWith(
+      "SELECT DISTINCT install_id FROM events WHERE type = 'feature_use' AND name IN ('task_done','task_failed','task_cancelled') AND day BETWEEN ? AND ?",
+      activeStart,
+      today,
+    );
+    const engineStartOkInstalls = installsWith(
+      "SELECT DISTINCT install_id FROM events WHERE type = 'feature_use' AND name = 'engine_start_ok' AND day BETWEEN ? AND ?",
+      activeStart,
+      today,
+    );
+    const engineStartErrorInstalls = installsWith(
+      "SELECT DISTINCT install_id FROM events WHERE type = 'stability' AND name = 'error_engine_start' AND day BETWEEN ? AND ?",
+      activeStart,
+      today,
+    );
+    const remoteTryInstalls = installsWith(
+      "SELECT DISTINCT install_id FROM events WHERE type = 'feature_use' AND name = 'remote_try' AND day BETWEEN ? AND ?",
+      activeStart,
+      today,
+    );
+    const remoteOkInstalls = installsWith(
+      "SELECT DISTINCT install_id FROM events WHERE type = 'feature_use' AND name = 'remote_ok' AND day BETWEEN ? AND ?",
+      activeStart,
+      today,
+    );
+    const remoteTaskOkInstalls = installsWith(
+      "SELECT DISTINCT install_id FROM events WHERE type = 'feature_use' AND name = 'remote_task_ok' AND day BETWEEN ? AND ?",
+      activeStart,
+      today,
+    );
+    const updateDetectedInstalls = installsWith(
+      "SELECT DISTINCT install_id FROM events WHERE type = 'update_event' AND name = 'detected' AND day BETWEEN ? AND ?",
+      funnelStart,
+      today,
+    );
+    const hardwareFactInstalls = new Set(
+      latestRows.filter((row) => str(row.hardware_arch) !== '').map((row) => str(row.install_id)),
+    );
+    const inActive = (set: Set<string>): number => {
+      let n = 0;
+      for (const id of activeSet) if (set.has(id)) n += 1;
+      return n;
+    };
+    const ratio = (numerator: number, denominator: number): number | null =>
+      denominator > 0 ? Math.round((numerator / denominator) * 1000) / 1000 : null;
+    const metric = (
+      value: number | null,
+      numerator: number | null,
+      denominator: number | null,
+      sample: number,
+      sufficient: boolean,
+      note: string,
+    ) => ({ value, numerator, denominator, sample, sufficient, note });
+
+    const versionOfInstall = new Map(latestRows.map((row) => [str(row.install_id), str(row.version) || 'unknown']));
+    const installsByVersion = new Map<string, string[]>();
+    for (const [installId, version] of versionOfInstall) {
+      const list = installsByVersion.get(version) ?? [];
+      list.push(installId);
+      installsByVersion.set(version, list);
+    }
+    const countIn = (ids: string[], set: Set<string>): number => ids.filter((id) => set.has(id)).length;
+    const engineReportInstalls = new Set([...engineStartOkInstalls, ...engineStartErrorInstalls]);
+    const coverageByVersion = [...installsByVersion.entries()]
+      .map(([version, ids]) => ({
+        version,
+        installs: ids.length,
+        withFeatureEvent: countIn(ids, featureInstalls),
+        withTaskOutcome: countIn(ids, taskOutcomeInstalls),
+        withEngineReport: countIn(ids, engineReportInstalls),
+        withHardwareFacts: countIn(ids, hardwareFactInstalls),
+        telemetryCoverage: ratio(countIn(ids, featureInstalls), ids.length),
+      }))
+      .sort((a, b) => compareVersions(b.version, a.version));
+
+    const engineStartOk = inActive(engineStartOkInstalls);
+    const engineStartAttempts = inActive(engineReportInstalls);
+    const remoteTry = inActive(remoteTryInstalls);
+    const remoteOk = inActive(remoteOkInstalls);
+    const remoteTaskOk = inActive(remoteTaskOkInstalls);
+    const featureActive = inActive(featureInstalls);
+    const metrics = {
+      firstTaskCompletionRate: metric(
+        activation.firstTaskCompletionRate,
+        completed,
+        sentInstalls,
+        sentInstalls,
+        sentInstalls >= 5 && observed > 0,
+        'Installs that sent a first prompt and reported a completed task; only installs with Insights enabled are observed.',
+      ),
+      taskSuccessRate: metric(
+        activation.taskSuccessRate,
+        done.uses,
+        taskTotal,
+        taskTotal,
+        taskTotal >= 10,
+        'Event counts, not installs. Clients that do not report task outcomes are missing, not failures.',
+      ),
+      firstSuccessfulTaskLatencySeconds: metric(
+        null,
+        null,
+        null,
+        0,
+        false,
+        'Daily aggregates carry no timestamps; the time from first send to first completed task cannot be computed.',
+      ),
+      repeatTaskInstalls7d: metric(
+        activation.repeatTaskInstalls7d,
+        activation.repeatTaskInstalls7d,
+        activeInstalls,
+        activeInstalls,
+        activeInstalls >= 5,
+        'Distinct authorized installs with a completed task on at least two different UTC days in the last 7 days.',
+      ),
+      engineStartupSuccessRate: metric(
+        ratio(engineStartOk, engineStartAttempts),
+        engineStartOk,
+        engineStartAttempts,
+        engineStartAttempts,
+        engineStartAttempts >= 5,
+        'Installs reporting engine_start_ok or an engine_start error. A silent failed start without an error report is indistinguishable from missing telemetry.',
+      ),
+      remoteConnectionSuccessRate: metric(
+        ratio(remoteOk, remoteTry),
+        remoteOk,
+        remoteTry,
+        remoteTry,
+        remoteTry >= 5,
+        'Installs that reported trying a remote connection and later reporting success; the same install can appear in both.',
+      ),
+      remoteTaskSuccessRate: metric(
+        null,
+        remoteTaskOk,
+        null,
+        remoteTaskOk,
+        false,
+        'Only successful remote tasks (remote_task_ok) are reported; there is no remote task attempt or failure event.',
+      ),
+      updateAdoption: metric(
+        ratio(latestVersionInstalls, latestPerInstallTotal),
+        latestVersionInstalls,
+        latestPerInstallTotal,
+        latestPerInstallTotal,
+        latestPerInstallTotal >= 5,
+        'Installs last seen on the newest version divided by installs seen in the last 30 days.',
+      ),
+      updateReach: metric(
+        ratio(inActive(updateDetectedInstalls), activeInstalls),
+        inActive(updateDetectedInstalls),
+        activeInstalls,
+        activeInstalls,
+        activeInstalls >= 5,
+        'Installs that reported detecting an update in the last 90 days over installs active in the last 30 days; the windows differ.',
+      ),
+      telemetryCoverage: metric(
+        ratio(featureActive, activeInstalls),
+        featureActive,
+        activeInstalls,
+        activeInstalls,
+        activeInstalls >= 5,
+        'Installs with at least one feature event in the last 30 days over active installs. Older clients may report fewer events.',
+      ),
+    };
+    const coverage = {
+      activeInstalls,
+      withFeatureEvent: featureActive,
+      withTaskOutcome: inActive(taskOutcomeInstalls),
+      withEngineReport: engineStartAttempts,
+      withHardwareFacts: inActive(hardwareFactInstalls),
+      telemetryCoverage: ratio(featureActive, activeInstalls),
+      byVersion: coverageByVersion,
+    };
 
     // Cohort retention D1/D7/D30 (eligible cohorts only; ineligible reported as such).
     const cohortStart = addDays(today, -Math.max(days, 30));
@@ -736,6 +953,23 @@ export class InsightsStore {
         )
         .all(activeStart, today) as Row[]
     ).map((row) => ({ category: str(row.name).replace(/^error_/, ''), uses: num(row.uses), installs: num(row.installs) }));
+    // Fixed diagnostic codes: which failure, as opposed to the coarse category.
+    const diagnosticCodes = (
+      this.db
+        .prepare(
+          `SELECT name, SUM(count) AS uses, COUNT(DISTINCT install_id) AS installs FROM events
+           WHERE type = 'stability' AND name LIKE 'diag_%' AND day >= ? AND day <= ?
+           GROUP BY name ORDER BY uses DESC`,
+        )
+        .all(activeStart, today) as Row[]
+    ).map((row) => ({ code: str(row.name).replace(/^diag_/, ''), uses: num(row.uses), installs: num(row.installs) }));
+    const systemQuitInstalls = num(
+      (this.db
+        .prepare(
+          `SELECT COUNT(DISTINCT install_id) AS n FROM events WHERE type = 'stability' AND name = 'system_quit' AND day >= ? AND day <= ?`,
+        )
+        .get(activeStart, today) as Row | undefined)?.n,
+    );
 
     const sessionRows = this.db
       .prepare(
@@ -832,12 +1066,16 @@ export class InsightsStore {
       models,
       features,
       activation,
+      metrics,
+      coverage,
       updateFunnel,
       retention,
       stability: {
         errorCategories,
+        diagnosticCodes,
         byVersion: stabilityByVersion,
         abnormalInstalls: abnormalInstallsAll,
+        systemQuitInstalls,
         crashFreeRate,
       },
       ingestion: {

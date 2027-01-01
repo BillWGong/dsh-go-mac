@@ -16,6 +16,7 @@ import '../state/connection_state.dart';
 import '../state/hosts_state.dart';
 import '../state/session_attention_state.dart';
 import '../state/sessions_state.dart';
+import '../ui/chat/render/diff_view.dart' show DiffView;
 import 'mac_tasks.dart';
 import 'quick_task.dart';
 
@@ -72,10 +73,57 @@ Future<void> revealInFinder(String path) async {
   } catch (_) {}
 }
 
+/// Opens the original workspace folder in Finder. Only a directory is opened:
+/// deliverables themselves are never launched.
+Future<void> openInFolder(String path) async {
+  try {
+    await Process.run('open', [path]);
+  } catch (_) {}
+}
+
 String _fmt(DateTime? t) {
   if (t == null) return '—';
   String two(int n) => n.toString().padLeft(2, '0');
   return '${t.month}/${t.day} ${two(t.hour)}:${two(t.minute)}:${two(t.second)}';
+}
+
+String _duration(Duration d) {
+  final s = d.isNegative ? Duration.zero : d;
+  if (s.inSeconds < 60) return '${s.inSeconds}s';
+  if (s.inMinutes < 60) return '${s.inMinutes}m ${s.inSeconds % 60}s';
+  return '${s.inHours}h ${s.inMinutes % 60}m';
+}
+
+String _shortSession(String? id) => id == null || id.isEmpty ? '—' : (id.length <= 8 ? id : id.substring(0, 8));
+
+/// Why a task is in its current state, in the person's language, from real
+/// record fields only (no invented reasons).
+String _statusDetail(MacTaskRecord task) {
+  final en = AppLocale.isEnglish;
+  switch (task.status) {
+    case MacTaskStatus.running:
+      return en ? 'Running now.' : '正在执行。';
+    case MacTaskStatus.waitingApproval:
+      return en ? 'Waiting for you to approve a tool call.' : '等待你批准一次工具调用。';
+    case MacTaskStatus.waitingInput:
+      return en ? 'Waiting for your answer to continue.' : '等待你的回答后继续。';
+    case MacTaskStatus.disconnected:
+      return en
+          ? 'Connection to the engine dropped; reconnecting and waiting for the result.'
+          : '与引擎的连接中断，正在重连并等待结果。';
+    case MacTaskStatus.interrupted:
+      return en ? 'The app quit before this task ended; its outcome is unknown.' : '应用退出时任务尚未结束，结果未知。';
+    case MacTaskStatus.failed:
+      final error = task.error?.trim() ?? '';
+      if (error.isEmpty) return en ? 'The turn failed.' : '任务执行失败。';
+      return en ? 'Error: $error' : '错误：$error';
+    case MacTaskStatus.cancelled:
+      return en ? 'Cancelled before it finished.' : '任务在完成前被取消。';
+    case MacTaskStatus.completed:
+      return task.verified ? '' : (en ? 'Finished; deliverables were not verified.' : '已结束；交付物未通过验证。');
+    case MacTaskStatus.readyForReview:
+      return en ? 'Finished with verified deliverables; waiting for you to accept.' : '已结束并核验交付物，等待你验收。';
+  }
 }
 
 String _size(int bytes) {
@@ -83,6 +131,12 @@ String _size(int bytes) {
   if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
   return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
 }
+
+Widget _tag(ColorScheme scheme, String text, {Color? color}) => Container(
+  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+  decoration: BoxDecoration(color: (color ?? scheme.primary).withValues(alpha: 0.14), borderRadius: BorderRadius.circular(6)),
+  child: Text(text, style: TextStyle(fontSize: 11, color: color ?? scheme.primary)),
+);
 
 class TaskCenterDialog extends ConsumerStatefulWidget {
   const TaskCenterDialog({super.key});
@@ -258,7 +312,7 @@ class _TaskCenterDialogState extends ConsumerState<TaskCenterDialog> {
                             ),
                           ),
                         for (final task in tasks.reversed)
-                          if (task.deliverables.isNotEmpty || task.checks.isNotEmpty) _deliveryCard(scheme, task),
+                          if (task.deliverables.isNotEmpty || task.checks.isNotEmpty) _deliveryCard(context, scheme, task),
                       ],
                     ],
                   ),
@@ -326,11 +380,7 @@ class _TaskCenterDialogState extends ConsumerState<TaskCenterDialog> {
     );
   }
 
-  Widget _chip(ColorScheme scheme, String text, {Color? color}) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-    decoration: BoxDecoration(color: (color ?? scheme.primary).withValues(alpha: 0.14), borderRadius: BorderRadius.circular(6)),
-    child: Text(text, style: TextStyle(fontSize: 11, color: color ?? scheme.primary)),
-  );
+  Widget _chip(ColorScheme scheme, String text, {Color? color}) => _tag(scheme, text, color: color);
 
   Widget _taskCard(BuildContext context, MacTaskRecord task) {
     final scheme = Theme.of(context).colorScheme;
@@ -340,120 +390,135 @@ class _TaskCenterDialogState extends ConsumerState<TaskCenterDialog> {
       MacTaskStatus.readyForReview => Colors.green,
       MacTaskStatus.failed => scheme.error,
       MacTaskStatus.cancelled => scheme.onSurfaceVariant,
-      MacTaskStatus.disconnected => Colors.orange,
+      MacTaskStatus.disconnected || MacTaskStatus.interrupted => Colors.orange,
       _ => scheme.primary,
     };
     final next = _nextSessionId(task.sessionId);
+    final canOpen = !task.remote && next != null;
+    final detail = _statusDetail(task);
+    final firstDeliverable = task.deliverables.isEmpty ? null : task.deliverables.first.path;
+    final firstOnDisk = firstDeliverable != null && deliverableState(firstDeliverable) == DeliverableState.onDisk;
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
       elevation: 0,
       color: scheme.surfaceContainerHighest.withValues(alpha: 0.45),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 10, 8, 8),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(active ? Icons.autorenew_rounded : Icons.check_circle_outline_rounded, size: 18, color: color),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    task.title.isEmpty ? _t('Quick task', '快速任务') : task.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontWeight: FontWeight.w600),
-                  ),
-                ),
-                _chip(scheme, status == MacTaskStatus.completed && task.acceptedAt != null ? _t('Accepted', '已验收') : status.label, color: color),
-              ],
-            ),
-            const SizedBox(height: 4),
-            Text(
-              '${task.hostLabel}${task.projectDir == null ? '' : ' · ${task.projectDir}'}\n${_t('Started', '开始')} ${_fmt(task.startedAt)} · ${_t('Ended', '结束')} ${_fmt(task.endedAt)}',
-              style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-            ),
-            if (task.prompt.trim().isNotEmpty) ...[
-              const SizedBox(height: 4),
-              Text(task.prompt.trim(), maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
-            ],
-            if (task.error case final error?) ...[
-              const SizedBox(height: 4),
-              Text(error, style: TextStyle(fontSize: 12, color: scheme.error)),
-            ],
-            if (task.checks.isNotEmpty) ...[
-              const SizedBox(height: 6),
-              for (final check in task.checks)
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Icon(check.passed ? Icons.check_rounded : Icons.close_rounded, size: 14, color: check.passed ? Colors.green : scheme.error),
-                    const SizedBox(width: 4),
-                    Expanded(
-                      child: Text(
-                        '${check.label}${check.detail == null ? '' : ' · ${check.detail}'}',
-                        style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
-                      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: canOpen
+            ? () {
+                ref.read(currentSessionProvider.notifier).select(next);
+                Navigator.of(context).maybePop();
+              }
+            : null,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 10, 8, 8),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(active ? Icons.autorenew_rounded : Icons.check_circle_outline_rounded, size: 18, color: color),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      task.title.isEmpty ? _t('Quick task', '快速任务') : task.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w600),
                     ),
-                  ],
-                ),
-            ],
-            const SizedBox(height: 4),
-            Row(
-              children: [
-                Text(
-                  task.deliverables.isNotEmpty
-                      ? _t('${task.deliverables.length} verified file(s)', '${task.deliverables.length} 个已核验文件')
-                      : task.verified
-                      ? _t('Verified', '交付物已验证')
-                      : _t('Not verified', '交付物未验证'),
-                  style: TextStyle(fontSize: 12, color: task.verified ? Colors.green : scheme.onSurfaceVariant),
-                ),
-                const Spacer(),
-                if (task.deliverables.isNotEmpty)
-                  TextButton(
-                    onPressed: () {
-                      final path = task.deliverables.first.path;
-                      if (File(path).existsSync()) unawaited(revealInFinder(path));
-                    },
-                    child: Text(_t('Finder', '在 Finder 中显示')),
                   ),
-                if (!task.remote && next != null)
-                  TextButton(
-                    onPressed: () {
-                      ref.read(currentSessionProvider.notifier).select(next);
-                      Navigator.of(context).maybePop();
-                    },
-                    child: Text(_t('Open session', '查看原会话')),
-                  ),
-                if (task.prompt.trim().isNotEmpty)
-                  TextButton(
-                    onPressed: () {
-                      ref.read(quickTaskPrefillProvider.notifier).set(task.prompt);
-                      Navigator.of(context).maybePop();
-                      ref.read(quickTaskRequestProvider.notifier).open();
-                    },
-                    child: Text(_t('Continue', '继续任务')),
-                  ),
-                if (task.status == MacTaskStatus.readyForReview)
-                  FilledButton.tonal(
-                    onPressed: () => unawaited(ref.read(macTaskRegistryProvider.notifier).accept(task.id)),
-                    child: Text(_t('Accept', '验收')),
-                  ),
-                IconButton(
-                  tooltip: _t('Remove record', '删除记录'),
-                  icon: const Icon(Icons.close_rounded, size: 16),
-                  onPressed: () => unawaited(ref.read(macTaskRegistryProvider.notifier).remove(task.id)),
-                ),
+                  _chip(scheme, status == MacTaskStatus.completed && task.acceptedAt != null ? _t('Accepted', '已验收') : status.label, color: color),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '${task.hostLabel}${task.projectDir == null ? '' : ' · ${task.projectDir}'} · ${_t('Session', '会话')} ${_shortSession(task.sessionId)}\n'
+                '${_t('Started', '开始')} ${_fmt(task.startedAt)} · ${_t('Last activity', '最近活动')} ${_fmt(task.lastActivity)} · ${_t('Elapsed', '耗时')} ${_duration(task.duration)}'
+                '${task.endedAt == null ? '' : ' · ${_t('Ended', '结束')} ${_fmt(task.endedAt)}'}',
+                style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+              ),
+              if (detail.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text(detail, style: TextStyle(fontSize: 12, color: status == MacTaskStatus.failed ? scheme.error : scheme.onSurfaceVariant)),
               ],
-            ),
-          ],
+              if (task.prompt.trim().isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text(task.prompt.trim(), maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
+              ],
+              if (task.checks.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                for (final check in task.checks)
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(check.passed ? Icons.check_rounded : Icons.close_rounded, size: 14, color: check.passed ? Colors.green : scheme.error),
+                      const SizedBox(width: 4),
+                      Expanded(
+                        child: Text(
+                          '${check.label}${check.detail == null ? '' : ' · ${check.detail}'}',
+                          style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+                        ),
+                      ),
+                    ],
+                  ),
+              ],
+              const SizedBox(height: 4),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      task.deliverables.isNotEmpty
+                          ? _t('${task.deliverables.length} verified file(s)', '${task.deliverables.length} 个已核验文件')
+                          : task.verified
+                          ? _t('Verified', '交付物已验证')
+                          : _t('Not verified', '交付物未验证'),
+                      style: TextStyle(fontSize: 12, color: task.verified ? Colors.green : scheme.onSurfaceVariant),
+                    ),
+                  ),
+                  if (firstDeliverable != null)
+                    TextButton(
+                      onPressed: firstOnDisk ? () => unawaited(revealInFinder(firstDeliverable)) : null,
+                      child: Text(_t('Finder', '在 Finder 中显示')),
+                    ),
+                  if (canOpen)
+                    TextButton(
+                      onPressed: () {
+                        ref.read(currentSessionProvider.notifier).select(next);
+                        Navigator.of(context).maybePop();
+                      },
+                      child: Text(_t('Open session', '查看原会话')),
+                    ),
+                  if (task.prompt.trim().isNotEmpty)
+                    TextButton(
+                      onPressed: () {
+                        ref.read(quickTaskPrefillProvider.notifier).set(task.prompt);
+                        Navigator.of(context).maybePop();
+                        ref.read(quickTaskRequestProvider.notifier).open();
+                      },
+                      child: Text(_t('Continue', '继续任务')),
+                    ),
+                  if (task.status == MacTaskStatus.readyForReview)
+                    FilledButton.tonal(
+                      onPressed: () => unawaited(ref.read(macTaskRegistryProvider.notifier).accept(task.id)),
+                      child: Text(_t('Accept', '验收')),
+                    ),
+                  IconButton(
+                    tooltip: _t('Remove record', '删除记录'),
+                    icon: const Icon(Icons.close_rounded, size: 16),
+                    onPressed: () => unawaited(ref.read(macTaskRegistryProvider.notifier).remove(task.id)),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
 
-  Widget _deliveryCard(ColorScheme scheme, MacTaskRecord task) {
+  Widget _deliveryCard(BuildContext context, ColorScheme scheme, MacTaskRecord task) {
+    final next = _nextSessionId(task.sessionId);
+    final canOpen = !task.remote && next != null;
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
       elevation: 0,
@@ -469,24 +534,13 @@ class _TaskCenterDialogState extends ConsumerState<TaskCenterDialog> {
                 _chip(scheme, task.verified ? _t('Verified', '已验证') : _t('Not verified', '未验证'), color: task.verified ? Colors.green : scheme.onSurfaceVariant),
               ],
             ),
-            Text('${task.hostLabel} · ${task.projectDir ?? '—'}', style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+            Text(
+              '${task.hostLabel} · ${task.projectDir ?? '—'} · ${_t('Session', '会话')} ${_shortSession(task.sessionId)} · ${_t('Ended', '结束')} ${_fmt(task.endedAt)}',
+              style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+            ),
             if (task.deliverables.isNotEmpty) ...[
               const SizedBox(height: 6),
-              for (final d in task.deliverables)
-                Row(
-                  children: [
-                    const Icon(Icons.insert_drive_file_outlined, size: 14),
-                    const SizedBox(width: 4),
-                    Expanded(child: Text('${d.name} · ${d.kind} · ${_size(d.sizeBytes)}', overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12))),
-                    if (d.verified) _chip(scheme, _t('On disk', '核验'), color: Colors.green),
-                    TextButton(
-                      onPressed: () {
-                        if (File(d.path).existsSync()) unawaited(revealInFinder(d.path));
-                      },
-                      child: Text(_t('Show', '显示')),
-                    ),
-                  ],
-                ),
+              for (final d in task.deliverables) _DeliverableRow(deliverable: d, projectDir: task.projectDir),
             ],
             if (task.checks.isNotEmpty) ...[
               const SizedBox(height: 4),
@@ -499,6 +553,26 @@ class _TaskCenterDialogState extends ConsumerState<TaskCenterDialog> {
             if (task.remote || !task.verified) ...[
               const SizedBox(height: 4),
               Text(_t('No reliable evidence on this Mac: left unverified.', '本机没有可靠证据，保留为未验证。'), style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant)),
+            ],
+            if ((task.projectDir?.isNotEmpty ?? false) || canOpen) ...[
+              const SizedBox(height: 4),
+              Row(
+                children: [
+                  if (task.projectDir case final dir? when dir.isNotEmpty)
+                    TextButton(
+                      onPressed: () => unawaited(openInFolder(dir)),
+                      child: Text(_t('Open workspace', '打开原工作区')),
+                    ),
+                  if (canOpen)
+                    TextButton(
+                      onPressed: () {
+                        ref.read(currentSessionProvider.notifier).select(next);
+                        Navigator.of(context).maybePop();
+                      },
+                      child: Text(_t('Open conversation', '返回原会话')),
+                    ),
+                ],
+              ),
             ],
           ],
         ),
@@ -515,5 +589,114 @@ class _TaskCenterDialogState extends ConsumerState<TaskCenterDialog> {
     }
     final current = ref.read(currentSessionProvider);
     return current == id ? id : null;
+  }
+}
+
+/// One recorded deliverable: its real state on disk right now (on disk,
+/// moved/deleted, or not accessible), Finder reveal, and — when it lives in a
+/// git work tree with local changes — a read-only diff view.
+class _DeliverableRow extends StatefulWidget {
+  const _DeliverableRow({required this.deliverable, required this.projectDir});
+
+  final MacDeliverable deliverable;
+  final String? projectDir;
+
+  @override
+  State<_DeliverableRow> createState() => _DeliverableRowState();
+}
+
+class _DeliverableRowState extends State<_DeliverableRow> {
+  late DeliverableState _state;
+  late Future<String?> _diff;
+
+  @override
+  void initState() {
+    super.initState();
+    _state = deliverableState(widget.deliverable.path);
+    _diff = gitDiffForDeliverable(widget.deliverable.path, widget.projectDir);
+  }
+
+  Future<void> _showDiff() async {
+    final diff = await _diff;
+    if (!mounted || diff == null) return;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => Dialog(
+        insetPadding: const EdgeInsets.all(28),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 760, maxHeight: 560),
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        widget.deliverable.name,
+                        style: Theme.of(dialogContext).textTheme.titleSmall,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.close_rounded, size: 18),
+                      onPressed: () => Navigator.of(dialogContext).maybePop(),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                  child: DiffView(diffText: diff),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final d = widget.deliverable;
+    final en = AppLocale.isEnglish;
+    final stateTag = switch (_state) {
+      DeliverableState.onDisk => _tag(scheme, en ? 'On disk' : '核验', color: Colors.green),
+      DeliverableState.missing => _tag(scheme, en ? 'Moved or deleted' : '已删除或移动', color: Colors.orange),
+      DeliverableState.inaccessible => _tag(scheme, en ? 'Not accessible' : '无法访问', color: scheme.error),
+    };
+    return Row(
+      children: [
+        Icon(
+          _state == DeliverableState.onDisk ? Icons.insert_drive_file_outlined : Icons.file_present_outlined,
+          size: 14,
+          color: _state == DeliverableState.onDisk ? null : scheme.onSurfaceVariant,
+        ),
+        const SizedBox(width: 4),
+        Expanded(
+          child: Text(
+            '${d.name} · ${d.kind} · ${_size(d.sizeBytes)}${_state == DeliverableState.onDisk ? '' : ' · ${d.path}'}',
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 12),
+          ),
+        ),
+        stateTag,
+        FutureBuilder<String?>(
+          future: _diff,
+          builder: (context, snapshot) {
+            final diff = snapshot.data;
+            if (diff == null || diff.isEmpty) return const SizedBox.shrink();
+            return TextButton(onPressed: _showDiff, child: Text(en ? 'Diff' : '差异'));
+          },
+        ),
+        TextButton(
+          onPressed: _state == DeliverableState.onDisk ? () => unawaited(revealInFinder(d.path)) : null,
+          child: Text(en ? 'Show' : '显示'),
+        ),
+      ],
+    );
   }
 }

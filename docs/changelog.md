@@ -2,6 +2,184 @@
 
 每个版本先中文、后英文。发版时把对应版本的正文（不含版本标题）作为 Release 正文，见 `docs/release.md`。
 
+## 2.4.1-rc.3 · 2027-01-01
+
+### 中文
+
+**DSH Go Mac v2.4.1-rc.3（测试版本，不是正式发布）**
+
+本版本是 2.4.1 的第三个测试候选，重点是运行时安装可靠性、启动性能、诊断与任务中心体验，并补齐可复现的 Insights 部署包与镜像同步工具。测试版本不会推送给正式用户。
+
+#### 运行时安装与下载
+
+- **修复失败安装破坏已有运行时**：下载失败、校验失败或解压失败发生在替换旧运行时之前时，不再删除现有可用运行时及其数据；只有本次安装已移走旧运行时后才回滚到备份。
+- **下载健壮性**：连接/空闲超时（15s / 30s）、瞬时错误（5xx/429/408、网络中断、响应不完整）自动重试一次，404 等确定性失败立即切换下一个来源；截断的响应不会落盘。
+- **磁盘空间预检**：安装前按归档 + 解压体积检查可用空间，不足时立即失败并给出本地化提示，不改动现有安装。
+- **Slim 安装说明**：下载阶段显示「正在下载运行环境」与下载体积/进度；下载失败、校验失败分别给出明确的重试提示，不再笼统显示「解压时出错」。
+- **诊断码**：新增 `diag_runtime_disk_space`，运行时安装失败按原因归类（下载、校验、解压、磁盘空间、架构不符）。
+
+#### 性能
+
+- 首帧前的 macOS 平台调用并行执行，并在 `runApp` 之前提前启动内置引擎，让 Node 启动与首帧、启动动画重叠。
+- 引擎启动环境启用 V8 编译缓存（`NODE_COMPILE_CACHE=<runtime>/tmp/node-compile-cache`）。
+- 就绪后置的手机连接与诊断发布移出启动关键路径。
+
+#### 任务中心与交付中心
+
+- 任务状态区分「重连中」（当前进程流断开，可随快照恢复）与「已中断」（应用退出时尚未结束，结果未知，不再被新回合结算）。
+- 任务卡片显示所属会话、工作区、最近活动时间、已执行时长，以及当前等待原因或错误摘要；点击卡片或按钮返回原会话。
+- 交付物实时显示本机状态：在磁盘（可显示）、已删除或移动、无法访问；缺失文件不再提供无效按钮。
+- 交付中心新增「打开原工作区」「返回原会话」，并对 Git 仓库内的改动文件提供只读的差异查看。
+
+#### 诊断与稳定性
+
+- 固定诊断码 25 个（含 `diag_runtime_disk_space`），首次即报、窗口内去重合并并限流；新增错误大类 `error_runtime_install`、`error_engine_process`、`error_bridge`、`error_model_request`、`error_dart`、`error_native`，系统主动退出单列为 `system_quit`。
+- 隐私版本更新为 `2027-01-01`，Insights 服务端与 Dashboard 同步支持新的诊断码与口径。
+
+#### 版本号与更新
+
+- `CFBundleShortVersionString` 改为纯数字 `2.4.1`，`CFBundleVersion` 为构建号 `8`，用户可见版本写入 `DSHUserVersion`（`2.4.1-rc.3`）；版本排序为 `2.4.1-rc.2 < 2.4.1-rc.3 < 2.4.1 < 2.4.2`，并兼容旧版四段式版本号（`2.4.1.2`）。
+- 新增镜像同步工具 `ops/mirror/sync.py`（校验 → 上传 → 本地/HTTP 复核 → 原子更新 `latest.json`，支持 dry-run、回滚与幂等重跑）及 nginx 兼容配置（严格白名单与固定目标重定向）。
+
+#### 构建、测试与交付
+
+- 构建脚本修复 bash 3.2 下变量后紧跟全角字符的解析问题；运行时构建脚本同样修正。
+- CI 固定测试字体版本、运行 tooling 测试与运行时原生模块验证（arm64 与 Rosetta x64）。
+- Insights 新增可复现部署包（`npm run package`，固定 `SOURCE_DATE_EPOCH` 时字节一致）与本地 SQLite 演练（`npm run rehearse`，29 项检查）。
+
+### English
+
+**DSH Go Mac v2.4.1-rc.3 (test candidate, not a public release)**
+
+The third test candidate for 2.4.1 focuses on runtime installation reliability, startup performance, diagnostics and the task center, and adds a reproducible Insights deployment package and mirror sync tool. Test candidates are not pushed to regular users.
+
+#### Runtime install and downloads
+
+- **Fixed failed installs destroying a working runtime**: a download, checksum or extraction failure before the old runtime is moved aside no longer deletes the existing runtime or its data; rollback only removes a tree this install created.
+- **Download robustness**: connect/idle timeouts (15s / 30s), one retry for transient errors (5xx/429/408, network drops, short bodies), immediate fallback on deterministic failures such as 404, and no partial file left behind.
+- **Disk-space precheck**: the install checks free space for the archive plus the unpacked runtime before writing anything, fails fast with a localized message and leaves an existing install untouched.
+- **Slim install copy**: the download phase says it is downloading the runtime and shows size/progress; download and checksum failures get their own retry guidance instead of a generic "couldn't extract".
+- **Diagnostics**: new `diag_runtime_disk_space`; install failures are classified by cause (download, checksum, extraction, disk space, architecture).
+
+#### Performance
+
+- macOS platform calls before the first frame run in parallel, and the bundled engine starts before `runApp` so Node boot overlaps the first frame and launch animation.
+- The engine launch environment enables the V8 compile cache (`NODE_COMPILE_CACHE=<runtime>/tmp/node-compile-cache`).
+- Phone attach and diagnostics publishing moved off the readiness path.
+
+#### Mission Control and Deliverables
+
+- Task states now distinguish "Reconnecting" (live stream dropped, recoverable from a snapshot) from "Interrupted" (the app quit before the task ended; outcome unknown, never settled by a new turn).
+- Task cards show session, workspace, last activity, elapsed time, and the current waiting reason or error summary; clicking the card or its button returns to the original conversation.
+- Deliverables show their real state on this Mac: on disk (revealable), moved or deleted, or not accessible; missing files no longer offer a dead button.
+- The Deliverables tab adds "Open workspace" and "Return to conversation", and a read-only diff for changed files in a Git work tree.
+
+#### Diagnostics and stability
+
+- 25 fixed diagnostic codes (including `diag_runtime_disk_space`), first occurrence reported immediately, repeats folded and rate-limited; new coarse categories `error_runtime_install`, `error_engine_process`, `error_bridge`, `error_model_request`, `error_dart`, `error_native`, and `system_quit` kept separate from abnormal exits.
+- Privacy version is now `2027-01-01`; the Insights server and dashboard understand the new codes and definitions.
+
+#### Version numbering and updates
+
+- `CFBundleShortVersionString` is numeric `2.4.1`, `CFBundleVersion` is build `8`, and the user-facing version lives in `DSHUserVersion` (`2.4.1-rc.3`); ordering is `2.4.1-rc.2 < 2.4.1-rc.3 < 2.4.1 < 2.4.2`, still parsing legacy four-part versions (`2.4.1.2`).
+- New mirror sync tool `ops/mirror/sync.py` (verify, upload, re-verify locally and over HTTP, atomically update `latest.json`; dry-run, rollback, idempotent) and an nginx compatibility config with a strict allowlist and fixed redirect target.
+
+#### Build, tests and delivery
+
+- Build scripts fixed for bash 3.2 where a variable is followed directly by a full-width character; same fix in the runtime build script.
+- CI pins test fonts, runs tooling tests and verifies native runtime modules on arm64 and Rosetta x64.
+- Insights ships a reproducible deployment package (`npm run package`, byte-identical with a fixed `SOURCE_DATE_EPOCH`) and a local SQLite rehearsal (`npm run rehearse`, 29 checks).
+
+## 2.4.1-rc.2 · 2027-01-01
+
+### 中文
+
+**DSH Go Mac v2.4.1-rc.2（测试版本，不是正式发布）**
+
+本版本是 2.4.1 的第二个测试候选，重点修复任务生命周期、Insights 统计口径与更新链路，并为 Intel（x64）构建做准备。测试版本不会推送给正式用户：应用内更新只读取正式 Release。
+
+#### 任务生命周期与稳定性
+
+- **断线与重连**：流断开时，运行中的任务标为「连接中断」而不是卡在「运行中」；重连后按 Host 的快照恢复——回合仍在运行则继续，已在断线期间结束则按真实结果结算，找不到结束记录的回合不会计为完成。
+- **应用重启**：上次未结束的任务（运行中、等待批准、等待输入）一律显示为「连接中断」，不再永久保留不存在的运行中任务；重启前的任务不会被同一会话里的新回合误结算。
+- **单次结算**：同一个终态即使被两个事件同时报告也只结算一次；用户取消、失败与完成分别记录。
+- **状态一致**：Mission Control 与聊天页面同步显示「运行中 / 等待批准 / 等待输入 / 连接中断」。
+- **不依赖统计开关**：关闭 DSH Insights 后，任务生命周期仍完整工作。
+
+#### DSH Insights
+
+- **首次事件持久化**：`first_send`、`first_reply`、`first_task_done` 只记一次，并在重启后保持；发送队列期间新增的事件不会在确认后被误删。
+- **升级与结果对账**：同一安装的同日升级快照不重复累计；任务结果只匹配到真正发送过的安装与日期。
+- **Computer Use**：`cua_exec` 与 `cua_ok` 现在由真实的 Computer Use 工具调用与其自身结果触发；失败的调用只计入执行次数。
+- **指标与覆盖率**：Dashboard 新增「关键指标」与「遥测覆盖率（按客户端版本）」，每项指标附分子、分母、样本量与充分性；缺失信号显示为「不可计算」而不是 0。Copy for AI 同步包含这些口径与限制说明。
+
+#### 更新
+
+- 移除已失效的公共加速器 `ghfast.top`（2026-11 起持续 403，随后无法解析），下载回退只保留可用的 `gh-proxy.com`。
+- 默认更新源不再读取已下线的自建镜像，只比较 GitHub 清单、GitHub API 与公共加速器。
+- 旧版本（2.1.1）的升级路径核查结果与镜像兼容方案见 `INSIGHTS_MIGRATION.md` 与 `KNOWN_ISSUES.md`。
+
+#### 构建与架构
+
+- 运行时与打包脚本支持按目标架构构建：`ARCH=x64 bash runtime/build-runtime-macos.sh`、`bash tooling/build-macos.sh --arch x64 --dmg`，产物为 `runtime-<arch>.tar.xz` 与 `dsh-go-mac-<版本>-macos-<arch>[-slim].dmg`。
+- 安装或启动运行时前核对 manifest 的 `abi` 与当前进程架构，不一致时拒绝启动并给出明确提示；Computer Use helper 路径按进程架构解析，不再写死 `darwin-arm64`。
+- 只有安装包内置的运行时与当前进程架构一致时，Intel Mac 才进入主界面；否则显示不受支持页并提供打开发布页的入口。
+- CI 改为独立架构任务（arm64 / x64）、按架构隔离的运行时缓存、DMG 挂载与架构校验、SHA-256 与构建元数据；Runner 使用实际可分配的 `macos-15`。
+
+#### 文档
+
+- 中英文 README 重构：产品定位、下载与平台支持、原生集成、Mission Control 与交付中心、本机与远程工作流、性能与低内存设备、安装、架构兼容性、隐私、与上游关系、路线图、贡献与维护者招募。
+
+#### 系统要求与安装
+
+- 需要 Apple Silicon（arm64）与 macOS 12+；Mac 操控（DSH Computer Use）需要 macOS 14+。
+- 构建为 ad-hoc 签名、未经 Apple 公证：首次打开被 Gatekeeper 拦截时右键「打开」，或执行 `xattr -dr com.apple.quarantine "/Applications/DSH Go Mac.app"`。
+- 测试包 SHA-256 见随附的 `SHA256SUMS` 与 `BUILD_INFO.json`。
+
+### English
+
+**DSH Go Mac v2.4.1-rc.2 (test candidate, not a public release)**
+
+This is the second test candidate for 2.4.1. It focuses on the task lifecycle, Insights definitions and the update path, and prepares Intel (x64) builds. Test candidates are not pushed to regular users: in-app updates only read public releases.
+
+#### Task lifecycle and stability
+
+- **Disconnect and reconnect**: losing the stream marks a running task "disconnected" instead of leaving it "running"; after reconnecting, the Host's snapshot decides — the turn keeps running, or settles with its real outcome if it ended while away, and a turn with no end record is never counted as completed.
+- **App restart**: tasks that were still active (running, waiting for approval, waiting for input) load as "disconnected" instead of staying running forever; tasks from before the restart are not settled by a new turn in the same session.
+- **Single settlement**: the same terminal state settles once even when two events report it; user cancellation, failure and completion are recorded separately.
+- **Consistent state**: Mission Control mirrors the chat screen's running / waiting-for-approval / waiting-for-input / disconnected state.
+- **Independent of telemetry**: turning DSH Insights off leaves the task lifecycle fully working.
+
+#### DSH Insights
+
+- **First-use milestones persist**: `first_send`, `first_reply` and `first_task_done` are recorded once and survive restarts; events added while a batch is in flight are no longer dropped by its acknowledgement.
+- **Upgrade and outcome reconciliation**: same-day upgrade snapshots from one install do not accumulate twice; task outcomes only match installs and days that actually sent.
+- **Computer Use**: `cua_exec` and `cua_ok` now come from real Computer Use tool calls and their own results; a failed call only counts as an execution.
+- **Metrics and coverage**: the dashboard adds "Key metrics" and "Telemetry coverage by client version", each metric with numerator, denominator, sample size and sufficiency; a missing signal reads "not computable" instead of 0. Copy for AI includes these definitions and limits.
+
+#### Updates
+
+- Dropped the dead public accelerator `ghfast.top` (403 since 2026-11, then no longer resolving); `gh-proxy.com` remains the fallback.
+- The default update source no longer reads the retired self-hosted mirror and compares only the GitHub manifest, the GitHub API and the public accelerator.
+- The old-client (2.1.1) upgrade path audit and mirror compatibility plan are in `INSIGHTS_MIGRATION.md` and `KNOWN_ISSUES.md`.
+
+#### Build and architecture
+
+- Runtime and packaging scripts are parameterized per target architecture: `ARCH=x64 bash runtime/build-runtime-macos.sh` and `bash tooling/build-macos.sh --arch x64 --dmg`, producing `runtime-<arch>.tar.xz` and `dsh-go-mac-<version>-macos-<arch>[-slim].dmg`.
+- Before installing or starting a runtime the app compares the manifest's `abi` with the process architecture, refuses a mismatch with a clear message, and resolves the Computer Use helper per process architecture instead of a hard-coded `darwin-arm64`.
+- An Intel Mac only enters the app when the bundled runtime matches its architecture; otherwise it shows the unsupported screen with a link to the releases page.
+- CI now has independent per-architecture jobs (arm64 / x64), architecture-isolated runtime caches, DMG mount and architecture verification, SHA-256 and build metadata, on the `macos-15` runner that is actually allocated.
+
+#### Documentation
+
+- Bilingual README redesign: positioning, download and platform support, native integration, Mission Control and Deliverables Center, local and remote workflows, performance and low-memory Macs, installation, architecture compatibility, privacy, upstream relationship, roadmap, contributing and maintainer recruitment.
+
+#### Requirements and installation
+
+- Apple Silicon (arm64) and macOS 12+; Mac Control (DSH Computer Use) requires macOS 14+.
+- Ad-hoc signed and not notarized by Apple: if Gatekeeper blocks the first open, right-click → Open, or run `xattr -dr com.apple.quarantine "/Applications/DSH Go Mac.app"`.
+- Test build checksums are in the accompanying `SHA256SUMS` and `BUILD_INFO.json`.
+
 ## 2.4.0 · 2026-12-28
 
 ### 中文

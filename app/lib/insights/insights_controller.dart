@@ -14,6 +14,8 @@ import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../diagnostics/app_error_log.dart' show appErrorLog;
+import '../diagnostics/diagnostic_codes.dart';
 import 'insights_config.dart';
 import 'insights_models.dart';
 import 'insights_queue.dart';
@@ -109,7 +111,7 @@ class InsightsController extends Notifier<InsightsState> {
   static const minRetry = Duration(minutes: 30);
   static const maxRetry = Duration(hours: 24);
 
-  final InsightsQueue _queue = InsightsQueue();
+  InsightsQueue _queue = InsightsQueue();
   Future<void> _loaded = Future.value();
   bool _started = false;
   bool _sessionRecorded = false;
@@ -125,6 +127,7 @@ class InsightsController extends Notifier<InsightsState> {
   Timer? _retryTimer;
   Future<void>? _flushing;
   StreamSubscription<InsightsErrorCategory>? _errors;
+  StreamSubscription<DiagnosticSignal>? _diagnostics;
   StreamSubscription<InsightsFeature>? _features;
   void Function()? _disposeResume;
   Future<void> _writes = Future.value();
@@ -146,6 +149,7 @@ class InsightsController extends Notifier<InsightsState> {
       _flushTimer?.cancel();
       _retryTimer?.cancel();
       unawaited(_errors?.cancel());
+      unawaited(_diagnostics?.cancel());
       unawaited(_features?.cancel());
       _disposeResume?.call();
       _disposeResume = null;
@@ -165,14 +169,7 @@ class InsightsController extends Notifier<InsightsState> {
       _acceptedPrivacy = prefs.getString(privacyKey) ?? '';
       _installId = prefs.getString(installIdKey);
       _deleteToken = prefs.getString(deleteTokenKey);
-      _queue
-        ..days.clear()
-        ..lastAttemptAt = null
-        ..failures = 0;
-      final decoded = InsightsQueue.decode(prefs.getString(queueKey));
-      _queue.days.addAll(decoded.days);
-      _queue.lastAttemptAt = decoded.lastAttemptAt;
-      _queue.failures = decoded.failures;
+      _queue = InsightsQueue.decode(prefs.getString(queueKey));
       final lastSent = prefs.getInt('insights.last_sent_at');
       _lastSentAt = lastSent == null ? null : DateTime.fromMillisecondsSinceEpoch(lastSent, isUtc: true);
       // A newer privacy notice needs a fresh, explicit opt-in before sending.
@@ -248,6 +245,7 @@ class InsightsController extends Notifier<InsightsState> {
     if (!ref.mounted || _started) return;
     _started = true;
     _errors ??= InsightsErrorBus.stream.listen(recordErrorCategory);
+    _diagnostics ??= InsightsDiagnosticBus.stream.listen(recordDiagnostic);
     _features ??= InsightsFeatureBus.stream.listen(recordFeature);
     _disposeResume ??= ref.read(insightsResumesProvider)(() => unawaited(appForeground()));
     // Widget tests never wait for this timer; skip it so their tree can be torn down cleanly.
@@ -287,6 +285,7 @@ class InsightsController extends Notifier<InsightsState> {
   Future<void> _noteLaunch(InsightsPlatformFacts platform) async {
     // New app version started successfully: the only real "upgraded" signal.
     var abnormalExit = false;
+    var systemQuitExit = false;
     try {
       final prefs = await SharedPreferences.getInstance();
       final previous = prefs.getString(lastRunVersionKey);
@@ -296,14 +295,18 @@ class InsightsController extends Notifier<InsightsState> {
       // A still-open session marker from the previous process means it ended
       // without going through the normal exit path — unless the native layer
       // let a system logout / restart / shutdown through (it cannot wait for
-      // Dart's clean-exit callback).
+      // Dart's clean-exit callback). Force quits and crashes look the same from
+      // here, so both stay in abnormal_exit rather than being called crashes.
+      final wasOpen = prefs.getBool(sessionOpenKey) == true;
       final systemQuit = prefs.getBool(systemQuitKey) == true;
-      abnormalExit = prefs.getBool(sessionOpenKey) == true && !systemQuit;
+      abnormalExit = wasOpen && !systemQuit;
+      systemQuitExit = wasOpen && systemQuit;
       if (systemQuit) await prefs.remove(systemQuitKey);
       await prefs.setString(lastRunVersionKey, platform.appVersion);
       await prefs.setBool(sessionOpenKey, true);
     } catch (_) {}
     _queue.recordStabilityName(_day, platform.appVersion, 'session_start');
+    if (systemQuitExit) _queue.recordStabilityName(_day, platform.appVersion, 'system_quit');
     if (abnormalExit) _queue.recordStabilityName(_day, platform.appVersion, 'abnormal_exit');
   }
 
@@ -352,10 +355,8 @@ class InsightsController extends Notifier<InsightsState> {
     _sessionRecorded = false;
     _flushTimer?.cancel();
     _retryTimer?.cancel();
-    _queue
-      ..days.clear()
-      ..failures = 0
-      ..lastAttemptAt = null;
+    _queue = InsightsQueue();
+    appErrorLog.clearDiagnostics();
     _syncState(consent: InsightsConsent.denied, deleteStatus: state.deleteStatus);
     await _write((prefs) async {
       await prefs.setString(consentKey, 'denied');
@@ -393,10 +394,8 @@ class InsightsController extends Notifier<InsightsState> {
       if (!ref.mounted) return;
       if (status == 200) {
         await _clearLocalIdentity();
-        _queue
-          ..days.clear()
-          ..failures = 0
-          ..lastAttemptAt = null;
+        _queue = InsightsQueue();
+        appErrorLog.clearDiagnostics();
         _sessionRecorded = false;
         // Deleted data stays off until the person opts in again (never resurrected on next launch).
         await _write((prefs) => prefs.setString(consentKey, 'denied'));
@@ -442,7 +441,7 @@ class InsightsController extends Notifier<InsightsState> {
   }
 
   void recordFeature(InsightsFeature feature, {int count = 1}) {
-    if (!state.enrolled || count < 1) return;
+    if (!state.enrolled || count < 1 || _queue.hasMilestone(feature)) return;
     _record((queue, day, version) => queue.recordFeature(day, version, feature, count: count));
   }
 
@@ -455,6 +454,12 @@ class InsightsController extends Notifier<InsightsState> {
   void recordErrorCategory(InsightsErrorCategory category) {
     if (!state.enrolled) return;
     _record((queue, day, version) => queue.recordStability(day, version, category));
+  }
+
+  /// A fixed diagnostic code with how many occurrences it stands for.
+  void recordDiagnostic(DiagnosticSignal signal) {
+    if (!state.enrolled || signal.count < 1) return;
+    _record((queue, day, version) => queue.recordDiagnostic(day, version, signal.code, count: signal.count));
   }
 
   /// Normal app exit: clear the session marker so the next launch is not
@@ -493,6 +498,9 @@ class InsightsController extends Notifier<InsightsState> {
     await _loaded;
     if (!ref.mounted || state.consent != InsightsConsent.granted) return;
     if (!_hasIdentity || state.deleteStatus != InsightsDeleteStatus.none) return;
+    // Repeats folded inside the error throttle window are reported as counts.
+    appErrorLog.flushDiagnostics();
+    await Future<void>.value();
     final days = _queue.dirtyDays();
     if (days.isEmpty) return;
     final now = _now();
@@ -510,6 +518,7 @@ class InsightsController extends Notifier<InsightsState> {
       if (!current()) return;
       final entry = _queue.days[day];
       if (entry == null || !entry.dirty) continue;
+      final revision = entry.revision;
       final payload = _queue.batchFor(
         day,
         installId: _installId!,
@@ -525,7 +534,7 @@ class InsightsController extends Notifier<InsightsState> {
       }
       if (!current()) return;
       if (status == 200) {
-        _queue.markSent(day);
+        _queue.markSent(day, revision: revision);
         _queue.failures = 0;
         _queue.lastAttemptAt = now;
         _lastSentAt = now;
@@ -533,7 +542,7 @@ class InsightsController extends Notifier<InsightsState> {
         await _write((prefs) => prefs.setInt('insights.last_sent_at', now.millisecondsSinceEpoch));
       } else if (status == 400 || status == 403 || status == 413) {
         // Refused by schema/token: drop this batch instead of retrying forever.
-        _queue.markSent(day);
+        _queue.markSent(day, revision: revision);
         _queue.failures = 0;
         _queue.lastAttemptAt = now;
         await _persistQueue();

@@ -16,19 +16,30 @@ class AppVersion implements Comparable<AppVersion> {
   /// Numeric build number (Android versionCode); null when absent or not a number.
   final int? build;
 
-  static final _pattern = RegExp(r'^[vV]?(\d+)\.(\d+)(?:\.(\d+))?(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?$');
+  static final _pattern = RegExp(
+    r'^[vV]?(\d+)\.(\d+)(?:\.(\d+))?((?:\.\d+)*)(?:-([0-9A-Za-z.-]+))?(?:\+([0-9A-Za-z.-]+))?$',
+  );
 
   static AppVersion? tryParse(String? input) {
     final m = _pattern.firstMatch(input?.trim() ?? '');
     if (m == null) return null;
-    final pre = m.group(4);
+    final pre = m.group(5);
     if (pre != null && pre.split('.').any((p) => p.isEmpty)) return null;
+    // Builds before 2.4.1-rc.3 wrote the version into
+    // `CFBundleShortVersionString`, where Xcode only accepts numbers: Flutter
+    // flattened `2.4.1-rc.2` into `2.4.1.2`. The extra numeric segments are the
+    // pre-release identifiers they came from (`2.4.1.2` < `2.4.1-rc.2` < `2.4.1`).
+    final legacy = m.group(4) ?? '';
+    if (legacy.isNotEmpty && pre != null) return null;
+    final preRelease = legacy.isNotEmpty
+        ? legacy.substring(1).split('.')
+        : (pre == null ? const <String>[] : pre.split('.'));
     return AppVersion(
       int.parse(m.group(1)!),
       int.parse(m.group(2)!),
       int.parse(m.group(3) ?? '0'),
-      preRelease: pre == null ? const [] : pre.split('.'),
-      build: int.tryParse(m.group(5) ?? ''),
+      preRelease: preRelease,
+      build: int.tryParse(m.group(6) ?? ''),
     );
   }
 

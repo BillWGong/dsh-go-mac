@@ -200,10 +200,13 @@ class _RuntimeSetupPageState extends ConsumerState<RuntimeSetupPage> {
       _SetupView.waiting || _SetupView.choose => null,
     };
 
+    // A Slim first run downloads the runtime before unpacking: say so, with the
+    // download size, instead of claiming a local extraction.
+    final downloading = view == _SetupView.installing && progress?.step == 'download';
     final title = switch (view) {
       _SetupView.waiting ||
       _SetupView.installing ||
-      _SetupView.choose => _upgrade ? l10n.shellRuntimeUpdating : l10n.shellRuntimePreparing,
+      _SetupView.choose => downloading ? l10n.shellRuntimeDownloading : _upgrade ? l10n.shellRuntimeUpdating : l10n.shellRuntimePreparing,
       _SetupView.done => l10n.shellRuntimeReady,
       _SetupView.failed => l10n.shellRuntimeIncomplete,
     };
@@ -211,7 +214,11 @@ class _RuntimeSetupPageState extends ConsumerState<RuntimeSetupPage> {
       _SetupView.waiting || _SetupView.installing || _SetupView.choose when widget.waiting => l10n.setupWaitingBody,
       _SetupView.waiting ||
       _SetupView.installing ||
-      _SetupView.choose => _upgrade ? l10n.shellRuntimeFilesKept : l10n.shellRuntimeFirstSetup,
+      _SetupView.choose => downloading
+          ? (progress!.total > 0
+                ? l10n.shellRuntimeDownloadBody((progress.total / 1048576).round())
+                : l10n.shellRuntimeDownloadBodyUnknown)
+          : (_upgrade ? l10n.shellRuntimeFilesKept : l10n.shellRuntimeFirstSetup),
       _SetupView.done => l10n.shellRuntimeContinuing,
       _SetupView.failed when state.status.keepFailed => l10n.shellRuntimeRestoreFailed,
       _SetupView.failed => humanizeRuntimeError(state.status.error) ?? l10n.shellRuntimeExtractFailed,

@@ -3,6 +3,7 @@
 
 import 'dart:convert';
 
+import '../diagnostics/diagnostic_codes.dart';
 import 'insights_config.dart';
 import 'insights_models.dart';
 
@@ -56,6 +57,13 @@ class InsightsDay {
   String translation;
   final Map<String, InsightsQueuedEvent> events;
   bool dirty;
+
+  // A response acknowledges only the revision actually sent over the wire.
+  int revision = 0;
+  void changed() {
+    dirty = true;
+    revision++;
+  }
 
   Map<String, Object?> toJson() => {
     'version': version,
@@ -115,6 +123,13 @@ class InsightsQueue {
 
   final Map<String, InsightsDay> days = <String, InsightsDay>{};
 
+  // Only three local flags survive day pruning. Revoking consent drops them
+  // with the rest of the queue. They add no fields to the wire payload.
+  static const _milestones = {InsightsFeature.firstSend, InsightsFeature.firstReply, InsightsFeature.firstTaskDone};
+  final _seen = <InsightsFeature>{};
+
+  bool hasMilestone(InsightsFeature feature) => _seen.contains(feature);
+
   /// Failure/backoff bookkeeping persists with the queue.
   DateTime? lastAttemptAt;
   int failures = 0;
@@ -162,7 +177,7 @@ class InsightsQueue {
       ..processArch = processArch
       ..translation = translation
       ..active = true;
-    if (changed) entry.dirty = true;
+    if (changed) entry.changed();
   }
 
   void _addEvent(String day, String appVersion, String type, String name, String version, {int count = 1}) {
@@ -175,7 +190,7 @@ class InsightsQueue {
     } else {
       existing.count += count;
     }
-    entry.dirty = true;
+    entry.changed();
   }
 
   void recordModel(String day, String appVersion, String category) {
@@ -183,6 +198,12 @@ class InsightsQueue {
   }
 
   void recordFeature(String day, String appVersion, InsightsFeature feature, {int count = 1}) {
+    if (_milestones.contains(feature)) {
+      if (hasMilestone(feature)) return;
+      _addEvent(day, appVersion, 'feature_use', feature.wire, '');
+      if (days[day]!.events.containsKey('feature_use:${feature.wire}:')) _seen.add(feature);
+      return;
+    }
     _addEvent(day, appVersion, 'feature_use', feature.wire, '', count: count);
   }
 
@@ -198,15 +219,20 @@ class InsightsQueue {
     _addEvent(day, appVersion, 'stability', name, appVersion, count: count);
   }
 
+  /// A fixed diagnostic code with the number of occurrences it stands for.
+  void recordDiagnostic(String day, String appVersion, DiagnosticCode code, {int count = 1}) {
+    _addEvent(day, appVersion, 'stability', code.wire, appVersion, count: count);
+  }
+
   /// Drops days older than [today] minus [maxDays] - 1; keeps order stable.
   void prune(String today) {
     final cutoff = _dayOffset(today, -(maxDays - 1));
     days.removeWhere((day, _) => day.compareTo(cutoff) < 0);
   }
 
-  void markSent(String day) {
+  void markSent(String day, {required int revision}) {
     final entry = days[day];
-    if (entry != null) entry.dirty = false;
+    if (entry != null && entry.revision == revision) entry.dirty = false;
   }
 
   /// Builds the exact wire payload for one day (see services/insights/src/schema.ts).
@@ -254,6 +280,7 @@ class InsightsQueue {
   }
 
   String encode() => jsonEncode({
+    if (_seen.isNotEmpty) 'milestones': [for (final feature in _seen) feature.wire],
     'days': {for (final entry in days.entries) entry.key: entry.value.toJson()},
     'lastAttemptAt': lastAttemptAt?.millisecondsSinceEpoch,
     'failures': failures,
@@ -275,6 +302,14 @@ class InsightsQueue {
           if (day is! String || !RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(day)) continue;
           final parsed = InsightsDay.fromJson(day, entry.value);
           if (parsed != null) queue.days[day] = parsed;
+        }
+      }
+      final stored = json['milestones'];
+      for (final feature in _milestones) {
+        final key = 'feature_use:${feature.wire}:';
+        // Older queues still contain the original milestone events.
+        if ((stored is List && stored.contains(feature.wire)) || queue.days.values.any((d) => d.events.containsKey(key))) {
+          queue._seen.add(feature);
         }
       }
       // Keep only the newest maxDays days if a corrupt/old file carries more.

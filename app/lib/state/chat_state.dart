@@ -10,12 +10,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../companion/companion_state.dart';
 import '../diagnostics/app_error_log.dart';
+import '../diagnostics/diagnostic_codes.dart';
 import '../insights/insights_controller.dart';
 import '../insights/insights_models.dart';
 import '../l10n/l10n.dart';
 import '../macos/mac_tasks.dart';
-import '../macos/macos_support.dart';
 import '../usage/usage_stats.dart';
+import 'android_features.dart' show operatingSystemProvider;
 import 'attachments.dart';
 import 'chat_error_text.dart';
 import 'connection_state.dart';
@@ -513,6 +514,11 @@ class ChatController extends Notifier<ChatState> {
   List<UserQuestionRequest> _questionsList = const [];
   int? _usageTurn;
   String? _usageAttempt;
+  // The turn a macOS task waits for. Unlike [_usageTurn] it survives a
+  // resync, so a turn that ended while disconnected still settles the task.
+  int? _taskTurn;
+  int? _taskTurnStartSeq;
+  int? _lastSettledTurn;
   void Function(UsageOutcome, {UsageOperation? actual})? _usageTurnEnd;
   void Function(UsageOutcome, {UsageOperation? actual})? _usageFirstText;
   StreamSubscription<DshEvent>? _sub;
@@ -813,6 +819,11 @@ class ChatController extends Notifier<ChatState> {
 
   void _markSyncing({SessionFollowEpoch? epoch, bool building = false}) {
     _finishUsageTurn(UsageOutcome.unknown);
+    // Losing the stream does not end a task: it is interrupted until the
+    // next snapshot says whether its turn is still running or already over.
+    if (!building && _taskTurn != null && ref.read(operatingSystemProvider) == 'macos') {
+      ref.read(macTaskRegistryProvider.notifier).markDisconnected(sessionId);
+    }
     _followEpoch?.retire();
     _followEpoch = epoch;
     _syncScope = Object();
@@ -956,6 +967,7 @@ class ChatController extends Notifier<ChatState> {
             pulse.observe(event, skew: _sameClock ? Duration.zero : _skew);
             _trackModel(event);
             _trackCommands(event);
+            _trackCua(event);
             _observeUsageTurn(event);
             _countTokens(event);
             final reconcile =
@@ -1020,6 +1032,7 @@ class ChatController extends Notifier<ChatState> {
               _synchronized = true;
               // One publication: no ready state containing the old inbox.
               _publish(freshSnapshot: true);
+              _reconcileMacTask(event);
               if (!_syncReady.isCompleted) _syncReady.complete(true);
               _activateInteraction();
             } else if (changed) {
@@ -1039,6 +1052,7 @@ class ChatController extends Notifier<ChatState> {
               return;
             }
             appErrorLog.record(AppErrorSource.session, e, stack);
+            InsightsDiagnosticBus.report(DiagnosticCode.chatStreamInterrupted);
             final message = chatErrorText(e, action: appL10n.stateChatSyncInterrupted);
             state = state.copyWith(error: message, syncError: message, streamLost: true, loading: false);
           },
@@ -1139,6 +1153,26 @@ class ChatController extends Notifier<ChatState> {
         unawaited(_autoAllow(request));
       case HostRequestCancelledEvent(:final eventId) when _autoAnswered.contains(eventId):
         _autoAnswered = Set.unmodifiable({..._autoAnswered}..remove(eventId));
+      default:
+        break;
+    }
+  }
+
+  // Durable Computer Use tool calls: only that one ran, and whether its own
+  // result was an error. Arguments and results never leave the device.
+  final _cuaCalls = <String>{};
+
+  void _trackCua(DshEvent event) {
+    if (event is SessionLogEvent && event.seq <= _transcript.cursor) return;
+    switch (event) {
+      case ToolCallEvent(:final callId, :final name) when name == 'cua' || name.startsWith('cua_'):
+        if (_cuaCalls.length >= 64) _cuaCalls.clear();
+        _cuaCalls.add(callId);
+        if (ref.mounted) ref.read(insightsProvider.notifier).recordFeature(InsightsFeature.cuaExec);
+      case ToolResultEvent(:final callId) when _cuaCalls.remove(callId):
+        if (!event.isError && ref.mounted) {
+          ref.read(insightsProvider.notifier).recordFeature(InsightsFeature.cuaOk);
+        }
       default:
         break;
     }
@@ -1371,6 +1405,7 @@ class ChatController extends Notifier<ChatState> {
       conversationContinuation: _canControl ? _conversationContinuation : null,
       clockSkew: _skew ?? Duration.zero,
     );
+    _syncMacTaskActivity(running);
   }
 
   List<ApprovalRequest> _pendingApprovalsList() {
@@ -1727,59 +1762,128 @@ class ChatController extends Notifier<ChatState> {
     _usageAttempt = null;
   }
 
+  static UsageOutcome _turnOutcome(TurnEndReason reason) => switch (reason.kind) {
+    'completed' => UsageOutcome.ready,
+    'aborted' => UsageOutcome.cancelled,
+    'error' || 'blocked' || 'max-tokens' => UsageOutcome.failed,
+    _ => UsageOutcome.unknown,
+  };
+
+  /// One terminal outcome per turn: live events, a reconnect snapshot and a
+  /// later replay may all report the same `turn/end`.
+  void _settleTurn(int turn, TurnEndReason reason) {
+    if (_lastSettledTurn != null && turn <= _lastSettledTurn!) return;
+    _lastSettledTurn = turn;
+    final outcome = _turnOutcome(reason);
+    if (!ref.mounted) return;
+    if (_taskTurn == turn) {
+      _taskTurn = null;
+      _taskTurnStartSeq = null;
+      if (ref.read(operatingSystemProvider) == 'macos') {
+        ref.read(macTaskRegistryProvider.notifier).noteTurnEnded(
+          sessionId,
+          switch (outcome) {
+            UsageOutcome.ready => MacTaskOutcome.completed,
+            UsageOutcome.cancelled => MacTaskOutcome.cancelled,
+            _ => MacTaskOutcome.failed,
+          },
+        );
+      }
+    }
+    final insights = ref.read(insightsProvider.notifier);
+    switch (outcome) {
+      case UsageOutcome.ready:
+        insights.recordFeature(InsightsFeature.taskDone);
+        insights.recordFeature(InsightsFeature.firstTaskDone);
+        if (!_sameClock) insights.recordFeature(InsightsFeature.remoteTaskOk);
+      case UsageOutcome.cancelled:
+        insights.recordFeature(InsightsFeature.taskCancelled);
+      case UsageOutcome.failed:
+        insights.recordFeature(InsightsFeature.taskFailed);
+      case UsageOutcome.unknown:
+        break;
+    }
+  }
+
+  MacTaskStatus? _waitingStatus() {
+    if (_pendingApprovalsList().isNotEmpty) return MacTaskStatus.waitingApproval;
+    if (_pendingQuestionsList().isNotEmpty) return MacTaskStatus.waitingInput;
+    return null;
+  }
+
+  /// Mirrors what the chat shows (running, waiting for an approval or an
+  /// answer) onto the task Mission Control lists for this session.
+  void _syncMacTaskActivity(bool running) {
+    if (_taskTurn == null || !ref.mounted || ref.read(operatingSystemProvider) != 'macos') return;
+    final status = _waitingStatus() ?? (running ? MacTaskStatus.running : null);
+    if (status != null) ref.read(macTaskRegistryProvider.notifier).markActivity(sessionId, status);
+  }
+
+  /// A follow snapshot is the Host's answer after a drop or a resync: the
+  /// turn this task waits for may have ended (or still be running) while the
+  /// stream was away. Only what the snapshot proves moves the task.
+  void _reconcileMacTask(SessionSnapshotEvent snapshot) {
+    if (!ref.mounted || ref.read(operatingSystemProvider) != 'macos') return;
+    final running = _transcript.running || snapshot.activeAttempt != null;
+    TurnStartedEvent? started;
+    TurnEndedEvent? ended;
+    for (final event in snapshot.events) {
+      if (event is TurnStartedEvent && (started == null || event.seq > started.seq)) started = event;
+      if (event is TurnEndedEvent && (ended == null || event.seq > ended.seq)) ended = event;
+    }
+    final pending = _taskTurn;
+    if (pending != null) {
+      if (ended != null && ended.turn == pending) {
+        _settleTurn(pending, ended.reason);
+      } else if (running) {
+        ref.read(macTaskRegistryProvider.notifier).markActivity(sessionId, _waitingStatus() ?? MacTaskStatus.running);
+      } else if (_taskTurnStartSeq != null && snapshot.cursor >= _taskTurnStartSeq!) {
+        // The log moved past the turn start and nothing runs now, yet no end
+        // was recorded: the turn is gone without a result, never completed.
+        _settleTurn(pending, const TurnEndReason('error'));
+      }
+    } else if (running) {
+      final turn = snapshot.activeAttempt?.turn ?? started?.turn;
+      if (turn != null) {
+        _taskTurn = turn;
+        _taskTurnStartSeq = started?.seq;
+      }
+    }
+  }
+
   void _observeUsageTurn(DshEvent event) {
     if (event is SessionLogEvent && event.seq <= _transcript.cursor) return;
     switch (event) {
-      case TurnStartedEvent(:final turn):
+      case TurnStartedEvent(:final turn, :final seq):
         if (_usageTurn == turn) return;
         _finishUsageTurn(UsageOutcome.unknown);
         final stats = ref.read(usageStatsProvider.notifier);
         _usageTurnEnd = stats.beginOperation(_sameClock ? UsageOperation.chatTurnLocal : UsageOperation.chatTurnRemote);
-        if (_usageTurnEnd == null) return;
+        // The optional usage clock is Android-only. Mac still needs the
+        // live turn ID to settle local tasks, even with Insights disabled.
         _usageTurn = turn;
         _usageFirstText = stats.beginOperation(
           _sameClock ? UsageOperation.chatFirstTextLocal : UsageOperation.chatFirstTextRemote,
         );
+        // A task turn that never reported its end before the next one began
+        // is over without a result.
+        final pending = _taskTurn;
+        if (pending != null && pending != turn) _settleTurn(pending, const TurnEndReason('error'));
+        if (_taskTurn == null) {
+          _taskTurn = turn;
+          _taskTurnStartSeq = seq;
+        }
       case AssistantStreamStarted(:final turn, :final attemptId) when turn == _usageTurn:
         _usageAttempt = attemptId;
       case AssistantChunkEvent(attemptId: final id, chunk: TextDeltaChunk(:final text))
           when id == _usageAttempt && text.trim().isNotEmpty:
+        _usageAttempt = null;
         _usageFirstText?.call(UsageOutcome.ready);
         _usageFirstText = null;
         if (ref.mounted) ref.read(insightsProvider.notifier).recordFeature(InsightsFeature.firstReply);
-      case TurnEndedEvent(:final turn, :final reason) when turn == _usageTurn:
-        final outcome = switch (reason.kind) {
-          'completed' => UsageOutcome.ready,
-          'aborted' => UsageOutcome.cancelled,
-          'error' || 'blocked' || 'max-tokens' => UsageOutcome.failed,
-          _ => UsageOutcome.unknown,
-        };
-        if (ref.mounted) {
-          if (isMacDesktop) {
-            ref.read(macTaskRegistryProvider.notifier).noteTurnEnded(
-              sessionId,
-              switch (outcome) {
-                UsageOutcome.ready => MacTaskOutcome.completed,
-                UsageOutcome.cancelled => MacTaskOutcome.cancelled,
-                _ => MacTaskOutcome.failed,
-              },
-            );
-          }
-          final insights = ref.read(insightsProvider.notifier);
-          switch (outcome) {
-            case UsageOutcome.ready:
-              insights.recordFeature(InsightsFeature.taskDone);
-              insights.recordFeature(InsightsFeature.firstTaskDone);
-              if (!_sameClock) insights.recordFeature(InsightsFeature.remoteTaskOk);
-            case UsageOutcome.cancelled:
-              insights.recordFeature(InsightsFeature.taskCancelled);
-            case UsageOutcome.failed:
-              insights.recordFeature(InsightsFeature.taskFailed);
-            case UsageOutcome.unknown:
-              break;
-          }
-        }
-        _finishUsageTurn(outcome);
+      case TurnEndedEvent(:final turn, :final reason) when turn == _usageTurn || turn == _taskTurn:
+        _settleTurn(turn, reason);
+        _finishUsageTurn(_turnOutcome(reason));
       default:
         break;
     }

@@ -107,14 +107,14 @@ void main() {
     });
 
     test('metadata: the channel first, with its token, whatever worked last', () {
-      for (final preferred in [null, 'api', 'manifest:ghfast', 'beta']) {
+      for (final preferred in [null, 'api', 'manifest:gh-proxy', 'beta']) {
         final endpoints = sources.metadataEndpoints(preferred: preferred);
         expect(endpoints.first.id, 'beta');
         expect(endpoints.first.url.toString(), _feed);
         expect(endpoints.first.headers, {'authorization': _auth});
         expect(endpoints.skip(1).every((e) => e.headers.isEmpty), isTrue);
       }
-      expect(sources.metadataEndpoints(preferred: 'manifest:ghfast').map((e) => e.id).take(3), [
+      expect(sources.metadataEndpoints(preferred: 'manifest:gh-proxy').map((e) => e.id).take(3), [
         'beta',
         'feed',
         'manifest:github',
@@ -128,7 +128,6 @@ void main() {
         _betaApk,
         'https://dl.chimneys.ai/download/1.2.0/$_apk',
         _githubApk,
-        'https://ghfast.top/$_githubApk',
         'https://gh-proxy.com/$_githubApk',
       ]);
       expect(urls.first.headers, {'authorization': _auth});

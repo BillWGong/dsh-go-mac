@@ -24,10 +24,13 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../insights/insights_models.dart';
+import '../diagnostics/diagnostic_codes.dart';
+import '../launch/startup_marks.dart';
 import '../runtime/background_protection.dart';
 import '../state/app_info.dart';
 import '../runtime/runtime_bridge.dart';
 import '../update/update_config.dart';
+import 'mac_architecture.dart' show macProcessAbi;
 import 'official_dsh.dart';
 import 'official_proxy.dart';
 
@@ -64,18 +67,24 @@ class MacRuntimeBridge implements RuntimeBridge {
     @visibleForTesting
     Future<Process> Function(List<String> argv, Map<String, String> env, String cwd)? processStarterOverride,
     @visibleForTesting String? userHomeOverride,
+    @visibleForTesting Duration? downloadIdleTimeoutOverride,
+    @visibleForTesting int? freeDiskBytesOverride,
   }) : _appSupportOverride = appSupportPath,
        _official = official, // ignore: prefer_initializing_formals
        _manifestOverride = manifestOverride,
        _archiveFileOverride = archiveFileOverride,
        _processStarterOverride = processStarterOverride,
-       _userHomeOverride = userHomeOverride;
+       _userHomeOverride = userHomeOverride,
+       _downloadIdleTimeoutOverride = downloadIdleTimeoutOverride,
+       _freeDiskBytesOverride = freeDiskBytesOverride;
 
   final String? _appSupportOverride;
   final Map<String, Object?>? _manifestOverride;
   final File? _archiveFileOverride;
   final Future<Process> Function(List<String> argv, Map<String, String> env, String cwd)? _processStarterOverride;
   final String? _userHomeOverride;
+  final Duration? _downloadIdleTimeoutOverride;
+  final int? _freeDiskBytesOverride;
 
   String? get _userHome => _userHomeOverride ?? Platform.environment['HOME'];
 
@@ -136,6 +145,7 @@ class MacRuntimeBridge implements RuntimeBridge {
   /// (or its readiness probe) notices it is stale and cleans itself up.
   int _epoch = 0;
   Completer<void>? _startAttempt;
+  Completer<void>? _installDone;
   Completer<void>? _exitHandled;
   Future<void>? _stoppingFuture;
 
@@ -444,6 +454,7 @@ class MacRuntimeBridge implements RuntimeBridge {
       throw PlatformException(code: 'install_busy');
     }
     _installing = true;
+    final installDone = _installDone = Completer<void>();
     _epoch += 1;
     try {
       // Never swap the runtime directory under a live or starting engine.
@@ -455,6 +466,14 @@ class MacRuntimeBridge implements RuntimeBridge {
         _emit();
         throw PlatformException(code: 'install_failed', message: _error);
       }
+      final mismatch = manifestArchMismatch(manifest);
+      if (mismatch != null) {
+        _phase = RuntimePhase.error;
+        _error = mismatch;
+        _emit();
+        InsightsDiagnosticBus.report(DiagnosticCode.runtimeArchMismatch);
+        throw PlatformException(code: 'arch_mismatch', message: mismatch);
+      }
       _phase = RuntimePhase.installing;
       _error = null;
       _emit();
@@ -463,7 +482,27 @@ class MacRuntimeBridge implements RuntimeBridge {
       final staging = Directory('${runtimeDir.path}.staging');
       final backup = Directory('${runtimeDir.path}.old');
       var committed = false;
+      var hadRuntime = false;
+      var oldMoved = false;
       try {
+        // A crash between moving the old runtime aside and installing the new
+        // one leaves only the backup. Put it back before doing anything else.
+        if (await backup.exists() && !await runtimeDir.exists()) {
+          await _moveDirectory(backup, runtimeDir);
+        }
+        hadRuntime = await runtimeDir.exists();
+        // Fail fast when the volume cannot hold the archive plus the unpacked
+        // runtime: an existing installation must survive a failed install, and
+        // a half-extracted tree only hides the real reason (ENOSPC).
+        final need =
+            ((manifest['archiveBytes'] as num?)?.toInt() ?? 0) + ((manifest['uncompressedBytes'] as num?)?.toInt() ?? 0);
+        if (need > 0) {
+          final free = await _freeDiskBytes(support.path);
+          if (free != null && free < need) {
+            int mb(int bytes) => (bytes / 1048576).ceil();
+            throw _RuntimeInstallError('存储空间不足：需要约 ${mb(need)} MB，当前可用 ${mb(free)} MB');
+          }
+        }
         if (await staging.exists()) await staging.delete(recursive: true);
         await staging.create(recursive: true);
 
@@ -511,16 +550,13 @@ class MacRuntimeBridge implements RuntimeBridge {
         final source = await root.exists() ? root : unpack;
 
         // A crash between moving the old runtime aside and installing the new
-        // one leaves only the backup. Put it back before doing anything else.
-        if (await backup.exists() && !await runtimeDir.exists()) {
-          await _moveDirectory(backup, runtimeDir);
-        }
-        final hadRuntime = await runtimeDir.exists();
+        // one leaves only the backup; it was restored at the start of install.
         Directory? homeKeep;
         if (hadRuntime) {
           // Move the old runtime aside and delete it only after the new one is in place.
           if (await backup.exists()) await backup.delete(recursive: true);
           await _moveDirectory(runtimeDir, backup);
+          oldMoved = true;
           final oldHome = Directory('${backup.path}/home');
           if (await oldHome.exists()) {
             // Keep only home; the old node/dsh binaries are disposable.
@@ -574,17 +610,30 @@ class MacRuntimeBridge implements RuntimeBridge {
         }
       } catch (error) {
         if (committed) rethrow;
-        // The new runtime did not commit: remove the partial tree and restore the old one.
+        // The new runtime did not commit. Only a tree this install created
+        // (fresh install, or after moving the old one aside) may be removed:
+        // a failed download, checksum or extraction must leave an existing
+        // working installation exactly where it was.
         try {
-          if (await runtimeDir.exists()) await runtimeDir.delete(recursive: true);
-        } catch (_) {}
-        try {
-          if (await backup.exists() && !await runtimeDir.exists()) await _moveDirectory(backup, runtimeDir);
+          if (!hadRuntime || oldMoved) {
+            if (await runtimeDir.exists()) await runtimeDir.delete(recursive: true);
+          }
+          if (oldMoved && await backup.exists() && !await runtimeDir.exists()) {
+            await _moveDirectory(backup, runtimeDir);
+          }
         } catch (_) {}
         await _syncInstalledFromDisk();
         _phase = RuntimePhase.error;
         _error = 'install failed: $error';
-        InsightsErrorBus.report(InsightsErrorCategory.storage);
+        final code = switch (error) {
+          StateError e when e.message == 'archive checksum mismatch' => DiagnosticCode.runtimeChecksumMismatch,
+          StateError e when '${e.message}'.startsWith('tar exited') => DiagnosticCode.runtimeExtractionFailed,
+          StateError e when '${e.message}'.startsWith('runtime download failed') => DiagnosticCode.runtimeDownloadFailed,
+          _RuntimeInstallError e when e.message.startsWith('存储空间不足') => DiagnosticCode.runtimeDiskSpace,
+          _ => DiagnosticCode.runtimeInstallFailed,
+        };
+        InsightsDiagnosticBus.report(code);
+        InsightsErrorBus.report(InsightsErrorCategory.runtimeInstall);
         _emit();
         try {
           if (await staging.exists()) await staging.delete(recursive: true);
@@ -593,6 +642,8 @@ class MacRuntimeBridge implements RuntimeBridge {
       }
     } finally {
       _installing = false;
+      if (identical(_installDone, installDone)) _installDone = null;
+      if (!installDone.isCompleted) installDone.complete();
     }
   }
 
@@ -676,28 +727,88 @@ class MacRuntimeBridge implements RuntimeBridge {
     return out;
   }
 
-  Future<void> _downloadArchive(DownloadUrl source, File target) async {
-    _log('[dsh-go] downloading runtime from ${source.url}');
-    final client = HttpClient();
+  static const Duration _downloadConnectTimeout = Duration(seconds: 15);
+  static const Duration _downloadIdleTimeout = Duration(seconds: 30);
+  static const int _downloadAttempts = 2;
+
+  /// Available bytes on the volume holding [path], or null when unknown.
+  Future<int?> _freeDiskBytes(String path) async {
+    if (_freeDiskBytesOverride case final bytes?) return bytes;
     try {
-      final request = await client.getUrl(source.url);
+      final result = await Process.run('/bin/df', <String>['-kP', path]);
+      if (result.exitCode != 0) return null;
+      final lines = '${result.stdout}'.trim().split('\n');
+      if (lines.length < 2) return null;
+      final cols = lines.last.trim().split(RegExp(r'\s+'));
+      // POSIX df: Filesystem 1024-blocks Used Available Capacity Mounted on
+      final available = cols.length >= 4 ? int.tryParse(cols[3]) : null;
+      return available == null ? null : available * 1024;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _downloadArchive(DownloadUrl source, File target) async {
+    final idle = _downloadIdleTimeoutOverride ?? _downloadIdleTimeout;
+    Object? lastError;
+    for (var attempt = 1; attempt <= _downloadAttempts; attempt++) {
+      try {
+        await _downloadArchiveOnce(source, target, idle);
+        return;
+      } catch (error) {
+        lastError = error;
+        // A missing asset (404/403) will not appear on retry: let the caller
+        // move on to the next mirror. Transient errors get one more attempt.
+        if (attempt == _downloadAttempts || !_isTransientDownloadError(error)) rethrow;
+        _log('[dsh-go] runtime download attempt $attempt failed from ${source.url}: $error; retrying');
+        try {
+          if (await target.exists()) await target.delete();
+        } catch (_) {}
+        await Future<void>.delayed(Duration(milliseconds: 250 * attempt));
+      }
+    }
+    throw lastError!;
+  }
+
+  Future<void> _downloadArchiveOnce(DownloadUrl source, File target, Duration idle) async {
+    _log('[dsh-go] downloading runtime from ${source.url}');
+    final client = HttpClient()..connectionTimeout = _downloadConnectTimeout;
+    IOSink? sink;
+    try {
+      final request = await client.getUrl(source.url).timeout(_downloadConnectTimeout);
       for (final entry in source.headers.entries) {
         request.headers.set(entry.key, entry.value);
       }
-      final response = await request.close();
-      if (response.statusCode != 200) throw StateError('HTTP ${response.statusCode}');
+      final response = await request.close().timeout(idle);
+      if (response.statusCode != 200) throw _DownloadHttpError(response.statusCode);
       final total = response.contentLength > 0 ? response.contentLength : 0;
       var done = 0;
-      final sink = target.openWrite();
-      await for (final chunk in response) {
+      sink = target.openWrite();
+      // A stalled connection fails after [idle] instead of hanging the install
+      // forever; a body shorter than its content length is not accepted.
+      await for (final chunk in response.timeout(idle)) {
         sink.add(chunk);
         done += chunk.length;
         _progress('download', done, total);
       }
       await sink.close();
+      sink = null;
+      if (total > 0 && done < total) {
+        throw HttpException('incomplete download: $done of $total bytes', uri: source.url);
+      }
     } finally {
+      try {
+        await sink?.close();
+      } catch (_) {}
       client.close(force: true);
     }
+  }
+
+  bool _isTransientDownloadError(Object error) {
+    if (error is _DownloadHttpError) {
+      return error.statusCode >= 500 || error.statusCode == 429 || error.statusCode == 408;
+    }
+    return error is SocketException || error is HttpException || error is TimeoutException || error is HandshakeException;
   }
 
   Future<void> _moveDirectory(Directory from, Directory to) async {
@@ -758,7 +869,15 @@ class MacRuntimeBridge implements RuntimeBridge {
       _emitMap(_officialStatusMap(found));
       return;
     }
-    if (_starting || _process != null || _installing || _resetting) return;
+    if (_starting || _process != null || _resetting) return;
+    // A first install reports `installed` before its cleanup finishes. A start
+    // requested by that status (the setup-beside flow) waits for the install to
+    // end instead of silently returning while `_installing` is still set.
+    if (_installing) {
+      final done = _installDone;
+      if (done != null) await done.future;
+      if (_starting || _process != null || _installing || _resetting) return;
+    }
     // 占位必须在第一个 await 之前：自动启动可能从 build 和 listener 各来一次。
     _starting = true;
     final epoch = _epoch;
@@ -771,6 +890,7 @@ class MacRuntimeBridge implements RuntimeBridge {
 
     try {
       await _loadInstalledState();
+      StartupMarks.mark('engine: state loaded');
       if (stale()) {
         cancelled();
         return;
@@ -803,12 +923,20 @@ class MacRuntimeBridge implements RuntimeBridge {
         return;
       }
       if (manifest == null) throw StateError('runtime manifest missing');
+      // A runtime for another CPU architecture must never be started: its
+      // Node binary and native modules are single-architecture.
+      final mismatch = manifestArchMismatch(manifest);
+      if (mismatch != null) {
+        InsightsDiagnosticBus.report(DiagnosticCode.runtimeArchMismatch);
+        throw PlatformException(code: 'arch_mismatch', message: mismatch);
+      }
       final runtimeDir = await _runtimeDir();
       final home = await _homeDir();
       await home.create(recursive: true);
       // 覆盖层里写的是绝对路径：App 被移动、运行时被手工替换后，启动前都要重写，
       // 否则 dsh-app-boot 会因读不到 overlay 直接崩溃。
       await _ensureRuntimeLayout(runtimeDir, manifest);
+      StartupMarks.mark('engine: layout');
       if (stale()) {
         cancelled();
         return;
@@ -830,6 +958,7 @@ class MacRuntimeBridge implements RuntimeBridge {
         return;
       }
       _port = port;
+      StartupMarks.mark('engine: prepared');
 
       final safe = _safeState != SafeModeState.off;
       final argv = _expandArgs(manifest, runtimeDir: runtimeDir.path, home: home.path, port: port, safe: safe);
@@ -843,6 +972,10 @@ class MacRuntimeBridge implements RuntimeBridge {
         'LANG': 'en_US.UTF-8',
         'TERM': 'xterm-256color',
         'NODE_OPTIONS': '--dns-result-order=ipv4first',
+        // Node 24's V8 compile cache: the first boot fills it, later boots
+        // load bytecode instead of compiling DSH's modules again. It lives
+        // inside the installed runtime, so a runtime upgrade starts fresh.
+        'NODE_COMPILE_CACHE': '${runtimeDir.path}/tmp/node-compile-cache',
         ...env,
       };
       if (safe) launchEnv['DSH_APP_SAFE_MODE'] = '1';
@@ -868,6 +1001,7 @@ class MacRuntimeBridge implements RuntimeBridge {
       final process = _processStarterOverride != null
           ? await _processStarterOverride(argv, launchEnv, home.path)
           : await Process.start(argv.first, argv.sublist(1), environment: launchEnv, workingDirectory: home.path);
+      StartupMarks.mark('engine: spawned');
       if (stale()) {
         // Stop/reset/exit arrived while spawning: reclaim the late process so
         // it can never become a duplicate or orphan.
@@ -905,6 +1039,9 @@ class MacRuntimeBridge implements RuntimeBridge {
       _error = 'start failed: $error';
       // 引擎失败只由 main.dart 的 phase 监听按 starting→error / running→error 上报一次
       // （error_engine_start / error_engine_run），这里不再重复上报 error_runtime。
+      if (error is! PlatformException || error.code != 'arch_mismatch') {
+        InsightsDiagnosticBus.report(DiagnosticCode.engineStartFailed);
+      }
       _emit();
       rethrow;
     } finally {
@@ -976,6 +1113,7 @@ class MacRuntimeBridge implements RuntimeBridge {
     if (!identical(_process, process) || _epoch != epoch) return;
     _baseUrl = match.group(1);
     _token = match.group(2);
+    StartupMarks.mark('engine: token');
     unawaited(_becameReady(process, epoch));
   }
 
@@ -985,13 +1123,13 @@ class MacRuntimeBridge implements RuntimeBridge {
     final token = _token;
     if (port == null || base == null || token == null) return;
     bool current() => identical(_process, process) && _epoch == epoch && !_stopping;
-    // token 行意味着服务已经在监听；先把手机握手写好，别被后面的探活超时拖累。
-    if (!_official) {
-      await _publishPhoneAttach(processId: process.pid, base: Uri.parse(base), token: token);
-      if (!current()) return;
-    }
-    await _writeDiagnostics();
-    if (!current()) return;
+    // The phone attach handshake and the support diagnostics are files and
+    // process spawns the app does not wait for; run them beside the readiness
+    // probe so they never hold the running state back.
+    final phoneAttach = _official
+        ? Future<void>.value()
+        : _publishPhoneAttach(processId: process.pid, base: Uri.parse(base), token: token);
+    unawaited(phoneAttach.catchError((Object _) {}));
     for (var i = 0; i < 120; i++) {
       if (!current()) return;
       try {
@@ -1000,18 +1138,17 @@ class MacRuntimeBridge implements RuntimeBridge {
         if (!current()) return;
         _healthyAt = DateTime.now();
         _phase = RuntimePhase.running;
+        StartupMarks.mark('engine: ready');
         InsightsFeatureBus.report(InsightsFeature.engineStartOk);
         _strikes = 0;
         if (_safeState == SafeModeState.probation) _safeState = SafeModeState.off;
         _emit();
-        await _saveState();
-        if (!current()) return;
-        await _writeDiagnostics();
-        if (!current()) return;
         _healthTimer?.cancel();
         _healthTimer = Timer(const Duration(milliseconds: _healthyMs), () {
           _log('[dsh-go] engine stayed healthy for ${_healthyMs ~/ 1000}s');
         });
+        unawaited(_writeDiagnostics().catchError((Object _) {}));
+        await _saveState();
         return;
       } catch (_) {
         await Future<void>.delayed(const Duration(milliseconds: 250));
@@ -1019,7 +1156,12 @@ class MacRuntimeBridge implements RuntimeBridge {
     }
     if (!current()) return;
     _log('[dsh-go] token seen but port $port never accepted connections', 'stderr');
-    await _fail(kind: FailureKind.startupFailed, exitCode: 0, summary: 'engine did not listen');
+    await _fail(
+      kind: FailureKind.startupFailed,
+      exitCode: 0,
+      summary: 'engine did not listen',
+      code: DiagnosticCode.engineStartTimeout,
+    );
   }
 
   Future<void> _onExit(int code, Process process) async {
@@ -1051,7 +1193,21 @@ class MacRuntimeBridge implements RuntimeBridge {
     }
   }
 
-  Future<void> _fail({required FailureKind kind, required int exitCode, String? summary, int? upSeconds}) async {
+  Future<void> _fail({
+    required FailureKind kind,
+    required int exitCode,
+    String? summary,
+    int? upSeconds,
+    DiagnosticCode? code,
+  }) async {
+    final diagnostic = code ?? switch (kind) {
+      FailureKind.startupFailed || FailureKind.launchFailed => DiagnosticCode.engineStartFailed,
+      FailureKind.crashedEarly => DiagnosticCode.engineExitedEarly,
+      FailureKind.crashedLate => DiagnosticCode.engineExitedLate,
+      FailureKind.noSpace => DiagnosticCode.storageWriteFailed,
+      FailureKind.killed => null,
+    };
+    if (diagnostic != null) InsightsDiagnosticBus.report(diagnostic);
     final safeMode = _safeState != SafeModeState.off;
     final failure = RuntimeFailure(
       kind: kind,
@@ -1995,6 +2151,17 @@ List<String> expandMacLaunchArgs(
   return args;
 }
 
+/// A manifest built for another CPU architecture cannot run here: the bundled
+/// Node binary and native modules are single-architecture. Null when the
+/// manifest does not name its abi or the process architecture is unknown.
+String? manifestArchMismatch(Map<String, Object?> manifest) {
+  final abi = manifest['abi'];
+  final process = macProcessAbi();
+  if (abi is! String || abi.isEmpty || process == null) return null;
+  if (abi == process) return null;
+  return '运行环境（$abi）与当前进程（$process）架构不一致，请安装对应架构的 DSH Go Mac 安装包。';
+}
+
 /// DSH's own Computer Use helper (`DSH Computer Use.app`), when this Mac can
 /// run it and the person turned Mac control on. The helper ships inside the
 /// bundled runtime's `@deepseek-ai/dsh-cua-macos` package.
@@ -2011,7 +2178,9 @@ Future<String?> cuaHelperPath(Directory runtimeDir) async {
   } catch (_) {
     return null;
   }
-  final bin = Directory('${runtimeDir.path}/dsh/node_modules/@deepseek-ai/dsh-cua-macos/native/bin/darwin-arm64');
+  final abi = macProcessAbi();
+  if (abi == null) return null;
+  final bin = Directory('${runtimeDir.path}/dsh/node_modules/@deepseek-ai/dsh-cua-macos/native/bin/darwin-$abi');
   final current = File('${bin.path}/current.json');
   if (!await current.exists()) return null;
   try {
@@ -2087,3 +2256,23 @@ const String macSafeOverlay = '''
 - id: tool-plugin-manager
   disabled: true
 ''';
+
+/// A failed runtime install whose message is meant for the UI as-is (and for
+/// the localized humanizer in engine_status.dart).
+class _RuntimeInstallError implements Exception {
+  const _RuntimeInstallError(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+class _DownloadHttpError implements Exception {
+  const _DownloadHttpError(this.statusCode);
+
+  final int statusCode;
+
+  @override
+  String toString() => 'HTTP $statusCode';
+}

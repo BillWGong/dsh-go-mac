@@ -1,0 +1,107 @@
+name: intel-check
+
+# Non-interactive verification on a real Intel (x86_64) GitHub-hosted runner:
+# host architecture facts, the x64 runtime built and verified natively (Node
+# and every native module), and the architecture/version unit tests.
+# Separate from the release build workflow. workflow_dispatch needs the file on
+# the default branch, so release-branch runs are triggered by changes to the
+# files this check covers.
+on:
+  workflow_dispatch:
+  push:
+    branches: [release-candidate/v2.4.1]
+    paths:
+      - '.github/workflows/intel-check.yml'
+      - 'runtime/verify-runtime-native.*'
+      - 'runtime/build-runtime-macos.sh'
+
+permissions:
+  contents: read
+
+jobs:
+  intel-native:
+    name: Intel native checks (x86_64)
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: host architecture facts
+        run: |
+          set -euo pipefail
+          uname -a
+          test "$(uname -m)" = "x86_64"
+          sw_vers
+          sysctl -n hw.machine
+          sysctl -n machdep.cpu.brand_string
+          if sysctl -n sysctl.proc_translated >/dev/null 2>&1; then
+            echo "proc_translated=$(sysctl -n sysctl.proc_translated)"; test "$(sysctl -n sysctl.proc_translated)" = "0"
+          else
+            echo "proc_translated absent (native Intel hardware)"
+          fi
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.47.7
+          channel: stable
+          cache: true
+
+      - name: install test fonts (Noto Sans CJK)
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/noto-cjk"
+          mkdir -p "$dir"
+          # Same pinned faces as build-macos.yml and test/support/test_fonts.dart.
+          base="https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Sans/OTC"
+          for weight in Light Regular Bold; do
+            curl -fsSL --retry 3 -o "$dir/NotoSansCJK-$weight.ttc" "$base/NotoSansCJK-$weight.ttc"
+          done
+          echo "DSH_TEST_FONT_DIR=$dir" >> "$GITHUB_ENV"
+
+      - name: Cache runtime archive (x64)
+        uses: actions/cache@v4
+        with:
+          path: |
+            app/assets/runtime-macos/runtime-x64.tar.xz
+            app/assets/runtime-macos/manifest.json
+          key: runtime-macos-r9-x64-xz-${{ hashFiles('runtime/build-runtime-macos.sh', 'runtime/locks/**', 'runtime/patches/**', 'runtime/bridge/**') }}
+          restore-keys: |
+            runtime-macos-r9-x64-xz-
+          save-always: true
+
+      - name: build x64 runtime natively when the cache is cold
+        run: |
+          set -euo pipefail
+          manifest=app/assets/runtime-macos/manifest.json
+          archive=""
+          if [[ -f "$manifest" ]]; then
+            archive="$(python3 -c 'import json,os,sys;print(os.path.basename(json.load(open(sys.argv[1])).get("archive","")))' "$manifest" 2>/dev/null || true)"
+          fi
+          if [[ ! -f "$manifest" || -z "$archive" || ! -f "app/assets/runtime-macos/$archive" ]] \
+             || ! grep -q '"dshVersion": "0.3.0-rc.2"' "$manifest" \
+             || ! grep -q '"runtimeVersion": "macos-r9"' "$manifest" \
+             || ! grep -q '"abi": "x64"' "$manifest"; then
+            ARCH=x64 bash runtime/build-runtime-macos.sh
+          fi
+          grep -q '"abi": "x64"' "$manifest"
+
+      - name: verify native modules on Intel
+        run: |
+          set -euo pipefail
+          bash runtime/verify-runtime-native.sh --require x64 "app/assets/runtime-macos/runtime-x64.tar.xz"
+
+      - name: architecture and version tests
+        working-directory: app
+        run: |
+          flutter pub get
+          flutter test test/macos/mac_architecture_test.dart test/update/upgrade_matrix_test.dart test/update/version_test.dart test/update/app_info_version_test.dart
+
+      - name: record facts
+        if: always()
+        run: |
+          {
+            echo "### Intel native runner"
+            echo "- uname -m: $(uname -m)"
+            echo "- macOS: $(sw_vers -productVersion) ($(sw_vers -buildVersion))"
+            echo "- CPU: $(sysctl -n machdep.cpu.brand_string)"
+          } >> "$GITHUB_STEP_SUMMARY"

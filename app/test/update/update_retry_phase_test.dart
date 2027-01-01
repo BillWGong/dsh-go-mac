@@ -29,6 +29,7 @@ void main() {
         final bytes = Uint8List.fromList(List.generate(1024 * 1024, (i) => i % 251));
         final target = File('${dir.path}/$name');
         if (badCache) await target.writeAsBytes(Uint8List(bytes.length));
+        // Generous waits: the CI runner is slower than a local machine.
         final headersEntered = Completer<void>();
         final sendHeaders = Completer<void>();
         final sendRest = Completer<void>();
@@ -102,14 +103,14 @@ void main() {
           if (next.received >= 512 * 1024 && !bodyProgress.isCompleted) bodyProgress.complete();
         });
         pending = controller.startDownload();
-        await headersEntered.future.timeout(const Duration(seconds: 5));
+        await headersEntered.future.timeout(const Duration(seconds: 15));
         final duringHeaders = container.read(appUpdateProvider).task;
         expect(await target.exists(), isFalse, reason: 'bad cached file was really hashed and removed');
         if (stop == 'headers') controller.cancelDownload();
         sendHeaders.complete();
         UpdateTaskPhase? duringBody;
         if (stop != 'headers') {
-          await bodyProgress.future.timeout(const Duration(seconds: 5));
+          await bodyProgress.future.timeout(const Duration(seconds: 15));
           duringBody = container.read(appUpdateProvider).task;
           if (stop == 'body') controller.cancelDownload();
         }
@@ -119,7 +120,7 @@ void main() {
           expect(await target.exists(), isFalse);
         }
         sendRest.complete();
-        await serverFinished.future.timeout(const Duration(seconds: 5));
+        await serverFinished.future.timeout(const Duration(seconds: 15));
         await pending;
         if (stop != 'complete') {
           pending = controller.startDownload();

@@ -10,12 +10,12 @@
 - 不做 Star 激励、不恢复错误的上游更新入口、不做未授权数据传输；不伪造账号权限、实时连接、任务结果或设备资格。
 
 ## 2. 上游同步与架构约束
-- 当前基线：上游 **v2.3.3**（v2.1.1 基线为 1.9.2）。共享 Dart/packages/runtime/agent-host 已同步；macOS 仍走自有 Swift 平台层与内置 DSH `0.3.0-rc.1`（`macos-r8`）。
+- 当前基线：上游 **v2.3.3**（v2.1.1 基线为 1.9.2）。共享 Dart/packages/runtime/agent-host 已同步；macOS 仍走自有 Swift 平台层与内置 DSH `0.3.0-rc.2`（`macos-r9`）。
 - `isDesktop` 仅代表 Windows/Linux；macOS 用 `isMacDesktop`/`macDesktopUi`（`lib/macos/macos_support.dart`）。不要把上游桌面壳强行启用到 macOS，除非运行时协议与测试真实配套。
 - 不用上游整个目录覆盖 Mac 项目；采用三方 diff（base/ours/theirs）逐文件合并并保留 Mac 专属补丁。
 - 真实协议不支持的能力必须诚实降级：不添加空按钮/占位入口/模拟成功。运行时 error 不等于应用崩溃。
 - 语言只支持简体中文 + English：`AppLocale._match` 仅 zh/en，其余系统语言回落 en；`AppLocale.resolve` 保持该规则；测试环境 `macTextActive == false`。
-- 运行时如需升级（如 rc.2+）：必须同步 `runtime/build-runtime-macos.sh`、`runtime/locks/**`、cache key、`app/assets/runtime-macos/manifest.json`、`.github/workflows/build-macos.yml` 的版本断言（如 `macos-r8`/`0.3.0-rc.1`）与 `AppInfo.bundledEngineVersion`；禁止删检查或伪造版本通过。
+- 运行时如需升级（如 rc.2+）：必须同步 `runtime/build-runtime-macos.sh`、`runtime/locks/**`、cache key、`app/assets/runtime-macos/manifest.json`、`.github/workflows/build-macos.yml` 的版本断言（如 `macos-r9`/`0.3.0-rc.2`）与 `AppInfo.bundledEngineVersion`；禁止删检查或伪造版本通过。
 
 ## 3. macOS 独占能力保护（不可回归）
 - Swift 平台层：`app/macos/Runner/MacHost.swift`（窗口/菜单/深链/动作路由）、MacNotify、MacFiles、MacVoice、MacPetOverlay、MacSkydive；新 Swift 文件必须登记到 `app/macos/Runner.xcodeproj/project.pbxproj`。

@@ -82,6 +82,7 @@ class DocsHygieneTest(_TempRepoMixin, unittest.TestCase):
             "# Inside code fence: [fake](nope.md) `runtime/nope.dart`\n"
             "```\n"
             "- Ignored: `app/build/out`, `app/android/key.properties`, `docs/_wip/`, "
+            "`app/assets/runtime-macos/manifest.json`, "
             "`app/assets/skills/*`, `packages/<pkg>`, `[code](not-a-link.md)`\n"
             "- External: [site](https://example.com/x.md) and [anchor](#section)\n"
         ))

@@ -18,6 +18,8 @@ so a timezone or DST change can't make it go backwards.
     python3 tooling/build_number.py --check 10251234             # exit 1 if not a valid versionCode
 """
 
+from __future__ import annotations
+
 import argparse
 import datetime
 import sys

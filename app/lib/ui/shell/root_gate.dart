@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../l10n/l10n.dart';
 import '../../macos/window_chrome.dart';
 import '../../launch/launch_state.dart';
+import '../../launch/startup_marks.dart';
 import '../../launch/startup_trace.dart';
 import '../../runtime/local_footprint.dart';
 import '../../desktop/platform.dart';
@@ -357,6 +358,7 @@ class _RootGateState extends ConsumerState<RootGate> {
   void _maybeAutoStart() {
     if (_autoStartDone) return;
     _autoStartDone = true;
+    StartupMarks.mark('gate: auto-start');
     final settings = ref.read(settingsProvider);
     if (!settings.autoStartLocal) return;
     final status = ref.read(localRuntimeProvider).status;
@@ -528,6 +530,7 @@ class _RootGateState extends ConsumerState<RootGate> {
       _launchReady = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         StartupTrace.mark('first page');
+        StartupMarks.mark('gate: first page');
         final launch = LaunchController.active.value;
         if (launch == null) return StartupTrace.finished();
         launch.ready();

@@ -68,6 +68,47 @@ void main() {
     });
   });
 
+  // The release-candidate chain: each RC precedes the next and the final
+  // release, and a stable release is never offered a candidate.
+  group('release candidates', () {
+    test('2.4.1-rc.2 < 2.4.1-rc.3 < 2.4.1 < 2.4.2', () {
+      final ordered = ['2.4.1-rc.2', '2.4.1-rc.3', '2.4.1', '2.4.2'].map(v).toList();
+      for (var i = 0; i + 1 < ordered.length; i++) {
+        expect(ordered[i + 1].isNewerThan(ordered[i]), isTrue, reason: '${ordered[i + 1]} > ${ordered[i]}');
+        expect(ordered[i].isNewerThan(ordered[i + 1]), isFalse);
+      }
+    });
+
+    test('a release candidate upgrades to the final release, never the reverse', () {
+      final rc3 = v('2.4.1-rc.3');
+      final stable = v('2.4.1');
+      expect(stable.isNewerThan(rc3), isTrue);
+      expect(rc3.isNewerThan(stable), isFalse);
+      // Same name, newer build: still a candidate.
+      expect(v('2.4.1-rc.3+9').isNewerThan(v('2.4.1-rc.3+8')), isTrue);
+    });
+
+    test('legacy four-part bundle versions read as pre-releases', () {
+      // Flutter flattened `2.4.1-rc.2` into `2.4.1.2` in CFBundleShortVersionString.
+      final legacy = v('2.4.1.2');
+      expect(legacy.major, 2);
+      expect(legacy.minor, 4);
+      expect(legacy.patch, 1);
+      expect(legacy.preRelease, ['2']);
+      expect(legacy.isPreRelease, isTrue);
+      final ordered = ['2.4.0', '2.4.1.2', '2.4.1-rc.2', '2.4.1-rc.3', '2.4.1', '2.4.2'].map(v).toList();
+      for (var i = 0; i + 1 < ordered.length; i++) {
+        expect(ordered[i + 1].isNewerThan(ordered[i]), isTrue, reason: '${ordered[i + 1]} > ${ordered[i]}');
+      }
+      // Legacy rc.2 still upgrades to rc.3 and to the final release.
+      expect(v('2.4.1-rc.3').isNewerThan(legacy), isTrue);
+      expect(v('2.4.1').isNewerThan(legacy), isTrue);
+      // Four numeric segments plus a pre-release is not a version we ever wrote.
+      expect(AppVersion.tryParse('2.4.1.2-rc.1'), isNull);
+      expect(v('2.4.1.2+7').build, 7);
+    });
+  });
+
   // tooling/build-apk.sh stamps every build, dev or release, with the build
   // minute: (year - 2026) * 10^8 + MMDDhhmm. A dev build installed on the phone
   // is `X.Y.Z+<minute>` like any release.

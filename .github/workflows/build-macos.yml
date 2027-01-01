@@ -1,20 +1,79 @@
 name: build-macos
 
-# Builds the macOS DMG once for a commit. The accepted artifact is later
-# published as-is by release-macos.yml (which never rebuilds).
+# Builds one macOS DMG per architecture for a commit. The accepted artifact is
+# later published as-is by release-macos.yml (which never rebuilds).
+#
+# Runner note: jobs must use the `macos-15` label. Earlier runs on
+# `test/v2.4.1-rc.1` asked for `macos-26` and were cancelled after 15 minutes
+# without a runner ever being allocated (runs 52724442395 and 52727942742).
 on:
   workflow_dispatch:
   push:
-    branches: [release-candidate/v2.4.0]
+    branches: [release-candidate/v2.4.1]
 
 permissions:
   contents: read
 
 jobs:
-  build:
+  tests:
+    name: tests (macOS + insights)
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
 
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.47.7
+          channel: stable
+          cache: true
+
+      - name: install test fonts (Noto Sans CJK)
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/noto-cjk"
+          mkdir -p "$dir"
+          # Pinned to notofonts/noto-cjk@f8d1575; the same faces the local
+          # test environment uses (test/support/test_fonts.dart).
+          base="https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Sans/OTC"
+          for weight in Light Regular Bold; do
+            curl -fsSL --retry 3 -o "$dir/NotoSansCJK-$weight.ttc" "$base/NotoSansCJK-$weight.ttc"
+          done
+          ls -l "$dir"
+          echo "DSH_TEST_FONT_DIR=$dir" >> "$GITHUB_ENV"
+
+      - name: focused macOS tests
+        working-directory: app
+        run: |
+          flutter pub get
+          # Golden tests are excluded: their text rasterization differs on the
+          # runner image (pre-existing on main), see KNOWN_ISSUES.md.
+          files=$(ls test/macos/*_test.dart test/insights/*_test.dart test/update/*_test.dart | grep -v golden)
+          flutter test $files
+
+      - name: tooling tests
+        run: |
+          python3 --version
+          python3 -m unittest discover -s tooling -p 'test_*.py'
+
+      - name: insights server tests
+        working-directory: services/insights
+        run: |
+          npm ci --no-audit --no-fund
+          npm run typecheck
+          npm test
+
+  build:
+    name: build ${{ matrix.arch }}
+    needs: tests
+    runs-on: macos-15
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, x64]
+    env:
+      ARCH: ${{ matrix.arch }}
     steps:
       - uses: actions/checkout@v4
 
@@ -37,46 +96,105 @@ jobs:
           path: |
             ~/Library/Caches/org.swift.swiftpm
             app/build/macos/SourcePackages
-          key: spm-${{ runner.os }}-${{ hashFiles('app/pubspec.lock') }}
+          key: spm-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('app/pubspec.lock') }}
           restore-keys: |
-            spm-${{ runner.os }}-
+            spm-${{ runner.os }}-${{ matrix.arch }}-
 
-      - name: Cache runtime archive
+      - name: Cache runtime archive (${{ matrix.arch }})
         uses: actions/cache@v4
         with:
           path: |
-            app/assets/runtime-macos/runtime-arm64.tar.xz
+            app/assets/runtime-macos/runtime-${{ matrix.arch }}.tar.xz
             app/assets/runtime-macos/manifest.json
-          key: runtime-macos-r9-xz-${{ hashFiles('runtime/build-runtime-macos.sh', 'runtime/locks/**', 'runtime/patches/**', 'runtime/bridge/**') }}
+          key: runtime-macos-r9-${{ matrix.arch }}-xz-${{ hashFiles('runtime/build-runtime-macos.sh', 'runtime/locks/**', 'runtime/patches/**', 'runtime/bridge/**') }}
           restore-keys: |
-            runtime-macos-r9-xz-
+            runtime-macos-r9-${{ matrix.arch }}-xz-
 
       - name: build dmg
         run: |
-          echo "DEVELOPER_DIR=$DEVELOPER_DIR"
+          set -euo pipefail
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR arch=$ARCH"
           xcrun --sdk macosx --show-sdk-path
-          # A restored archive from the previous engine must not be packaged.
+          # A restored archive from another engine or architecture must not be packaged.
           manifest=app/assets/runtime-macos/manifest.json
           archive=""
           if [[ -f "$manifest" ]]; then
             archive="$(python3 -c 'import json,os,sys;print(os.path.basename(json.load(open(sys.argv[1])).get("archive","")))' "$manifest" 2>/dev/null || true)"
           fi
-          if [[ ! -f "$manifest" || -z "$archive" || ! -f "app/assets/runtime-macos/$archive" ]] || ! grep -q '"dshVersion": "0.3.0-rc.2"' "$manifest" || ! grep -q '"runtimeVersion": "macos-r9"' "$manifest"; then
+          if [[ ! -f "$manifest" || -z "$archive" || ! -f "app/assets/runtime-macos/$archive" ]] \
+             || ! grep -q '"dshVersion": "0.3.0-rc.2"' "$manifest" \
+             || ! grep -q '"runtimeVersion": "macos-r9"' "$manifest" \
+             || ! grep -q "\"abi\": \"$ARCH\"" "$manifest"; then
             bash runtime/build-runtime-macos.sh
           fi
           grep -q '"dshVersion": "0.3.0-rc.2"' "$manifest"
           grep -q '"runtimeVersion": "macos-r9"' "$manifest"
-          bash tooling/build-macos.sh --dmg
-        env:
-          DEVELOPER_DIR: ${{ env.DEVELOPER_DIR }}
+          grep -q "\"abi\": \"$ARCH\"" "$manifest"
+          bash tooling/build-macos.sh --arch "$ARCH" --dmg
+
+      - name: verify runtime native modules
+        run: |
+          set -euo pipefail
+          # Extracts the archive just built and loads/runs every native addon
+          # with the runtime's own Node (x64 runs under Rosetta when available).
+          bash runtime/verify-runtime-native.sh "$ARCH" "app/assets/runtime-macos/runtime-$ARCH.tar.xz"
+
+      - name: verify dmg and bundle architecture
+        working-directory: app/build/macos
+        run: |
+          set -euo pipefail
+          version="$(grep -m1 '^version:' ../../pubspec.yaml | awk '{print $2}' | cut -d+ -f1)"
+          dmg="dsh-go-mac-$version-macos-$ARCH.dmg"
+          [[ -f "$dmg" ]] || { echo "::error::missing $dmg"; ls -lh; exit 1; }
+          hdiutil verify "$dmg"
+          # Mount at an explicit path: the volume name "DSH Go Mac" has a space,
+          # so parsing the mount point out of `hdiutil attach` output breaks.
+          mountpoint="$(mktemp -d /tmp/dsh-dmg-XXXXXX)"
+          hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$mountpoint" >/dev/null
+          trap 'hdiutil detach "$mountpoint" -quiet || true; rmdir "$mountpoint" 2>/dev/null || true' EXIT
+          app="$mountpoint/DSH Go Mac.app"
+          [[ -d "$app" ]] || { echo "::error::app bundle missing in DMG"; exit 1; }
+          bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")"
+          bundle_version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")"
+          bundle_build="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Contents/Info.plist")"
+          bundle_user="$(/usr/libexec/PlistBuddy -c 'Print :DSHUserVersion' "$app/Contents/Info.plist")"
+          full="$(grep -m1 '^version:' ../../pubspec.yaml | awk '{print $2}')"
+          want_user="${full%%+*}"
+          want_short="${want_user%%-*}"
+          want_build="${full##*+}"
+          echo "bundle=$bundle_id version=$bundle_version ($bundle_user build $bundle_build) arch=$ARCH"
+          [[ "$bundle_id" == "io.github.billwgong.dshgomac" ]]
+          # 2.4.1-rc.3+8 -> short 2.4.1 (numeric only), build 8, user 2.4.1-rc.3
+          [[ "$bundle_user" == "$want_user" ]]
+          [[ "$bundle_version" == "$want_short" ]]
+          [[ "$bundle_build" == "$want_build" ]]
+          expect="${ARCH/x64/x86_64}"
+          bad=0
+          while IFS= read -r -d '' bin; do
+            if file -b "$bin" | grep -q 'Mach-O'; then
+              archs="$(lipo -archs "$bin" 2>/dev/null || true)"
+              if [[ "$archs" != "$expect" ]]; then
+                echo "::error::$bin has architecture [$archs], expected $expect"
+                bad=1
+              fi
+            fi
+          done < <(find "$app" -type f -print0)
+          [[ "$bad" == 0 ]] || { echo "::error::architecture verification failed"; exit 1; }
+          lipo -archs "$app/Contents/MacOS/dsh_go"
+          codesign --verify --deep --strict "$app"
+          runtime_manifest="$app/Contents/Frameworks/App.framework/Resources/flutter_assets/assets/runtime-macos/manifest.json"
+          grep -q "\"abi\": \"$ARCH\"" "$runtime_manifest"
+          echo "verified $dmg"
 
       - name: checksums and build metadata
         working-directory: app/build/macos
         run: |
+          set -euo pipefail
           shasum -a 256 ./*.dmg | tee SHA256SUMS
           ls -lh ./*.dmg
-          python3 - <<'PY'
-          import glob, hashlib, json, os, re
+          python3 - "$ARCH" <<'PY'
+          import glob, hashlib, json, os, re, sys
+          arch = sys.argv[1]
           dmg = glob.glob('*.dmg')
           assert len(dmg) == 1, dmg
           version = re.search(r'^version:\s*([^\s+]+)', open('../../pubspec.yaml', encoding='utf-8').read(), re.M).group(1)
@@ -87,6 +205,7 @@ jobs:
               'ref': os.environ['GITHUB_REF'],
               'runId': os.environ['GITHUB_RUN_ID'],
               'version': version,
+              'arch': arch,
               'asset': dmg[0],
               'size': os.path.getsize(dmg[0]),
               'sha256': digest,
@@ -106,7 +225,7 @@ jobs:
               'notes': notes,
               'page': f'https://github.com/BillWGong/dsh-go-mac/releases/tag/{tag}',
               'assets': {
-                  'macos-arm64': {
+                  f'macos-{arch}': {
                       'name': dmg[0],
                       'url': f'https://github.com/BillWGong/dsh-go-mac/releases/download/{tag}/{dmg[0]}',
                       'size': os.path.getsize(dmg[0]),
@@ -116,12 +235,12 @@ jobs:
           }
           with open('update.json', 'w', encoding='utf-8') as f:
               json.dump(manifest, f, ensure_ascii=False, indent=2, sort_keys=True)
-          print('update.json', manifest['version'], manifest['assets']['macos-arm64']['sha256'])
+          print('update.json', manifest['version'], manifest['assets'][f'macos-{arch}']['sha256'])
           PY
 
       - uses: actions/upload-artifact@v4
         with:
-          name: dsh-go-mac-dmg
+          name: dsh-go-mac-dmg-${{ matrix.arch }}
           path: |
             app/build/macos/*.dmg
             app/build/macos/SHA256SUMS
