@@ -198,4 +198,67 @@ void main() {
     expect(failed.error, 'engine error');
     expect(failed.verified, isFalse);
   });
+
+  test('every active state restored from disk becomes disconnected', () {
+    for (final status in [MacTaskStatus.running, MacTaskStatus.waitingApproval, MacTaskStatus.waitingInput]) {
+      final record = MacTaskRecord.fromJson({
+        'id': 'x',
+        'kind': 'quickTask',
+        'title': 't',
+        'prompt': 'p',
+        'startedAt': DateTime.now().millisecondsSinceEpoch,
+        'status': status.name,
+      });
+      expect(record!.status, MacTaskStatus.disconnected);
+    }
+  });
+
+  test('a terminal outcome settles once even when two events race', () async {
+    final storeDir = '${temp.path}/store4';
+    final c = containerWithStore(storeDir);
+    final registry = c.read(macTaskRegistryProvider.notifier);
+    await registry.begin(
+      title: 't',
+      prompt: 't',
+      kind: MacTaskKind.quickTask,
+      sessionId: 'r1',
+      projectDir: project.path,
+      conditions: const [DeliveryCondition.file('out.md')],
+    );
+    File('${project.path}/out.md').writeAsStringSync('done');
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    registry.noteTurnEnded('r1', MacTaskOutcome.completed);
+    registry.noteTurnEnded('r1', MacTaskOutcome.failed, error: 'late duplicate');
+    await Future<void>.delayed(const Duration(milliseconds: 700));
+    final done = c.read(macTaskRegistryProvider).single;
+    expect(done.status, MacTaskStatus.readyForReview);
+    expect(done.error, isNull);
+  });
+
+  test('only a task begun here follows live activity or settles after a disconnect', () async {
+    final storeDir = '${temp.path}/store5';
+    final c = containerWithStore(storeDir);
+    final registry = c.read(macTaskRegistryProvider.notifier);
+    await registry.begin(title: 't', prompt: 't', kind: MacTaskKind.quickTask, sessionId: 'a1', projectDir: project.path);
+    registry.markActivity('a1', MacTaskStatus.waitingApproval);
+    expect(c.read(macTaskRegistryProvider).single.status, MacTaskStatus.waitingApproval);
+    registry.markActivity('a1', MacTaskStatus.running);
+    expect(c.read(macTaskRegistryProvider).single.status, MacTaskStatus.running);
+    registry.markDisconnected('a1');
+    expect(c.read(macTaskRegistryProvider).single.status, MacTaskStatus.disconnected);
+    registry.noteTurnEnded('a1', MacTaskOutcome.cancelled);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(c.read(macTaskRegistryProvider).single.status, MacTaskStatus.cancelled);
+
+    // A restored task from the previous process ignores live activity.
+    await registry.begin(title: 'u', prompt: 'u', kind: MacTaskKind.quickTask, sessionId: 'a2', projectDir: project.path);
+    final c2 = containerWithStore(storeDir);
+    final restored = c2.read(macTaskRegistryProvider.notifier);
+    await restored.ready;
+    expect(c2.read(macTaskRegistryProvider).firstWhere((r) => r.sessionId == 'a2').status, MacTaskStatus.disconnected);
+    restored.markActivity('a2', MacTaskStatus.waitingApproval);
+    restored.noteTurnEnded('a2', MacTaskOutcome.completed);
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(c2.read(macTaskRegistryProvider).firstWhere((r) => r.sessionId == 'a2').status, MacTaskStatus.disconnected);
+  });
 }

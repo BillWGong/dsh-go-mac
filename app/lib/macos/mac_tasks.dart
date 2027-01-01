@@ -223,9 +223,13 @@ class MacTaskRecord {
       (s) => s.name == raw['status'],
       orElse: () => MacTaskStatus.completed,
     );
-    // A task that was still running when the app went away did not finish:
+    // A task that was still active when the app went away did not finish:
     // its real outcome is unknown, so it is shown as interrupted, never done.
-    if (status == MacTaskStatus.running) status = MacTaskStatus.disconnected;
+    if (status == MacTaskStatus.running ||
+        status == MacTaskStatus.waitingApproval ||
+        status == MacTaskStatus.waitingInput) {
+      status = MacTaskStatus.disconnected;
+    }
     return MacTaskRecord(
       id: id,
       kind: raw['kind'] == 'chat' ? MacTaskKind.chat : MacTaskKind.quickTask,
@@ -478,6 +482,11 @@ final macTaskStoreProvider = Provider<MacTaskStore>((ref) => MacTaskStore());
 
 class MacTaskRegistry extends Notifier<List<MacTaskRecord>> {
   final Map<String, Map<String, _FileStamp>> _baselines = {};
+  // Tasks begun by this process. Restored records never settle from a new
+  // turn, while a task interrupted by a disconnect here can still finish.
+  final Set<String> _live = {};
+  // A terminal outcome is settled once even when two events race.
+  final Set<String> _settling = {};
   int _seq = 0;
   late Future<void> _ready;
   Future<void> get ready => _ready;
@@ -521,6 +530,7 @@ class MacTaskRegistry extends Notifier<List<MacTaskRecord>> {
   }) async {
     await _ready;
     final id = '${DateTime.now().microsecondsSinceEpoch}-${_seq++}';
+    _live.add(id);
     if (!remote && projectDir != null) {
       final dir = Directory(projectDir);
       if (dir.existsSync()) _baselines[id] = snapshotDir(dir);
@@ -547,59 +557,101 @@ class MacTaskRegistry extends Notifier<List<MacTaskRecord>> {
   void noteTurnEnded(String? sessionId, MacTaskOutcome outcome, {String? error}) {
     if (sessionId == null) return;
     // Restored, disconnected tasks belong to a previous process. A new
-    // chat in the same session must not re-run their delivery checks.
+    // chat in the same session must not re-run their delivery checks; only a
+    // task this process began may settle after a disconnect.
     final match = state.lastWhereOrNull(
-      (r) => r.sessionId == sessionId && r.isActive && r.status != MacTaskStatus.disconnected,
+      (r) => r.sessionId == sessionId && r.isActive && (r.status != MacTaskStatus.disconnected || _live.contains(r.id)),
     );
     if (match == null) return;
     unawaited(_finish(match.id, outcome, error: error));
   }
 
-  Future<void> _finish(String id, MacTaskOutcome outcome, {String? error}) async {
-    final index = state.indexWhere((r) => r.id == id);
-    if (index < 0) return;
-    final record = state[index];
-    final endedAt = DateTime.now();
-    if (outcome != MacTaskOutcome.completed) {
-      _baselines.remove(id);
-      state = [
-        ...state.take(index),
-        record.copyWith(
-          status: outcome == MacTaskOutcome.cancelled ? MacTaskStatus.cancelled : MacTaskStatus.failed,
-          endedAt: endedAt,
-          verified: false,
-          error: error,
-        ),
-        ...state.skip(index + 1),
-      ];
-      await _persist();
+  /// The live stream for [sessionId] dropped: a task begun here is
+  /// interrupted, not finished. Its baseline is kept so a reconnect can still
+  /// verify it once the turn really ends.
+  void markDisconnected(String? sessionId) {
+    if (sessionId == null) return;
+    _setActivity(sessionId, MacTaskStatus.disconnected);
+  }
+
+  /// What the live chat shows for a running task: running, waiting for an
+  /// approval or waiting for an answer. Only tasks begun in this process move.
+  void markActivity(String? sessionId, MacTaskStatus status) {
+    if (sessionId == null) return;
+    if (status != MacTaskStatus.running && status != MacTaskStatus.waitingApproval && status != MacTaskStatus.waitingInput) {
       return;
     }
-    final baseline = _baselines.remove(record.id) ?? const <String, _FileStamp>{};
-    final result = await verifyTaskDelivery(
-      projectDir: record.projectDir == null ? null : Directory(record.projectDir!),
-      before: baseline,
-      conditions: record.conditions,
-      startedAt: record.startedAt,
-      endedAt: endedAt,
-      remote: record.remote,
-    );
-    final verified = result.verified;
-    final updated = record.copyWith(
-      status: verified ? MacTaskStatus.readyForReview : MacTaskStatus.completed,
-      endedAt: endedAt,
-      verified: verified,
-      checks: result.checks,
-      deliverables: result.deliverables,
-      error: error,
-    );
-    // The record may have been removed while verification was running.
-    if (!ref.mounted) return;
-    final now = state.indexWhere((r) => r.id == id);
-    if (now < 0) return;
-    state = [...state.take(now), updated, ...state.skip(now + 1)];
-    if (verified && !record.remote) InsightsFeatureBus.report(InsightsFeature.deliverableVerified);
-    await _persist();
+    _setActivity(sessionId, status);
+  }
+
+  void _setActivity(String sessionId, MacTaskStatus status) {
+    final next = <MacTaskRecord>[];
+    var changed = false;
+    for (final record in state) {
+      if (record.sessionId == sessionId && record.isActive && _live.contains(record.id) && record.status != status) {
+        next.add(record.copyWith(status: status));
+        changed = true;
+      } else {
+        next.add(record);
+      }
+    }
+    if (!changed) return;
+    state = next;
+    unawaited(_persist());
+  }
+
+  Future<void> _finish(String id, MacTaskOutcome outcome, {String? error}) async {
+    if (!_settling.add(id)) return;
+    try {
+      final index = state.indexWhere((r) => r.id == id);
+      if (index < 0) return;
+      final record = state[index];
+      if (!record.isActive) return;
+      final endedAt = DateTime.now();
+      _live.remove(id);
+      if (outcome != MacTaskOutcome.completed) {
+        _baselines.remove(id);
+        state = [
+          ...state.take(index),
+          record.copyWith(
+            status: outcome == MacTaskOutcome.cancelled ? MacTaskStatus.cancelled : MacTaskStatus.failed,
+            endedAt: endedAt,
+            verified: false,
+            error: error,
+          ),
+          ...state.skip(index + 1),
+        ];
+        await _persist();
+        return;
+      }
+      final baseline = _baselines.remove(record.id) ?? const <String, _FileStamp>{};
+      final result = await verifyTaskDelivery(
+        projectDir: record.projectDir == null ? null : Directory(record.projectDir!),
+        before: baseline,
+        conditions: record.conditions,
+        startedAt: record.startedAt,
+        endedAt: endedAt,
+        remote: record.remote,
+      );
+      final verified = result.verified;
+      final updated = record.copyWith(
+        status: verified ? MacTaskStatus.readyForReview : MacTaskStatus.completed,
+        endedAt: endedAt,
+        verified: verified,
+        checks: result.checks,
+        deliverables: result.deliverables,
+        error: error,
+      );
+      // The record may have been removed while verification was running.
+      if (!ref.mounted) return;
+      final now = state.indexWhere((r) => r.id == id);
+      if (now < 0) return;
+      state = [...state.take(now), updated, ...state.skip(now + 1)];
+      if (verified && !record.remote) InsightsFeatureBus.report(InsightsFeature.deliverableVerified);
+      await _persist();
+    } finally {
+      _settling.remove(id);
+    }
   }
 
   Future<void> accept(String id) async {
@@ -615,12 +667,14 @@ class MacTaskRegistry extends Notifier<List<MacTaskRecord>> {
 
   Future<void> remove(String id) async {
     _baselines.remove(id);
+    _live.remove(id);
     state = state.where((r) => r.id != id).toList();
     await _persist();
   }
 
   Future<void> clearAll() async {
     _baselines.clear();
+    _live.clear();
     state = const [];
     final store = ref.read(macTaskStoreProvider);
     await (_writes = _writes.then((_) => store.clear()));
