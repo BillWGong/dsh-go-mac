@@ -46,6 +46,18 @@ jobs:
           channel: stable
           cache: true
 
+      - name: install test fonts (Noto Sans CJK)
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/noto-cjk"
+          mkdir -p "$dir"
+          # Same pinned faces as build-macos.yml and test/support/test_fonts.dart.
+          base="https://raw.githubusercontent.com/notofonts/noto-cjk/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Sans/OTC"
+          for weight in Light Regular Bold; do
+            curl -fsSL --retry 3 -o "$dir/NotoSansCJK-$weight.ttc" "$base/NotoSansCJK-$weight.ttc"
+          done
+          echo "DSH_TEST_FONT_DIR=$dir" >> "$GITHUB_ENV"
+
       - name: Cache runtime archive (x64)
         uses: actions/cache@v4
         with:
