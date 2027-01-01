@@ -966,6 +966,7 @@ class ChatController extends Notifier<ChatState> {
             pulse.observe(event, skew: _sameClock ? Duration.zero : _skew);
             _trackModel(event);
             _trackCommands(event);
+            _trackCua(event);
             _observeUsageTurn(event);
             _countTokens(event);
             final reconcile =
@@ -1150,6 +1151,26 @@ class ChatController extends Notifier<ChatState> {
         unawaited(_autoAllow(request));
       case HostRequestCancelledEvent(:final eventId) when _autoAnswered.contains(eventId):
         _autoAnswered = Set.unmodifiable({..._autoAnswered}..remove(eventId));
+      default:
+        break;
+    }
+  }
+
+  // Durable Computer Use tool calls: only that one ran, and whether its own
+  // result was an error. Arguments and results never leave the device.
+  final _cuaCalls = <String>{};
+
+  void _trackCua(DshEvent event) {
+    if (event is SessionLogEvent && event.seq <= _transcript.cursor) return;
+    switch (event) {
+      case ToolCallEvent(:final callId, :final name) when name == 'cua' || name.startsWith('cua_'):
+        if (_cuaCalls.length >= 64) _cuaCalls.clear();
+        _cuaCalls.add(callId);
+        if (ref.mounted) ref.read(insightsProvider.notifier).recordFeature(InsightsFeature.cuaExec);
+      case ToolResultEvent(:final callId) when _cuaCalls.remove(callId):
+        if (!event.isError && ref.mounted) {
+          ref.read(insightsProvider.notifier).recordFeature(InsightsFeature.cuaOk);
+        }
       default:
         break;
     }
