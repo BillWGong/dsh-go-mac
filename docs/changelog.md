@@ -2,6 +2,94 @@
 
 每个版本先中文、后英文。发版时把对应版本的正文（不含版本标题）作为 Release 正文，见 `docs/release.md`。
 
+## 2.4.1-rc.3 · 2027-01-01
+
+### 中文
+
+**DSH Go Mac v2.4.1-rc.3（测试版本，不是正式发布）**
+
+本版本是 2.4.1 的第三个测试候选，重点是运行时安装可靠性、启动性能、诊断与任务中心体验，并补齐可复现的 Insights 部署包与镜像同步工具。测试版本不会推送给正式用户。
+
+#### 运行时安装与下载
+
+- **修复失败安装破坏已有运行时**：下载失败、校验失败或解压失败发生在替换旧运行时之前时，不再删除现有可用运行时及其数据；只有本次安装已移走旧运行时后才回滚到备份。
+- **下载健壮性**：连接/空闲超时（15s / 30s）、瞬时错误（5xx/429/408、网络中断、响应不完整）自动重试一次，404 等确定性失败立即切换下一个来源；截断的响应不会落盘。
+- **磁盘空间预检**：安装前按归档 + 解压体积检查可用空间，不足时立即失败并给出本地化提示，不改动现有安装。
+- **Slim 安装说明**：下载阶段显示「正在下载运行环境」与下载体积/进度；下载失败、校验失败分别给出明确的重试提示，不再笼统显示「解压时出错」。
+- **诊断码**：新增 `diag_runtime_disk_space`，运行时安装失败按原因归类（下载、校验、解压、磁盘空间、架构不符）。
+
+#### 性能
+
+- 首帧前的 macOS 平台调用并行执行，并在 `runApp` 之前提前启动内置引擎，让 Node 启动与首帧、启动动画重叠。
+- 引擎启动环境启用 V8 编译缓存（`NODE_COMPILE_CACHE=<runtime>/tmp/node-compile-cache`）。
+- 就绪后置的手机连接与诊断发布移出启动关键路径。
+
+#### 任务中心与交付中心
+
+- 任务状态区分「重连中」（当前进程流断开，可随快照恢复）与「已中断」（应用退出时尚未结束，结果未知，不再被新回合结算）。
+- 任务卡片显示所属会话、工作区、最近活动时间、已执行时长，以及当前等待原因或错误摘要；点击卡片或按钮返回原会话。
+- 交付物实时显示本机状态：在磁盘（可显示）、已删除或移动、无法访问；缺失文件不再提供无效按钮。
+- 交付中心新增「打开原工作区」「返回原会话」，并对 Git 仓库内的改动文件提供只读的差异查看。
+
+#### 诊断与稳定性
+
+- 固定诊断码 25 个（含 `diag_runtime_disk_space`），首次即报、窗口内去重合并并限流；新增错误大类 `error_runtime_install`、`error_engine_process`、`error_bridge`、`error_model_request`、`error_dart`、`error_native`，系统主动退出单列为 `system_quit`。
+- 隐私版本更新为 `2027-01-01`，Insights 服务端与 Dashboard 同步支持新的诊断码与口径。
+
+#### 版本号与更新
+
+- `CFBundleShortVersionString` 改为纯数字 `2.4.1`，`CFBundleVersion` 为构建号 `8`，用户可见版本写入 `DSHUserVersion`（`2.4.1-rc.3`）；版本排序为 `2.4.1-rc.2 < 2.4.1-rc.3 < 2.4.1 < 2.4.2`，并兼容旧版四段式版本号（`2.4.1.2`）。
+- 新增镜像同步工具 `ops/mirror/sync.py`（校验 → 上传 → 本地/HTTP 复核 → 原子更新 `latest.json`，支持 dry-run、回滚与幂等重跑）及 nginx 兼容配置（严格白名单与固定目标重定向）。
+
+#### 构建、测试与交付
+
+- 构建脚本修复 bash 3.2 下变量后紧跟全角字符的解析问题；运行时构建脚本同样修正。
+- CI 固定测试字体版本、运行 tooling 测试与运行时原生模块验证（arm64 与 Rosetta x64）。
+- Insights 新增可复现部署包（`npm run package`，固定 `SOURCE_DATE_EPOCH` 时字节一致）与本地 SQLite 演练（`npm run rehearse`，29 项检查）。
+
+### English
+
+**DSH Go Mac v2.4.1-rc.3 (test candidate, not a public release)**
+
+The third test candidate for 2.4.1 focuses on runtime installation reliability, startup performance, diagnostics and the task center, and adds a reproducible Insights deployment package and mirror sync tool. Test candidates are not pushed to regular users.
+
+#### Runtime install and downloads
+
+- **Fixed failed installs destroying a working runtime**: a download, checksum or extraction failure before the old runtime is moved aside no longer deletes the existing runtime or its data; rollback only removes a tree this install created.
+- **Download robustness**: connect/idle timeouts (15s / 30s), one retry for transient errors (5xx/429/408, network drops, short bodies), immediate fallback on deterministic failures such as 404, and no partial file left behind.
+- **Disk-space precheck**: the install checks free space for the archive plus the unpacked runtime before writing anything, fails fast with a localized message and leaves an existing install untouched.
+- **Slim install copy**: the download phase says it is downloading the runtime and shows size/progress; download and checksum failures get their own retry guidance instead of a generic "couldn't extract".
+- **Diagnostics**: new `diag_runtime_disk_space`; install failures are classified by cause (download, checksum, extraction, disk space, architecture).
+
+#### Performance
+
+- macOS platform calls before the first frame run in parallel, and the bundled engine starts before `runApp` so Node boot overlaps the first frame and launch animation.
+- The engine launch environment enables the V8 compile cache (`NODE_COMPILE_CACHE=<runtime>/tmp/node-compile-cache`).
+- Phone attach and diagnostics publishing moved off the readiness path.
+
+#### Mission Control and Deliverables
+
+- Task states now distinguish "Reconnecting" (live stream dropped, recoverable from a snapshot) from "Interrupted" (the app quit before the task ended; outcome unknown, never settled by a new turn).
+- Task cards show session, workspace, last activity, elapsed time, and the current waiting reason or error summary; clicking the card or its button returns to the original conversation.
+- Deliverables show their real state on this Mac: on disk (revealable), moved or deleted, or not accessible; missing files no longer offer a dead button.
+- The Deliverables tab adds "Open workspace" and "Return to conversation", and a read-only diff for changed files in a Git work tree.
+
+#### Diagnostics and stability
+
+- 25 fixed diagnostic codes (including `diag_runtime_disk_space`), first occurrence reported immediately, repeats folded and rate-limited; new coarse categories `error_runtime_install`, `error_engine_process`, `error_bridge`, `error_model_request`, `error_dart`, `error_native`, and `system_quit` kept separate from abnormal exits.
+- Privacy version is now `2027-01-01`; the Insights server and dashboard understand the new codes and definitions.
+
+#### Version numbering and updates
+
+- `CFBundleShortVersionString` is numeric `2.4.1`, `CFBundleVersion` is build `8`, and the user-facing version lives in `DSHUserVersion` (`2.4.1-rc.3`); ordering is `2.4.1-rc.2 < 2.4.1-rc.3 < 2.4.1 < 2.4.2`, still parsing legacy four-part versions (`2.4.1.2`).
+- New mirror sync tool `ops/mirror/sync.py` (verify, upload, re-verify locally and over HTTP, atomically update `latest.json`; dry-run, rollback, idempotent) and an nginx compatibility config with a strict allowlist and fixed redirect target.
+
+#### Build, tests and delivery
+
+- Build scripts fixed for bash 3.2 where a variable is followed directly by a full-width character; same fix in the runtime build script.
+- CI pins test fonts, runs tooling tests and verifies native runtime modules on arm64 and Rosetta x64.
+- Insights ships a reproducible deployment package (`npm run package`, byte-identical with a fixed `SOURCE_DATE_EPOCH`) and a local SQLite rehearsal (`npm run rehearse`, 29 checks).
+
 ## 2.4.1-rc.2 · 2027-01-01
 
 ### 中文
