@@ -9,6 +9,7 @@ const paths = {
   models: 'M12 2 3 7v10l9 5 9-5V7z M3 7l9 5 9-5 M12 12v10',
   features: 'M4 20V9 M12 20V3 M20 20v-7',
   activation: 'M2 4h20l-8 10v6l-4 2v-8z',
+  metrics: 'M4 19V5 M4 19h16 M8 15l3-5 3 3 4-7',
   updates: 'M12 3v13 M6 10l6 6 6-6 M3 16v5h18v-5',
   retention: 'M3 11a9 9 0 1 1 2 7 M3 5v6h6 M12 7v6l4 2',
   stability: 'M2 12h5l3-9 4 18 3-9h5',
@@ -59,12 +60,14 @@ export function snapshot(d: Analytics) {
     models,
     features,
     activation,
+    metrics,
+    coverage,
     updateFunnel,
     retention,
     stability,
     ingestion,
   } = d;
-  const metrics = {
+  const summary = {
     generatedAt,
     utcDay,
     asOfDay,
@@ -77,6 +80,8 @@ export function snapshot(d: Analytics) {
     models,
     features,
     activation,
+    metrics,
+    coverage,
     updateFunnel,
     retention,
     stability,
@@ -91,11 +96,13 @@ export function snapshot(d: Analytics) {
       ' UTC。今天的数据尚未完整。统计单位为已授权的安装实例，不能推算总用户或下载量。',
     'trends 覆盖 ' +
       rangeDays +
-      ' 天，DAU/WAU/MAU 按 1/7/30 个 UTC 日去重。分布、功能、激活、稳定性近 30 天，更新漏斗近 90 天，接收序列近 14 天。时间戳 lastBatchAt 为 Unix 毫秒。',
+      ' 天，DAU/WAU/MAU 按 1/7/30 个 UTC 日去重。分布、功能、激活、指标、覆盖率、稳定性近 30 天，更新漏斗近 90 天，接收序列近 14 天。时间戳 lastBatchAt 为 Unix 毫秒。',
     'share、rate、conversion、adoption 为小数。null 表示暂无可计算结果。留存按精确日，排除 pending 后用 retained 合计 / eligible 合计。旧版可能漏报任务，未知错误次数不等于崩溃数。版本稳定性按安装日。',
+    'metrics 中每项含 value / numerator / denominator / sample / sufficient / note：sufficient=false 表示样本不足或该指标当前无法从已存数据计算（如 firstSuccessfulTaskLatencySeconds 无时间戳、remoteTaskSuccessRate 无失败事件），value=null 不等于 0。',
+    'coverage 为遥测覆盖率：byVersion 按客户端版本列出活跃安装数、有功能事件、有任务结果、有引擎上报、有原生架构事实的安装数及覆盖率；0 表示该版本有活跃安装但未上报，不等于未使用。',
     '更新各阶段分别去重，升级包含手动更新。conversion 为 upgraded / detected，分母为零时忽略。模型及功能可重叠。arch 是旧进程口径，不能直接推断硬件。',
     '汇总数据（JSON，weightedRetention 按已结算样本加权）',
-    JSON.stringify({ ...metrics, weightedRetention: retentionSummary(retention) }),
+    JSON.stringify({ ...summary, weightedRetention: retentionSummary(retention) }),
   ].join('\n');
 }
 

@@ -41,6 +41,25 @@ export interface CohortRow {
   d30: RetentionWindow;
 }
 
+export interface Metric {
+  value: number | null;
+  numerator: number | null;
+  denominator: number | null;
+  sample: number;
+  sufficient: boolean;
+  note: string;
+}
+
+export interface CoverageRow {
+  version: string;
+  installs: number;
+  withFeatureEvent: number;
+  withTaskOutcome: number;
+  withEngineReport: number;
+  withHardwareFacts: number;
+  telemetryCoverage: number | null;
+}
+
 export interface Analytics {
   ok: boolean;
   generatedAt: string;
@@ -86,6 +105,27 @@ export interface Analytics {
     taskSuccessRate: number | null;
     revisitAfterFirstSendRate: number | null;
     tasks: { done: number; failed: number; cancelled: number };
+  };
+  metrics: {
+    firstTaskCompletionRate: Metric;
+    taskSuccessRate: Metric;
+    firstSuccessfulTaskLatencySeconds: Metric;
+    repeatTaskInstalls7d: Metric;
+    engineStartupSuccessRate: Metric;
+    remoteConnectionSuccessRate: Metric;
+    remoteTaskSuccessRate: Metric;
+    updateAdoption: Metric;
+    updateReach: Metric;
+    telemetryCoverage: Metric;
+  };
+  coverage: {
+    activeInstalls: number;
+    withFeatureEvent: number;
+    withTaskOutcome: number;
+    withEngineReport: number;
+    withHardwareFacts: number;
+    telemetryCoverage: number | null;
+    byVersion: CoverageRow[];
   };
   updateFunnel: {
     targetVersion: string;

@@ -25,6 +25,7 @@ const SECTIONS = [
   ['models', '模型偏好'],
   ['features', '功能使用'],
   ['activation', '激活漏斗'],
+  ['metrics', '关键指标'],
   ['updates', '更新漏斗'],
   ['retention', '留存'],
   ['stability', '稳定性'],
@@ -32,6 +33,26 @@ const SECTIONS = [
 ] as const;
 
 const RANGES = [7, 30, 90] as const;
+
+const METRIC_ROWS: [keyof Analytics['metrics'], string][] = [
+  ['firstTaskCompletionRate', '首次任务完成率'],
+  ['taskSuccessRate', '任务成功率'],
+  ['firstSuccessfulTaskLatencySeconds', '首次成功任务耗时'],
+  ['repeatTaskInstalls7d', '7 日内多日完成任务安装数'],
+  ['engineStartupSuccessRate', '引擎启动成功率'],
+  ['remoteConnectionSuccessRate', '远程连接成功率'],
+  ['remoteTaskSuccessRate', '远程任务成功率'],
+  ['updateAdoption', '最新版本采用率'],
+  ['updateReach', '更新触达率'],
+  ['telemetryCoverage', '遥测覆盖率'],
+];
+
+function metricValue(key: keyof Analytics['metrics'], value: number | null): string {
+  if (value === null) return '—';
+  if (key === 'repeatTaskInstalls7d') return value.toLocaleString();
+  if (key === 'firstSuccessfulTaskLatencySeconds') return `${value.toFixed(1)} 秒`;
+  return pct(value);
+}
 
 function pct(value: number | null | undefined): string {
   if (value === null || value === undefined) return '—';
@@ -209,6 +230,8 @@ function Dashboard({ onSignedOut }: { onSignedOut: () => void }) {
     models,
     features,
     activation,
+    metrics,
+    coverage,
     updateFunnel,
     retention,
     stability,
@@ -553,6 +576,91 @@ function Dashboard({ onSignedOut }: { onSignedOut: () => void }) {
           )}
         </section>
 
+        <section id="metrics" className="section">
+          <div className="section-head">
+            <h2>关键指标</h2>
+            <span className="sub">每项附分子 / 分母 / 样本与充分性 · 样本不足或不可计算时显示 —</span>
+          </div>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>指标</th>
+                  <th>数值</th>
+                  <th>分子 / 分母</th>
+                  <th>样本</th>
+                  <th>状态</th>
+                  <th>口径与限制</th>
+                </tr>
+              </thead>
+              <tbody>
+                {METRIC_ROWS.map(([key, label]) => {
+                  const m = metrics[key];
+                  return (
+                    <tr key={key}>
+                      <td>{label}</td>
+                      <td>{metricValue(key, m.value)}</td>
+                      <td>
+                        {m.numerator === null || m.denominator === null
+                          ? '—'
+                          : `${m.numerator.toLocaleString()} / ${m.denominator.toLocaleString()}`}
+                      </td>
+                      <td>{m.sample.toLocaleString()}</td>
+                      <td>{m.value === null ? '不可计算' : m.sufficient ? '样本充足' : '样本不足'}</td>
+                      <td className="sub">{m.note}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <div className="section-head" style={{ marginTop: 20 }}>
+            <h3 className="sub" style={{ margin: 0 }}>
+              遥测覆盖率（按客户端版本）
+            </h3>
+            <span className="sub">
+              活跃安装 {coverage.activeInstalls} · 有功能事件 {coverage.withFeatureEvent} · 有任务结果{' '}
+              {coverage.withTaskOutcome} · 有引擎上报 {coverage.withEngineReport} · 有原生架构事实{' '}
+              {coverage.withHardwareFacts}
+            </span>
+          </div>
+          {coverage.byVersion.length === 0 ? (
+            <p className="empty">暂无覆盖率数据</p>
+          ) : (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>版本</th>
+                    <th>活跃安装</th>
+                    <th>有功能事件</th>
+                    <th>有任务结果</th>
+                    <th>有引擎上报</th>
+                    <th>有原生架构事实</th>
+                    <th>遥测覆盖率</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {coverage.byVersion.map((row) => (
+                    <tr key={row.version}>
+                      <td>{row.version}</td>
+                      <td>{row.installs.toLocaleString()}</td>
+                      <td>{row.withFeatureEvent.toLocaleString()}</td>
+                      <td>{row.withTaskOutcome.toLocaleString()}</td>
+                      <td>{row.withEngineReport.toLocaleString()}</td>
+                      <td>{row.withHardwareFacts.toLocaleString()}</td>
+                      <td>{pct(row.telemetryCoverage)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <p className="sub" style={{ marginTop: 10 }}>
+            覆盖率为 0 表示该版本有活跃安装但未上报对应事件，不代表未使用；旧版客户端缺少的字段按未知处理，不推算为真实零值。
+          </p>
+        </section>
+
         <section id="updates" className="section">
           <div className="section-head">
             <h2>更新漏斗</h2>
@@ -656,10 +764,13 @@ function Dashboard({ onSignedOut }: { onSignedOut: () => void }) {
                 items={stability.errorCategories.map((e) => ({
                   label: e.category,
                   value: e.uses,
-                  hint: `${e.installs} 台`,
+                  hint: `影响 ${e.installs} 台（去重）`,
                 }))}
                 empty="暂无错误类别上报"
               />
+              <p className="sub" style={{ marginTop: 8 }}>
+                次数为节流后的上报计数，台数为去重后的受影响安装数；未知错误不等于崩溃。
+              </p>
             </div>
             <div>
               <div className="sub" style={{ marginBottom: 8 }}>
