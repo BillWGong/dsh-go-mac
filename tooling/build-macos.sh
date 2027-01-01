@@ -144,7 +144,7 @@ if [[ "$mode" == release ]]; then
   else
     /usr/libexec/PlistBuddy -c "Add :DSHUserVersion string $bundle_name" "$plist"
   fi
-  echo "== 版本：$bundle_name（CFBundleShortVersionString=$bundle_short，CFBundleVersion=$bundle_number）"
+  echo "== 版本：${bundle_name}（CFBundleShortVersionString=${bundle_short}，CFBundleVersion=${bundle_number}）"
 
   # 每个 Mach-O 都必须是目标架构单架构。
   while IFS= read -r -d '' bin; do

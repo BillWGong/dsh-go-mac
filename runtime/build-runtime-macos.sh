@@ -110,7 +110,7 @@ if ((CROSS)); then
   grep -q "^#define NODE_MAJOR_VERSION $node_major$" "$ver_header" &&
     grep -q "^#define NODE_MINOR_VERSION $node_minor$" "$ver_header" &&
     grep -q "^#define NODE_PATCH_VERSION $node_patch$" "$ver_header" || {
-    echo "Node 版本不是 ${NODE_VERSION}（$ver_header）" >&2
+    echo "Node 版本不是 ${NODE_VERSION}（${ver_header}）" >&2
     exit 1
   }
 else
