@@ -162,7 +162,7 @@ void main() {
     expect(registry2, isNotNull);
   });
 
-  test('a task still running when the app went away loads as disconnected, not done', () async {
+  test('a task still running when the app went away loads as interrupted, not done', () async {
     final storeDir = '${temp.path}/store2';
     final c = containerWithStore(storeDir);
     await c.read(macTaskRegistryProvider.notifier).begin(
@@ -178,7 +178,7 @@ void main() {
     await reloaded.ready;
     reloaded.noteTurnEnded('s2', MacTaskOutcome.cancelled);
     final loaded = c2.read(macTaskRegistryProvider).single;
-    expect(loaded.status, MacTaskStatus.disconnected);
+    expect(loaded.status, MacTaskStatus.interrupted);
     expect(loaded.verified, isFalse);
   });
 
@@ -199,8 +199,13 @@ void main() {
     expect(failed.verified, isFalse);
   });
 
-  test('every active state restored from disk becomes disconnected', () {
-    for (final status in [MacTaskStatus.running, MacTaskStatus.waitingApproval, MacTaskStatus.waitingInput]) {
+  test('every active state restored from disk becomes interrupted', () {
+    for (final status in [
+      MacTaskStatus.running,
+      MacTaskStatus.waitingApproval,
+      MacTaskStatus.waitingInput,
+      MacTaskStatus.disconnected,
+    ]) {
       final record = MacTaskRecord.fromJson({
         'id': 'x',
         'kind': 'quickTask',
@@ -209,7 +214,7 @@ void main() {
         'startedAt': DateTime.now().millisecondsSinceEpoch,
         'status': status.name,
       });
-      expect(record!.status, MacTaskStatus.disconnected);
+      expect(record!.status, MacTaskStatus.interrupted);
     }
   });
 
@@ -255,10 +260,78 @@ void main() {
     final c2 = containerWithStore(storeDir);
     final restored = c2.read(macTaskRegistryProvider.notifier);
     await restored.ready;
-    expect(c2.read(macTaskRegistryProvider).firstWhere((r) => r.sessionId == 'a2').status, MacTaskStatus.disconnected);
+    expect(c2.read(macTaskRegistryProvider).firstWhere((r) => r.sessionId == 'a2').status, MacTaskStatus.interrupted);
     restored.markActivity('a2', MacTaskStatus.waitingApproval);
     restored.noteTurnEnded('a2', MacTaskOutcome.completed);
     await Future<void>.delayed(const Duration(milliseconds: 100));
-    expect(c2.read(macTaskRegistryProvider).firstWhere((r) => r.sessionId == 'a2').status, MacTaskStatus.disconnected);
+    expect(c2.read(macTaskRegistryProvider).firstWhere((r) => r.sessionId == 'a2').status, MacTaskStatus.interrupted);
+  });
+
+  test('last activity time follows real state changes and survives a reload', () async {
+    final storeDir = '${temp.path}/store6';
+    final c = containerWithStore(storeDir);
+    final registry = c.read(macTaskRegistryProvider.notifier);
+    final id = await registry.begin(title: 't', prompt: 't', kind: MacTaskKind.quickTask, sessionId: 'l1', projectDir: project.path);
+    final started = c.read(macTaskRegistryProvider).single;
+    expect(started.lastActivityAt, isNotNull);
+    expect(started.lastActivity, started.startedAt);
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    registry.markActivity('l1', MacTaskStatus.waitingApproval);
+    final waiting = c.read(macTaskRegistryProvider).single;
+    expect(waiting.lastActivityAt!.isAfter(started.startedAt), isTrue);
+    expect(waiting.duration.inMilliseconds, greaterThanOrEqualTo(0));
+
+    // A reload keeps the recorded activity time instead of inventing a new one.
+    final c2 = containerWithStore(storeDir);
+    await c2.read(macTaskRegistryProvider.notifier).ready;
+    final reloaded = c2.read(macTaskRegistryProvider).single;
+    expect(reloaded.id, id);
+    // Persisted timestamps keep millisecond precision (like the other times).
+    expect(reloaded.lastActivityAt!.millisecondsSinceEpoch, waiting.lastActivityAt!.millisecondsSinceEpoch);
+  });
+
+  test('deliverable state reports on disk, moved or deleted, and inaccessible files', () async {
+    final file = File('${project.path}/result.md')..writeAsStringSync('done');
+    expect(deliverableState(file.path), DeliverableState.onDisk);
+
+    final moved = '${project.path}/moved/result.md';
+    Directory('${project.path}/moved').createSync();
+    file.renameSync(moved);
+    expect(deliverableState(file.path), DeliverableState.missing);
+    expect(deliverableState(moved), DeliverableState.onDisk);
+
+    File(moved).deleteSync();
+    expect(deliverableState(moved), DeliverableState.missing);
+
+    final locked = File('${project.path}/locked.md')..writeAsStringSync('secret');
+    Process.runSync('/bin/chmod', ['000', locked.path]);
+    addTearDown(() => Process.runSync('/bin/chmod', ['644', locked.path]));
+    expect(deliverableState(locked.path), DeliverableState.inaccessible);
+  });
+
+  test('git diff for a deliverable is read-only and only exists for tracked changes', () async {
+    Future<ProcessResult> git(List<String> args) => Process.run('git', ['-C', project.path, ...args]);
+    expect((await git(['init', '-q'])).exitCode, 0);
+    await git(['config', 'user.email', 'test@example.com']);
+    await git(['config', 'user.name', 'Test']);
+    final tracked = File('${project.path}/notes.md')..writeAsStringSync('first\n');
+    await git(['add', 'notes.md']);
+    expect((await git(['commit', '-q', '-m', 'init'])).exitCode, 0);
+    // Unchanged tracked file: no diff.
+    expect(await gitDiffForDeliverable(tracked.path, project.path), isNull);
+    // Untracked new file: no diff (nothing committed to compare against).
+    final fresh = File('${project.path}/fresh.md')..writeAsStringSync('new\n');
+    expect(await gitDiffForDeliverable(fresh.path, project.path), isNull);
+    // Modified tracked file: unified diff with the real change.
+    tracked.writeAsStringSync('first\nsecond\n');
+    final diff = await gitDiffForDeliverable(tracked.path, project.path);
+    expect(diff, isNotNull);
+    expect(diff, contains('+second'));
+    // The working tree is untouched by reading the diff.
+    final status = await git(['status', '--porcelain']);
+    expect('${status.stdout}', contains(' M notes.md'));
+    // A file outside the project directory has no diff in that repository.
+    expect(await gitDiffForDeliverable('/tmp/elsewhere.md', project.path), isNull);
+    expect(await gitDiffForDeliverable(tracked.path, null), isNull);
   });
 }
