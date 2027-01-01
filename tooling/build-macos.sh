@@ -115,6 +115,11 @@ fi
 # 运行时要完整：manifest 必须在；完整版还要归档，精简版（--slim）去掉归档、首次安装时下载。
 runtime_assets="$app/Contents/Frameworks/App.framework/Resources/flutter_assets/assets/runtime-macos"
 [[ -f "$runtime_assets/manifest.json" ]] || die "运行时不完整：App 里缺少 manifest.json（先跑 runtime/build-runtime-macos.sh）"
+# assets 目录里可能同时放着两个架构的归档：只保留目标架构的那一个。
+for other in "$runtime_assets"/runtime-*.tar.*; do
+  [[ -e "$other" ]] || continue
+  [[ "$(basename "$other")" == "$archive_name" ]] || rm -f "$other"
+done
 if ((slim)); then
   rm -f "$runtime_assets"/runtime-arm64.tar.* "$runtime_assets"/runtime-x64.tar.*
 else
