@@ -125,6 +125,46 @@ void main() {
       // outside logs/events and deleted on stop.
       expect(await File('${home.path}/.dsh-app-remote/web.pid').exists(), isFalse);
     });
+
+    test('start enables the V8 compile cache and reports running before diagnostics finish', () async {
+      final support = await _support();
+      await _writeInstalled(support);
+      final home = await Directory.systemTemp.createTemp('dsh-test-home-');
+      addTearDown(() => home.delete(recursive: true));
+      Map<String, String>? seenEnv;
+      String? seenPort;
+      final bridge = MacRuntimeBridge(
+        appSupportPath: support.path,
+        manifestOverride: _manifest,
+        userHomeOverride: home.path,
+        processStarterOverride: (argv, env, cwd) async {
+          seenEnv = env;
+          seenPort = argv[argv.indexOf('--port') + 1];
+          return Process.start('/bin/sh', [
+            '-c',
+            'printf "dsh web: http://127.0.0.1:$seenPort/?token=READY_1\\n"; sleep 20',
+          ]);
+        },
+      );
+      final phases = <RuntimePhase>[];
+      final sub = bridge.events.listen((event) {
+        if (event is RuntimeStatusEvent) phases.add(event.status.phase);
+      });
+      addTearDown(sub.cancel);
+      await bridge.start();
+      // The readiness probe connects to the port named in the token line; a
+      // listener opened now accepts it (the probe retries every 250 ms).
+      final listener = await ServerSocket.bind(InternetAddress.loopbackIPv4, int.parse(seenPort!));
+      addTearDown(listener.close);
+      final deadline = DateTime.now().add(const Duration(seconds: 5));
+      while (DateTime.now().isBefore(deadline) && !phases.contains(RuntimePhase.running)) {
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+      }
+      expect(phases, contains(RuntimePhase.running));
+      expect(seenEnv!['NODE_COMPILE_CACHE'], '${support.path}/runtime/tmp/node-compile-cache');
+      expect(seenEnv!['NODE_OPTIONS'], '--dns-result-order=ipv4first');
+      await bridge.stop();
+    });
   });
 
   group('R2 start/stop race', () {

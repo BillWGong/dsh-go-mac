@@ -24,6 +24,7 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../insights/insights_models.dart';
+import '../launch/startup_marks.dart';
 import '../runtime/background_protection.dart';
 import '../state/app_info.dart';
 import '../runtime/runtime_bridge.dart';
@@ -779,6 +780,7 @@ class MacRuntimeBridge implements RuntimeBridge {
 
     try {
       await _loadInstalledState();
+      StartupMarks.mark('engine: state loaded');
       if (stale()) {
         cancelled();
         return;
@@ -821,6 +823,7 @@ class MacRuntimeBridge implements RuntimeBridge {
       // 覆盖层里写的是绝对路径：App 被移动、运行时被手工替换后，启动前都要重写，
       // 否则 dsh-app-boot 会因读不到 overlay 直接崩溃。
       await _ensureRuntimeLayout(runtimeDir, manifest);
+      StartupMarks.mark('engine: layout');
       if (stale()) {
         cancelled();
         return;
@@ -842,6 +845,7 @@ class MacRuntimeBridge implements RuntimeBridge {
         return;
       }
       _port = port;
+      StartupMarks.mark('engine: prepared');
 
       final safe = _safeState != SafeModeState.off;
       final argv = _expandArgs(manifest, runtimeDir: runtimeDir.path, home: home.path, port: port, safe: safe);
@@ -855,6 +859,10 @@ class MacRuntimeBridge implements RuntimeBridge {
         'LANG': 'en_US.UTF-8',
         'TERM': 'xterm-256color',
         'NODE_OPTIONS': '--dns-result-order=ipv4first',
+        // Node 24's V8 compile cache: the first boot fills it, later boots
+        // load bytecode instead of compiling DSH's modules again. It lives
+        // inside the installed runtime, so a runtime upgrade starts fresh.
+        'NODE_COMPILE_CACHE': '${runtimeDir.path}/tmp/node-compile-cache',
         ...env,
       };
       if (safe) launchEnv['DSH_APP_SAFE_MODE'] = '1';
@@ -880,6 +888,7 @@ class MacRuntimeBridge implements RuntimeBridge {
       final process = _processStarterOverride != null
           ? await _processStarterOverride(argv, launchEnv, home.path)
           : await Process.start(argv.first, argv.sublist(1), environment: launchEnv, workingDirectory: home.path);
+      StartupMarks.mark('engine: spawned');
       if (stale()) {
         // Stop/reset/exit arrived while spawning: reclaim the late process so
         // it can never become a duplicate or orphan.
@@ -988,6 +997,7 @@ class MacRuntimeBridge implements RuntimeBridge {
     if (!identical(_process, process) || _epoch != epoch) return;
     _baseUrl = match.group(1);
     _token = match.group(2);
+    StartupMarks.mark('engine: token');
     unawaited(_becameReady(process, epoch));
   }
 
@@ -997,13 +1007,13 @@ class MacRuntimeBridge implements RuntimeBridge {
     final token = _token;
     if (port == null || base == null || token == null) return;
     bool current() => identical(_process, process) && _epoch == epoch && !_stopping;
-    // token 行意味着服务已经在监听；先把手机握手写好，别被后面的探活超时拖累。
-    if (!_official) {
-      await _publishPhoneAttach(processId: process.pid, base: Uri.parse(base), token: token);
-      if (!current()) return;
-    }
-    await _writeDiagnostics();
-    if (!current()) return;
+    // The phone attach handshake and the support diagnostics are files and
+    // process spawns the app does not wait for; run them beside the readiness
+    // probe so they never hold the running state back.
+    final phoneAttach = _official
+        ? Future<void>.value()
+        : _publishPhoneAttach(processId: process.pid, base: Uri.parse(base), token: token);
+    unawaited(phoneAttach.catchError((Object _) {}));
     for (var i = 0; i < 120; i++) {
       if (!current()) return;
       try {
@@ -1012,18 +1022,17 @@ class MacRuntimeBridge implements RuntimeBridge {
         if (!current()) return;
         _healthyAt = DateTime.now();
         _phase = RuntimePhase.running;
+        StartupMarks.mark('engine: ready');
         InsightsFeatureBus.report(InsightsFeature.engineStartOk);
         _strikes = 0;
         if (_safeState == SafeModeState.probation) _safeState = SafeModeState.off;
         _emit();
-        await _saveState();
-        if (!current()) return;
-        await _writeDiagnostics();
-        if (!current()) return;
         _healthTimer?.cancel();
         _healthTimer = Timer(const Duration(milliseconds: _healthyMs), () {
           _log('[dsh-go] engine stayed healthy for ${_healthyMs ~/ 1000}s');
         });
+        unawaited(_writeDiagnostics().catchError((Object _) {}));
+        await _saveState();
         return;
       } catch (_) {
         await Future<void>.delayed(const Duration(milliseconds: 250));

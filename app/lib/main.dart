@@ -19,6 +19,7 @@ import 'feel/feel.dart';
 import 'insights/insights_controller.dart';
 import 'insights/insights_models.dart';
 import 'launch/launch_state.dart';
+import 'launch/startup_marks.dart';
 import 'links/page_links.dart' show registerPageLink, tavernPageLink;
 import 'macos/isolated_test_data.dart';
 import 'macos/launch_context.dart';
@@ -35,6 +36,7 @@ import 'runtime/local_paths.dart';
 import 'runtime/runtime_bridge.dart' show RuntimePhase;
 import 'runtime/runtime_state.dart';
 import 'state/agent_backend_state.dart' show AgentBackendChoiceController;
+import 'state/engine_control.dart' show EngineControl;
 import 'state/hosts_state.dart' show HostRef;
 import 'state/locale_state.dart';
 import 'ui/common/third_party_licenses.dart';
@@ -57,12 +59,21 @@ Future<void> _recordCleanExit() async {
 }
 
 Future<void> _startApp([List<String> args = const []]) async {
+  StartupMarks.mark('process');
   if (!frameProbeEnabled) SteadyFrameBinding();
   WidgetsFlutterBinding.ensureInitialized();
   // 本地验收 / 性能测试：DSH_GO_ISOLATED_HOME 存在时把偏好设置、凭据、引擎运行时
   // 与数据都存进隔离目录，不读写用户真实的偏好设置、钥匙串和会话；正常启动不受影响。
   final isolatedHome = enableIsolatedTestData();
   appErrorCapture.install();
+  // macOS: window support, architecture detection and preferences are
+  // independent of the preloads below and of each other; start them together
+  // instead of stacking four platform round trips before the first frame.
+  final macSupport = isMacDesktop ? startMacSupport() : Future<void>.value();
+  final macArchitecture = isMacDesktop ? MacArchitecture.detect() : Future<MacArchitectureInfo?>.value();
+  final macPrefs = isMacDesktop
+      ? SharedPreferences.getInstance().then<SharedPreferences?>((p) => p, onError: (Object _) => null)
+      : Future<SharedPreferences?>.value();
   // The first frame is already in the chosen language (设置 → 语言), and is the launch
   // window's own picture (启动画面, lib/launch/launch_state.dart).
   // Preload language, launch frame, local paths, and startup agent so frame 1
@@ -73,6 +84,7 @@ Future<void> _startApp([List<String> args = const []]) async {
     LocalPaths.load(),
     AgentBackendChoiceController.preload(defaultHost: isDesktop ? HostRef.thisComputer : HostRef.local),
   ]);
+  StartupMarks.mark('preloads');
   // MIT / OFL notices must ship with the APK, not just the sources.
   // 声音与触感: the stored choices and the launch sound first; the remaining 16 WAVs
   // and shader warmups defer until after the first frame / launch settles.
@@ -104,20 +116,22 @@ Future<void> _startApp([List<String> args = const []]) async {
     return;
   }
   // macOS: 窗口版式。原生缺席时立刻返回。
-  await startMacSupport();
+  await macSupport;
   // 原生运行环境：真正的 Intel Mac 只有在这个安装包内置了同架构运行时时才进入主界面；
   // 仅带 ARM64 运行时的包仍显示不受支持页（不下载、不启动不兼容的二进制）。
   // Apple Silicon 上的 Rosetta 转译由 MacRosettaNoticeHost 提示，不阻断。
-  final architecture = await MacArchitecture.detect();
-  if (architecture.isIntelMac && !await _bundledRuntimeRunsHere()) {
+  final architecture = await macArchitecture;
+  StartupMarks.mark('mac support + arch');
+  if (architecture != null && architecture.isIntelMac && !await _bundledRuntimeRunsHere()) {
     runApp(const MacUnsupportedHardwareApp());
     return;
   }
   // macOS 的本机引擎换成原生 Node 实现；其他平台保持 Kotlin/Android 原样。
   // 「使用官方 DSH」的开关在启动时读一次（切换时由设置页调用 setOfficial）。
+  final prefs = await macPrefs;
   var officialDsh = false;
   try {
-    officialDsh = (await SharedPreferences.getInstance()).getBool(macOfficialDshPref) ?? false;
+    officialDsh = prefs?.getBool(macOfficialDshPref) ?? false;
   } catch (_) {}
   final macRuntime = MacRuntimeBridge(official: officialDsh, appSupportPath: isolatedHome?.path);
   // 关窗/退出时先停引擎，别留下孤儿 Node 进程占着端口。
@@ -179,8 +193,35 @@ Future<void> _startApp([List<String> args = const []]) async {
       container.read(insightsProvider.notifier).recordErrorCategory(InsightsErrorCategory.engineStart);
     }
   });
+  // The home screen starts the installed engine right after its first frame.
+  // Begin that start here instead: Node boots while Flutter builds the window
+  // and the launch animation plays, so readiness overlaps UI initialization.
+  // RootGate's own auto start then sees a starting engine and does nothing.
+  unawaited(_startEngineEarly(macRuntime, prefs));
   runApp(UncontrolledProviderScope(container: container, child: const DshApp()));
+  StartupMarks.mark('runApp');
   _scheduleDeferredWarmup();
+}
+
+/// Starts the bundled engine ahead of the first frame under the same
+/// conditions [RootGate] auto-starts it: runtime installed, automatic start not
+/// turned off, and onboarding already finished. First runs and the official
+/// DSH mode keep their existing paths.
+Future<void> _startEngineEarly(MacRuntimeBridge runtime, SharedPreferences? prefs) async {
+  if (runtime.official) return;
+  if (prefs?.getBool('auto_start_local') == false) return;
+  if (prefs?.getBool('onboarding_welcome_seen') != true ||
+      prefs?.getBool('onboarding_official_channels_seen') != true) {
+    return;
+  }
+  try {
+    final status = await runtime.status();
+    if (!EngineControl.startsAtLaunch(status)) return;
+    StartupMarks.mark('early start');
+    await runtime.start();
+  } catch (_) {
+    // Failures reach the UI through the runtime status stream and failure card.
+  }
 }
 
 /// The runtime bundled in this build must be built for the architecture this
