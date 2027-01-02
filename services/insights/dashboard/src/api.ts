@@ -17,6 +17,8 @@ export interface VersionBucket {
   installs: number;
   share: number;
   isLatest: boolean;
+  prerelease?: boolean;
+  isLatestPrerelease?: boolean;
 }
 
 export interface GeoBucket {
@@ -75,6 +77,8 @@ export interface Analytics {
     installsTotal: number;
     newInstalls30d: number;
     latestVersion: string;
+    latestVersionIsPrerelease?: boolean;
+    latestPrerelease?: string | null;
     latestVersionInstalls: number;
     latestVersionAdoption: number;
     crashFreeRate: number | null;
@@ -146,6 +150,14 @@ export interface Analytics {
   };
   ingestion: {
     series: { day: string; batches: number; events: number; rejected: number }[];
+    windowDays?: number;
+    windowBatches?: number;
+    windowEvents?: number;
+    windowRejected?: number;
+    lifetimeBatches?: number;
+    lifetimeEvents?: number;
+    lifetimeRejected?: number;
+    // Legacy lifetime aliases kept for older servers.
     totalBatches: number;
     totalEvents: number;
     rejectedBatches: number;
@@ -153,6 +165,140 @@ export interface Analytics {
     installsToday: number;
     activeToday: number;
   };
+}
+
+export type ApiScope =
+  | 'summary:read'
+  | 'trends:read'
+  | 'versions:read'
+  | 'platforms:read'
+  | 'features:read'
+  | 'retention:read'
+  | 'stability:read'
+  | 'updates:read'
+  | 'activation:read'
+  | 'models:read'
+  | 'geo:read'
+  | 'ingestion:read';
+
+export type ApiKeyStatus = 'active' | 'disabled' | 'expired' | 'revoked';
+
+export interface ApiKey {
+  id: string;
+  name: string;
+  description: string;
+  masked: string;
+  prefix: string;
+  suffix: string;
+  status: ApiKeyStatus;
+  scopes: ApiScope[];
+  createdAt: string;
+  expiresAt: string;
+  lastUsedAt: string | null;
+  requestCount: number;
+  rateLimit: number;
+  revokedAt: string | null;
+  disabledAt: string | null;
+  rotatedAt: string | null;
+}
+
+export interface ApiKeysPayload {
+  ok: boolean;
+  keys: ApiKey[];
+  scopes: ApiScope[];
+  templates: Record<string, ApiScope[]>;
+  defaults: { ttlDays: number; maxTtlDays: number; rateLimit: number; maxRateLimit: number };
+}
+
+export interface ApiKeyMutation {
+  ok: boolean;
+  key?: ApiKey;
+  secret?: string;
+  notice?: string;
+  error?: string;
+  message?: string;
+}
+
+export interface ApiUsagePayload {
+  ok: boolean;
+  today: string;
+  callsToday: number;
+  calls7d: number;
+  calls30d: number;
+  activeKeys: number;
+  disabledKeys: number;
+  expiredKeys: number;
+  revokedKeys: number;
+  expiringSoonKeys: number;
+  successRate30d: number | null;
+  rateLimited30d: number;
+  invalidAuth30d: number;
+  byEndpoint: { endpoint: string; requests: number; errors: number; rateLimited: number; avgDurationMs: number }[];
+  byKey: {
+    id: string;
+    name: string;
+    masked: string;
+    status: ApiKeyStatus;
+    requests30d: number;
+    errors30d: number;
+    rateLimited30d: number;
+    lastUsedAt: number | null;
+    requestCount: number;
+    expiresAt: number;
+  }[];
+  recentCalls: { at: number; keyId: string; keyName: string | null; endpoint: string; status: number; durationMs: number }[];
+  auditRetentionDays: number;
+  auditMaxRows: number;
+}
+
+async function adminRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const response = await fetch(path, { credentials: 'same-origin', ...init });
+  if (response.status === 401) throw new AuthError();
+  const text = await response.text();
+  let body: Record<string, unknown> = {};
+  try {
+    body = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+  } catch {
+    body = {};
+  }
+  if (!response.ok) {
+    const message =
+      typeof body.message === 'string' ? body.message : typeof body.error === 'string' ? body.error : `HTTP ${response.status}`;
+    throw new Error(message);
+  }
+  return body as T;
+}
+
+export function fetchApiKeys(): Promise<ApiKeysPayload> {
+  return adminRequest<ApiKeysPayload>('/api/dashboard/v1/api-keys');
+}
+
+export function createApiKey(input: Record<string, unknown>): Promise<ApiKeyMutation> {
+  return adminRequest<ApiKeyMutation>('/api/dashboard/v1/api-keys', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+}
+
+export function updateApiKey(id: string, patch: Record<string, unknown>): Promise<ApiKeyMutation> {
+  return adminRequest<ApiKeyMutation>(`/api/dashboard/v1/api-keys/${id}`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(patch),
+  });
+}
+
+export function apiKeyAction(id: string, action: 'disable' | 'enable' | 'revoke' | 'rotate'): Promise<ApiKeyMutation> {
+  return adminRequest<ApiKeyMutation>(`/api/dashboard/v1/api-keys/${id}/${action}`, { method: 'POST' });
+}
+
+export function deleteApiKey(id: string): Promise<ApiKeyMutation> {
+  return adminRequest<ApiKeyMutation>(`/api/dashboard/v1/api-keys/${id}`, { method: 'DELETE' });
+}
+
+export function fetchApiUsage(): Promise<ApiUsagePayload> {
+  return adminRequest<ApiUsagePayload>('/api/dashboard/v1/api-usage');
 }
 
 export async function getSession(): Promise<{ authenticated: boolean; username: string | null }> {

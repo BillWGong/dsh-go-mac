@@ -845,3 +845,236 @@ textarea {
     scroll-margin-top: 72px;
   }
 }
+
+/* ── API keys, usage and docs ─────────────────────────────────────────── */
+.nav-group {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.nav-title {
+  font-size: 12px;
+  color: var(--muted);
+  padding: 0 4px 6px;
+  letter-spacing: 0.04em;
+}
+.nav.api-nav button {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 41px;
+  padding: 0 14px;
+  border-radius: 10px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+  transition: background 0.15s;
+}
+.nav.api-nav button:hover {
+  background: var(--line);
+}
+.nav.api-nav button[aria-current] {
+  color: var(--accent);
+  background: var(--tint);
+  font-weight: 650;
+}
+.panel {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 20px;
+  box-shadow: var(--shadow);
+}
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 4px 16px;
+}
+.form-grid .field {
+  margin-top: 10px;
+}
+select,
+input[type='number'],
+input[type='datetime-local'] {
+  min-height: 38px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--bg);
+  padding: 0 10px;
+  color: var(--fg);
+}
+.scope-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 8px;
+}
+.scope-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  cursor: pointer;
+}
+.scope-item span {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.scope-item code {
+  font-size: 12px;
+  color: var(--fg);
+}
+.scope-item small {
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-top: 12px;
+}
+td .row-actions {
+  margin-top: 0;
+}
+.btn.small {
+  min-height: 30px;
+  padding: 0 10px;
+  font-size: 12px;
+  gap: 5px;
+}
+.btn.small svg {
+  width: 14px;
+  height: 14px;
+}
+.btn.danger {
+  color: #c0392b;
+}
+:root[data-theme='dark'] .btn.danger {
+  color: #ff8a7a;
+}
+.badge {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background: var(--line);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.badge.active {
+  background: var(--tint);
+  color: var(--accent);
+}
+.badge.expired {
+  background: #fdf1dc;
+  color: #9a6512;
+}
+.badge.revoked {
+  background: #fde4e1;
+  color: #a83224;
+}
+:root[data-theme='dark'] .badge.expired {
+  background: #3b2f1a;
+  color: #efb665;
+}
+:root[data-theme='dark'] .badge.revoked {
+  background: #3d211d;
+  color: #ff9c8f;
+}
+.banner.warn {
+  background: #fdf1dc;
+  color: #7a5210;
+}
+.banner.ok {
+  background: var(--tint);
+  color: var(--accent);
+}
+:root[data-theme='dark'] .banner.warn {
+  background: #3b2f1a;
+  color: #efb665;
+}
+dialog.dialog-wide {
+  width: min(680px, 100%);
+  max-height: 88vh;
+  overflow: auto;
+}
+.key-reveal {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 14px 0 6px;
+}
+.key-reveal code {
+  flex: 1 1 100%;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.code-block {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+  margin-top: 12px;
+  overflow: hidden;
+}
+.code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--muted);
+}
+.code-block pre {
+  margin: 0;
+  padding: 14px;
+  overflow-x: auto;
+  font:
+    12.5px/1.6 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+  color: var(--fg);
+}
+.doc-list {
+  margin: 0;
+  padding-left: 20px;
+  display: grid;
+  gap: 8px;
+  color: var(--fg);
+  font-size: 13.5px;
+}
+.doc-list code {
+  font-size: 12.5px;
+}
+@media (max-width: 950px) {
+  .nav.api-nav {
+    display: flex;
+    overflow-x: auto;
+    gap: 6px;
+  }
+  .nav-group {
+    border-top: 0;
+    margin-top: 0;
+    padding-top: 0;
+  }
+  .nav-title {
+    display: none;
+  }
+}

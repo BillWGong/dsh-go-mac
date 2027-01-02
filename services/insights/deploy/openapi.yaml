@@ -1,0 +1,283 @@
+openapi: 3.0.3
+info:
+  title: DSH Insights Read-only API
+  version: 1.0.0
+  description: |
+    Read-only, scoped, revocable REST API for DSH Go Mac anonymous aggregates.
+    Authentication is an API key sent as `Authorization: Bearer dshi_live_<public_id>_<secret>`.
+    API keys can only call `/api/v1/*`; dashboard management endpoints require the admin session cookie.
+    All aggregate numbers come from the same analytics service the dashboard uses.
+    Statistical unit: authorized install instances (devices), not natural persons.
+    All responses are `Cache-Control: no-store`; timestamps are UTC ISO 8601.
+servers:
+  - url: https://dshgomac.lz-s.cn
+    description: Production (host-relative paths also work on any deployment)
+paths:
+  /api/v1/summary:
+    get:
+      summary: Headline KPIs
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/days' }]
+      responses: { '200': { $ref: '#/components/responses/Ok' }, '400': { $ref: '#/components/responses/BadRequest' }, '401': { $ref: '#/components/responses/Unauthorized' }, '403': { $ref: '#/components/responses/Forbidden' }, '429': { $ref: '#/components/responses/RateLimited' } }
+  /api/v1/overview:
+    get:
+      summary: KPIs plus recent activity, top versions and stability summary (filtered by scopes)
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/days' }]
+      responses: { '200': { $ref: '#/components/responses/Ok' }, '400': { $ref: '#/components/responses/BadRequest' }, '401': { $ref: '#/components/responses/Unauthorized' }, '403': { $ref: '#/components/responses/Forbidden' }, '429': { $ref: '#/components/responses/RateLimited' } }
+  /api/v1/trends:
+    get:
+      summary: Daily DAU / WAU / MAU and new installs
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/days' }]
+      responses: { '200': { $ref: '#/components/responses/Ok' }, '400': { $ref: '#/components/responses/BadRequest' }, '401': { $ref: '#/components/responses/Unauthorized' }, '403': { $ref: '#/components/responses/Forbidden' }, '429': { $ref: '#/components/responses/RateLimited' } }
+  /api/v1/versions:
+    get:
+      summary: Version distribution; release candidates are flagged as prerelease
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/days' }]
+      responses: { '200': { $ref: '#/components/responses/Ok' }, '400': { $ref: '#/components/responses/BadRequest' }, '401': { $ref: '#/components/responses/Unauthorized' }, '403': { $ref: '#/components/responses/Forbidden' }, '429': { $ref: '#/components/responses/RateLimited' } }
+  /api/v1/platforms:
+    get:
+      summary: macOS, process/hardware architecture, translation and runtime distribution
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/days' }]
+      responses: { '200': { $ref: '#/components/responses/Ok' }, '400': { $ref: '#/components/responses/BadRequest' }, '401': { $ref: '#/components/responses/Unauthorized' }, '403': { $ref: '#/components/responses/Forbidden' }, '429': { $ref: '#/components/responses/RateLimited' } }
+  /api/v1/features:
+    get:
+      summary: Feature usage aggregates and telemetry coverage
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/days' }]
+      responses: { '200': { $ref: '#/components/responses/Ok' }, '400': { $ref: '#/components/responses/BadRequest' }, '401': { $ref: '#/components/responses/Unauthorized' }, '403': { $ref: '#/components/responses/Forbidden' }, '429': { $ref: '#/components/responses/RateLimited' } }
+  /api/v1/retention:
+    get:
+      summary: Cohort D1 / D7 / D30 retention and weighted retention
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/days' }]
+      responses: { '200': { $ref: '#/components/responses/Ok' }, '400': { $ref: '#/components/responses/BadRequest' }, '401': { $ref: '#/components/responses/Unauthorized' }, '403': { $ref: '#/components/responses/Forbidden' }, '429': { $ref: '#/components/responses/RateLimited' } }
+  /api/v1/stability:
+    get:
+      summary: Error categories, fixed diagnostic codes, abnormal exits and crash-free rate
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/days' }]
+      responses: { '200': { $ref: '#/components/responses/Ok' }, '400': { $ref: '#/components/responses/BadRequest' }, '401': { $ref: '#/components/responses/Unauthorized' }, '403': { $ref: '#/components/responses/Forbidden' }, '429': { $ref: '#/components/responses/RateLimited' } }
+  /api/v1/updates:
+    get:
+      summary: Update funnel (detected, noticeShown, clicked, upgraded) and update metrics
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/days' }]
+      responses: { '200': { $ref: '#/components/responses/Ok' }, '400': { $ref: '#/components/responses/BadRequest' }, '401': { $ref: '#/components/responses/Unauthorized' }, '403': { $ref: '#/components/responses/Forbidden' }, '429': { $ref: '#/components/responses/RateLimited' } }
+  /api/v1/activation:
+    get:
+      summary: Activation funnel and task outcomes
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/days' }]
+      responses: { '200': { $ref: '#/components/responses/Ok' }, '400': { $ref: '#/components/responses/BadRequest' }, '401': { $ref: '#/components/responses/Unauthorized' }, '403': { $ref: '#/components/responses/Forbidden' }, '429': { $ref: '#/components/responses/RateLimited' } }
+  /api/v1/models:
+    get:
+      summary: Model family usage
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/days' }]
+      responses: { '200': { $ref: '#/components/responses/Ok' }, '400': { $ref: '#/components/responses/BadRequest' }, '401': { $ref: '#/components/responses/Unauthorized' }, '403': { $ref: '#/components/responses/Forbidden' }, '429': { $ref: '#/components/responses/RateLimited' } }
+  /api/v1/geo:
+    get:
+      summary: Coarse country distribution with small-sample suppression
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/days' }]
+      responses: { '200': { $ref: '#/components/responses/Ok' }, '400': { $ref: '#/components/responses/BadRequest' }, '401': { $ref: '#/components/responses/Unauthorized' }, '403': { $ref: '#/components/responses/Forbidden' }, '429': { $ref: '#/components/responses/RateLimited' } }
+  /api/v1/ingestion:
+    get:
+      summary: Ingestion windows (14 d) and lifetime totals
+      description: '`windowBatches`/`windowEvents`/`windowRejected` cover the last 14 UTC days; `lifetime*` are all-time totals; legacy `totalBatches`/`totalEvents`/`rejectedBatches` are lifetime aliases.'
+      security: [{ bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/days' }]
+      responses: { '200': { $ref: '#/components/responses/Ok' }, '400': { $ref: '#/components/responses/BadRequest' }, '401': { $ref: '#/components/responses/Unauthorized' }, '403': { $ref: '#/components/responses/Forbidden' }, '429': { $ref: '#/components/responses/RateLimited' } }
+  /api/v1/compare:
+    get:
+      summary: Period comparison over complete UTC days plus rule-based anomaly signals
+      description: Requires at least one of trends:read, activation:read, stability:read, updates:read, features:read. Metrics and anomalies are filtered by the key scopes.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: period
+          in: query
+          schema: { type: string, enum: [7d, 14d, 30d], default: 7d }
+      responses: { '200': { $ref: '#/components/responses/Ok' }, '400': { $ref: '#/components/responses/BadRequest' }, '401': { $ref: '#/components/responses/Unauthorized' }, '403': { $ref: '#/components/responses/Forbidden' }, '429': { $ref: '#/components/responses/RateLimited' } }
+  /api/v1/agent/context:
+    get:
+      summary: AI-agent optimized analytics context
+      description: Default `mode=compact`. Every section is filtered by the key scopes; omitted sections are listed in `data.omittedForScope`.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: mode
+          in: query
+          schema: { type: string, enum: [compact, full], default: compact }
+        - $ref: '#/components/parameters/days'
+      responses: { '200': { $ref: '#/components/responses/Ok' }, '400': { $ref: '#/components/responses/BadRequest' }, '401': { $ref: '#/components/responses/Unauthorized' }, '403': { $ref: '#/components/responses/Forbidden' }, '429': { $ref: '#/components/responses/RateLimited' } }
+  /api/v1/me:
+    get:
+      summary: The calling key (name, masked id, scopes, expiry, rate quota)
+      security: [{ bearerAuth: [] }]
+      responses: { '200': { $ref: '#/components/responses/Ok' }, '401': { $ref: '#/components/responses/Unauthorized' }, '429': { $ref: '#/components/responses/RateLimited' } }
+  /dashboard/openapi.yaml:
+    get:
+      summary: This OpenAPI description
+      security: []
+      responses: { '200': { description: OpenAPI YAML, content: { application/yaml: { schema: { type: string } } } } }
+  /api/dashboard/v1/api-keys:
+    get:
+      summary: List API keys (masked; never returns secrets)
+      security: [{ cookieAuth: [] }]
+      responses: { '200': { description: Key list with scopes, templates and defaults }, '401': { $ref: '#/components/responses/Unauthorized' } }
+    post:
+      summary: Create an API key; the full key is returned once in `secret`
+      security: [{ cookieAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, maxLength: 80 }
+                description: { type: string, maxLength: 500 }
+                template: { type: string, enum: [ai-agent, growth, stability, custom] }
+                scopes:
+                  type: array
+                  items: { $ref: '#/components/schemas/Scope' }
+                ttlDays: { type: integer, minimum: 1, maximum: 730, default: 90 }
+                expiresAt: { type: string, format: date-time }
+                rateLimit: { type: integer, minimum: 1, maximum: 600, default: 30 }
+      responses: { '201': { description: Key created (includes one-time `secret`) }, '400': { $ref: '#/components/responses/BadRequest' }, '401': { $ref: '#/components/responses/Unauthorized' }, '415': { description: JSON content type required } }
+  /api/dashboard/v1/api-keys/{id}:
+    patch:
+      summary: Update name, description, scopes or rate limit
+      security: [{ cookieAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/keyId' }]
+      responses: { '200': { description: Updated key }, '400': { $ref: '#/components/responses/BadRequest' }, '401': { $ref: '#/components/responses/Unauthorized' }, '404': { $ref: '#/components/responses/NotFound' }, '409': { description: Key is revoked } }
+    delete:
+      summary: Delete a revoked key
+      security: [{ cookieAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/keyId' }]
+      responses: { '200': { description: Deleted }, '401': { $ref: '#/components/responses/Unauthorized' }, '404': { $ref: '#/components/responses/NotFound' }, '409': { description: Key must be revoked first } }
+  /api/dashboard/v1/api-keys/{id}/{action}:
+    post:
+      summary: Key actions (disable, enable, revoke, rotate)
+      description: '`rotate` keeps the public id, invalidates the previous secret immediately and returns the new full key once.'
+      security: [{ cookieAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/keyId'
+        - name: action
+          in: path
+          required: true
+          schema: { type: string, enum: [disable, enable, revoke, rotate] }
+      responses: { '200': { description: Updated key (and one-time `secret` for rotate) }, '401': { $ref: '#/components/responses/Unauthorized' }, '404': { $ref: '#/components/responses/NotFound' }, '409': { description: Key is revoked } }
+  /api/dashboard/v1/api-usage:
+    get:
+      summary: API usage summary, per-endpoint and per-key counts, recent audit rows
+      security: [{ cookieAuth: [] }]
+      responses: { '200': { description: Usage summary }, '401': { $ref: '#/components/responses/Unauthorized' } }
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: '`dshi_live_<public_id>_<secret>`; never accepted from the query string'
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: dsh_insights_session
+      description: Admin session (SameSite=Strict, HttpOnly); only for `/api/dashboard/v1/*`
+  parameters:
+    days:
+      name: days
+      in: query
+      required: false
+      schema: { type: integer, enum: [7, 14, 30, 90], default: 30 }
+      description: Whitelisted window in UTC days (default 30). Other values or unknown parameters return 400.
+    keyId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, pattern: '^[0-9a-f]{8,32}$' }
+  schemas:
+    Scope:
+      type: string
+      enum:
+        - summary:read
+        - trends:read
+        - versions:read
+        - platforms:read
+        - features:read
+        - retention:read
+        - stability:read
+        - updates:read
+        - activation:read
+        - models:read
+        - geo:read
+        - ingestion:read
+    Envelope:
+      type: object
+      required: [ok, apiVersion, schemaVersion, generatedAt, asOfDay, utcDay, rangeDays, data, completeness, definitions]
+      properties:
+        ok: { type: boolean, enum: [true] }
+        apiVersion: { type: string, enum: [v1] }
+        schemaVersion: { type: integer, enum: [1] }
+        generatedAt: { type: string, format: date-time }
+        asOfDay: { type: string, format: date, description: Latest UTC day with data }
+        utcDay: { type: string, format: date, description: Current UTC day }
+        rangeDays: { type: integer }
+        data: { type: object }
+        completeness:
+          type: object
+          properties:
+            asOfDay: { type: string, format: date }
+            utcDay: { type: string, format: date }
+            todayOpen: { type: boolean }
+            lastBatchAt: { type: integer, nullable: true }
+            lastBatchAtIso: { type: string, format: date-time, nullable: true }
+            dataThroughDay: { type: string, format: date }
+            caveats: { type: array, items: { type: string } }
+        definitions:
+          type: object
+          description: Machine-readable aggregation definitions (unit, day boundary, windows, DAU/WAU/MAU, rates, version ordering, comparison, anomalies)
+    Error:
+      type: object
+      required: [ok, error]
+      properties:
+        ok: { type: boolean, enum: [false] }
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: string, enum: [invalid_request, unauthorized, insufficient_scope, not_found, method_not_allowed, rate_limited, internal_error] }
+            message: { type: string }
+            required: { type: array, items: { type: string } }
+            retryAfterSeconds: { type: integer }
+  responses:
+    Ok:
+      description: Unified success envelope
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Envelope' }
+    BadRequest:
+      description: Invalid request (whitelist, parameter value, or key in query string)
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    Unauthorized:
+      description: Missing or invalid API key (also used for disabled, expired and revoked keys)
+      headers:
+        WWW-Authenticate: { schema: { type: string, enum: [Bearer] } }
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    Forbidden:
+      description: Insufficient scope
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    NotFound:
+      description: Not found
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    RateLimited:
+      description: Rate limit exceeded
+      headers:
+        Retry-After: { schema: { type: integer } }
+        X-RateLimit-Limit: { schema: { type: integer } }
+        X-RateLimit-Remaining: { schema: { type: integer } }
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }

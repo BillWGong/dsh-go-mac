@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AuthError, fetchAnalytics, getSession, login, logout, type Analytics, type RetentionWindow } from './api';
+import ApiDocs from './ApiDocs';
+import ApiKeys from './ApiKeys';
+import ApiUsage from './ApiUsage';
 import { BarList, LineChart, Sparkbars, Stat } from './charts';
 
 import { Icon, Share, retentionSummary } from './Share';
@@ -151,6 +154,7 @@ function Dashboard({ onSignedOut }: { onSignedOut: () => void }) {
 
   const request = useRef(0);
   const [active, setActive] = useState<string>('overview');
+  const [view, setView] = useState<'analytics' | 'keys' | 'usage' | 'docs'>('analytics');
   useEffect(() => {
     if (!data) return;
     const track = () => {
@@ -203,20 +207,98 @@ function Dashboard({ onSignedOut }: { onSignedOut: () => void }) {
     onSignedOut();
   }
 
+  const apiNav = (
+    <div className="nav-group">
+      <div className="nav-title">开放接口</div>
+      <div className="nav api-nav" aria-label="API 管理">
+        <button aria-current={view === 'keys' ? 'location' : undefined} onClick={() => setView('keys')}>
+          <Icon name="keys" />
+          API 密钥
+        </button>
+        <button aria-current={view === 'usage' ? 'location' : undefined} onClick={() => setView('usage')}>
+          <Icon name="usage" />
+          API 使用统计
+        </button>
+        <button aria-current={view === 'docs' ? 'location' : undefined} onClick={() => setView('docs')}>
+          <Icon name="docs" />
+          API 文档
+        </button>
+      </div>
+    </div>
+  );
+
+  if (view !== 'analytics') {
+    const title = view === 'keys' ? 'API 密钥' : view === 'usage' ? 'API 使用统计' : 'API 文档';
+    return (
+      <div className="layout">
+        <aside className="sidebar">
+          <Brand />
+          {apiNav}
+          <div className="sidebar-foot">
+            <button className="btn ghost" aria-label="切换主题" onClick={toggleTheme}>
+              <Icon name="theme" />
+              <span>{theme === 'dark' ? '浅色模式' : '深色模式'}</span>
+            </button>
+            <button className="btn ghost" aria-label="退出登录" onClick={signOut}>
+              <Icon name="exit" />
+              <span>退出登录</span>
+            </button>
+          </div>
+        </aside>
+        <main className="main">
+          <div className="topbar">
+            <div>
+              <div className="eyebrow">DSH GO MAC · INSIGHTS API</div>
+              <h1>{title}</h1>
+            </div>
+            <div className="controls">
+              <button className="btn" onClick={() => setView('analytics')}>
+                返回概览
+              </button>
+            </div>
+          </div>
+          {view === 'keys' ? (
+            <ApiKeys onSignedOut={onSignedOut} />
+          ) : view === 'usage' ? (
+            <ApiUsage onSignedOut={onSignedOut} />
+          ) : (
+            <ApiDocs />
+          )}
+        </main>
+      </div>
+    );
+  }
+
   if (!data) {
     return (
-      <div className="main">
-        <div className="topbar">
-          <h1>DSH Insights</h1>
-          <button className="btn ghost" onClick={toggleTheme}>
-            {theme === 'dark' ? '浅色' : '深色'}
-          </button>
-        </div>
-        {error ? (
-          <div className="banner">{error}</div>
-        ) : (
-          <p className="muted">{loading ? '加载中…' : '暂无数据'}</p>
-        )}
+      <div className="layout">
+        <aside className="sidebar">
+          <Brand />
+          {apiNav}
+          <div className="sidebar-foot">
+            <button className="btn ghost" aria-label="切换主题" onClick={toggleTheme}>
+              <Icon name="theme" />
+              <span>{theme === 'dark' ? '浅色模式' : '深色模式'}</span>
+            </button>
+            <button className="btn ghost" aria-label="退出登录" onClick={signOut}>
+              <Icon name="exit" />
+              <span>退出登录</span>
+            </button>
+          </div>
+        </aside>
+        <main className="main">
+          <div className="topbar">
+            <h1>DSH Insights</h1>
+            <button className="btn ghost" onClick={toggleTheme}>
+              {theme === 'dark' ? '浅色' : '深色'}
+            </button>
+          </div>
+          {error ? (
+            <div className="banner">{error}</div>
+          ) : (
+            <p className="muted">{loading ? '加载中…' : '暂无数据'}</p>
+          )}
+        </main>
       </div>
     );
   }
@@ -251,6 +333,7 @@ function Dashboard({ onSignedOut }: { onSignedOut: () => void }) {
             </a>
           ))}
         </nav>
+        {apiNav}
         <div className="sidebar-foot">
           <button className="btn ghost" aria-label="切换主题" onClick={toggleTheme}>
             <Icon name="theme" />
@@ -296,7 +379,13 @@ function Dashboard({ onSignedOut }: { onSignedOut: () => void }) {
             value={pct(kpis.latestVersionAdoption)}
             sub={
               kpis.latestVersion
-                ? 'v' + kpis.latestVersion + ' · ' + kpis.latestVersionInstalls + ' 台'
+                ? 'v' +
+                  kpis.latestVersion +
+                  (kpis.latestVersionIsPrerelease ? '（预发布）' : '') +
+                  ' · ' +
+                  kpis.latestVersionInstalls +
+                  ' 台' +
+                  (kpis.latestPrerelease && !kpis.latestVersionIsPrerelease ? ' · RC ' + kpis.latestPrerelease : '')
                 : '暂无版本'
             }
           />
@@ -377,9 +466,9 @@ function Dashboard({ onSignedOut }: { onSignedOut: () => void }) {
               <div className="sub">客户端版本</div>
               <BarList
                 items={versions.map((v) => ({
-                  label: v.version,
+                  label: v.prerelease ? `${v.version} · RC` : v.version,
                   value: v.installs,
-                  hint: pct(v.share),
+                  hint: pct(v.share) + (v.isLatest ? ' · 最新' : ''),
                   accent: v.isLatest,
                 }))}
               />
@@ -824,17 +913,27 @@ function Dashboard({ onSignedOut }: { onSignedOut: () => void }) {
         <section id="ingestion" className="section">
           <div className="section-head">
             <h2>数据接收状态</h2>
-            <span className="sub">近 14 天批次数 · 不保留原始 IP 与访问日志</span>
+            <span className="sub">柱状图为近 14 天批次数 · 不保留原始 IP 与访问日志</span>
           </div>
           <Sparkbars values={ingestion.series.map((d) => d.batches)} labels={ingestion.series.map((d) => d.day)} />
           <div className="stats" style={{ marginTop: 14, marginBottom: 0 }}>
             <Stat label="最近接收" value={fmtTime(ingestion.lastBatchAt)} />
             <Stat label="今日活跃安装" value={ingestion.activeToday} />
             <Stat label="今日新增授权安装" value={ingestion.installsToday} />
-            <Stat label="累计批次" value={ingestion.totalBatches} />
-            <Stat label="累计事件点" value={ingestion.totalEvents} />
-            <Stat label="拒绝请求" value={ingestion.rejectedBatches} />
+            <Stat
+              label="近 14 天批次"
+              value={ingestion.windowBatches ?? ingestion.series.reduce((sum, d) => sum + d.batches, 0)}
+              sub={`近 14 天事件 ${(ingestion.windowEvents ?? ingestion.series.reduce((sum, d) => sum + d.events, 0)).toLocaleString()} · 拒绝 ${ingestion.windowRejected ?? ingestion.series.reduce((sum, d) => sum + d.rejected, 0)}`}
+            />
+            <Stat
+              label="累计批次（全部时间）"
+              value={ingestion.lifetimeBatches ?? ingestion.totalBatches}
+              sub={`累计事件 ${(ingestion.lifetimeEvents ?? ingestion.totalEvents).toLocaleString()} · 拒绝 ${ingestion.lifetimeRejected ?? ingestion.rejectedBatches}`}
+            />
           </div>
+          <p className="sub" style={{ marginTop: 10 }}>
+            窗口字段 window* 为近 {ingestion.windowDays ?? 14} 个 UTC 日合计，lifetime* 为全部时间累计；旧字段 total* / rejectedBatches 为累计值别名。
+          </p>
         </section>
       </main>
     </div>
