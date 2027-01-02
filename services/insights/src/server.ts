@@ -12,6 +12,7 @@ import {
   readJson,
   sendJson,
 } from './http.ts';
+import { handleAdminApiKeys, handlePublicApi, type ApiContext } from './api_routes.ts';
 import { parseBatch, parseDeleteRequest, ValidationError } from './schema.ts';
 import { InsightsStore, TokenMismatchError } from './store.ts';
 import { PRIVACY_VERSION, SCHEMA_VERSION } from './types.ts';
@@ -23,7 +24,7 @@ export interface ServerDeps {
 }
 
 const SERVICE_NAME = 'dsh-insights';
-const SERVICE_VERSION = '1.0.0';
+const SERVICE_VERSION = '1.1.0';
 
 type Handler = (req: IncomingMessage, res: ServerResponse, url: URL) => Promise<void> | void;
 
@@ -34,6 +35,11 @@ export function createInsightsServer(deps: ServerDeps): Server {
   const ingestLimit = new RateLimiter(60, 60_000);
   const generalLimit = new RateLimiter(240, 60_000);
   const loginFailures = new RateLimiter(5, 15 * 60_000);
+  // Per-key limit is passed per call (key.rate_limit); invalid auth attempts
+  // are limited per hashed client address to bound resource use.
+  const keyLimiter = new RateLimiter(config.apiDefaultRateLimit ?? 30, 60_000);
+  const invalidAuthLimiter = new RateLimiter(config.apiInvalidAuthLimit ?? 60, 60_000);
+  const apiCtx: ApiContext = { store, config, now, keyLimiter, invalidAuthLimiter };
 
   const sessionCookie = (token: string, maxAgeSeconds: number, secure: boolean): string =>
     [
@@ -155,6 +161,12 @@ export function createInsightsServer(deps: ServerDeps): Server {
       return;
     }
 
+    // ── Read-only REST API v1 (API key auth only) ────────────────────────────
+    if (path.startsWith('/api/v1/')) {
+      await handlePublicApi(req, res, url, path, method, apiCtx);
+      return;
+    }
+
     // ── Dashboard API ────────────────────────────────────────────────────────
 
     if (path === '/api/dashboard/v1/login' && method === 'POST') {
@@ -208,6 +220,17 @@ export function createInsightsServer(deps: ServerDeps): Server {
       const token = parseCookies(req.headers.cookie).get(SESSION_COOKIE);
       const user = token ? store.sessionUser(sha256Hex(token), now().getTime()) : null;
       sendJson(res, 200, { ok: true, authenticated: user !== null, username: user });
+      return;
+    }
+
+    if (path.startsWith('/api/dashboard/v1/api-keys') || path.startsWith('/api/dashboard/v1/api-usage')) {
+      if (!generalLimit.allow(key)) {
+        sendJson(res, 429, { ok: false, error: 'rate_limited' });
+        return;
+      }
+      const user = requireAdmin(req, res);
+      if (!user) return;
+      await handleAdminApiKeys(req, res, path, method, apiCtx);
       return;
     }
 

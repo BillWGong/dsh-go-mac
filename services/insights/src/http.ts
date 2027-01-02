@@ -77,15 +77,23 @@ export class RateLimiter {
     this.windowMs = windowMs;
   }
 
-  allow(key: string, now = Date.now()): boolean {
+  allow(key: string, now = Date.now(), limitOverride?: number): boolean {
     if (this.hits.size > 4096) this.sweep(now);
+    const limit = limitOverride ?? this.limit;
     const entry = this.hits.get(key);
     if (!entry || now - entry.windowStart >= this.windowMs) {
       this.hits.set(key, { windowStart: now, count: 1 });
       return true;
     }
     entry.count += 1;
-    return entry.count <= this.limit;
+    return entry.count <= limit;
+  }
+
+  remaining(key: string, limitOverride?: number, now = Date.now()): number {
+    const entry = this.hits.get(key);
+    const limit = limitOverride ?? this.limit;
+    if (!entry || now - entry.windowStart >= this.windowMs) return limit;
+    return Math.max(0, limit - entry.count);
   }
 
   retryAfterSeconds(key: string, now = Date.now()): number {

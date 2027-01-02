@@ -114,6 +114,51 @@ const MIGRATIONS: Migration[] = [
       ALTER TABLE daily_active ADD COLUMN translation TEXT;
     `,
   },
+  {
+    // Read-only REST API: hashed API keys, per-day usage counters and a small
+    // audit trail. Additive only: no analytics table is touched, and an older
+    // server can still open the database (it ignores these tables).
+    version: 4,
+    sql: `
+      CREATE TABLE IF NOT EXISTS api_keys (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        secret_hash TEXT NOT NULL,
+        prefix TEXT NOT NULL,
+        suffix TEXT NOT NULL,
+        scopes TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL,
+        last_used_at INTEGER,
+        request_count INTEGER NOT NULL DEFAULT 0,
+        rate_limit INTEGER NOT NULL DEFAULT 30,
+        revoked_at INTEGER,
+        disabled_at INTEGER,
+        rotated_at INTEGER
+      );
+      CREATE TABLE IF NOT EXISTS api_usage (
+        day TEXT NOT NULL,
+        key_id TEXT NOT NULL,
+        endpoint TEXT NOT NULL,
+        requests INTEGER NOT NULL DEFAULT 0,
+        errors INTEGER NOT NULL DEFAULT 0,
+        rate_limited INTEGER NOT NULL DEFAULT 0,
+        duration_ms INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (day, key_id, endpoint)
+      );
+      CREATE TABLE IF NOT EXISTS api_audit_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        at INTEGER NOT NULL,
+        key_id TEXT NOT NULL,
+        endpoint TEXT NOT NULL,
+        status INTEGER NOT NULL,
+        duration_ms INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_api_usage_day ON api_usage(day);
+      CREATE INDEX IF NOT EXISTS idx_api_audit_at ON api_audit_logs(at);
+    `,
+  },
 ];
 
 export interface IngestResult {
@@ -142,16 +187,51 @@ export function utcDay(date: Date): string {
   return date.toISOString().slice(0, 10);
 }
 
-function compareVersions(a: string, b: string): number {
-  const parse = (v: string) => {
-    const match = /^(\d+)\.(\d+)\.(\d+)/.exec(v);
-    return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : [0, 0, 0];
-  };
-  const [a1, a2, a3] = parse(a);
-  const [b1, b2, b3] = parse(b);
-  if (a1 !== b1) return a1! - b1!;
-  if (a2 !== b2) return a2! - b2!;
-  return a3! - b3!;
+export function isPrereleaseVersion(version: string): boolean {
+  return /^\d+(\.\d+)*[-+]/.test(version);
+}
+
+function versionParts(version: string): { numbers: number[]; prerelease: string[] | null } {
+  const withoutBuild = version.split('+')[0] ?? version;
+  const dash = withoutBuild.indexOf('-');
+  const core = dash >= 0 ? withoutBuild.slice(0, dash) : withoutBuild;
+  const pre = dash >= 0 ? withoutBuild.slice(dash + 1) : '';
+  const numbers = core.split('.').map((part) => Number.parseInt(part, 10));
+  if (numbers.length === 0 || numbers.some((n) => !Number.isFinite(n))) return { numbers: [0, 0, 0], prerelease: null };
+  return { numbers, prerelease: pre ? pre.split('.') : null };
+}
+
+/**
+ * Order versions including release candidates: 2.4.1-rc.3 < 2.4.1,
+ * 2.4.1-rc.3 < 2.4.1-rc.10, and legacy four-part builds (2.4.1.2) still sort
+ * by their numeric segments.
+ */
+export function compareVersions(a: string, b: string): number {
+  const left = versionParts(a);
+  const right = versionParts(b);
+  const length = Math.max(left.numbers.length, right.numbers.length);
+  for (let i = 0; i < length; i += 1) {
+    const x = left.numbers[i] ?? 0;
+    const y = right.numbers[i] ?? 0;
+    if (x !== y) return x - y;
+  }
+  if (left.prerelease === null && right.prerelease === null) return 0;
+  if (left.prerelease === null) return 1;
+  if (right.prerelease === null) return -1;
+  const count = Math.max(left.prerelease.length, right.prerelease.length);
+  for (let i = 0; i < count; i += 1) {
+    const x = left.prerelease[i];
+    const y = right.prerelease[i];
+    if (x === undefined) return -1;
+    if (y === undefined) return 1;
+    if (x === y) continue;
+    const xNum = /^\d+$/.test(x);
+    const yNum = /^\d+$/.test(y);
+    if (xNum && yNum) return Number(x) - Number(y);
+    if (xNum !== yNum) return xNum ? -1 : 1;
+    return x < y ? -1 : 1;
+  }
+  return 0;
 }
 
 export class InsightsStore {
@@ -411,6 +491,11 @@ export class InsightsStore {
         )
         .run(staleInstallMs);
       this.db.prepare('DELETE FROM admin_sessions WHERE expires_at < ?').run(now.getTime());
+      this.db.prepare('DELETE FROM api_usage WHERE day < ?').run(cutoff);
+      this.db.prepare('DELETE FROM api_audit_logs WHERE at < ?').run(now.getTime() - 30 * 86_400_000);
+      this.db
+        .prepare('DELETE FROM api_audit_logs WHERE id NOT IN (SELECT id FROM api_audit_logs ORDER BY id DESC LIMIT 10000)')
+        .run();
       this.db.exec('COMMIT');
       return { events, active };
     } catch (error) {
@@ -436,6 +521,253 @@ export class InsightsStore {
 
   deleteSession(tokenHash: string): void {
     this.db.prepare('DELETE FROM admin_sessions WHERE token_hash = ?').run(tokenHash);
+  }
+
+  // ── API keys, usage and audit ─────────────────────────────────────────────
+
+  createApiKey(record: {
+    id: string;
+    name: string;
+    description: string;
+    secretHash: string;
+    prefix: string;
+    suffix: string;
+    scopes: string[];
+    createdAt: number;
+    expiresAt: number;
+    rateLimit: number;
+  }): void {
+    this.db
+      .prepare(
+        `INSERT INTO api_keys(id, name, description, secret_hash, prefix, suffix, scopes, created_at, expires_at, rate_limit)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        record.id,
+        record.name,
+        record.description,
+        record.secretHash,
+        record.prefix,
+        record.suffix,
+        JSON.stringify(record.scopes),
+        record.createdAt,
+        record.expiresAt,
+        record.rateLimit,
+      );
+  }
+
+  listApiKeys(): Row[] {
+    return this.db.prepare('SELECT * FROM api_keys ORDER BY created_at DESC, id ASC').all() as Row[];
+  }
+
+  getApiKey(id: string): Row | undefined {
+    return this.db.prepare('SELECT * FROM api_keys WHERE id = ?').get(id) as Row | undefined;
+  }
+
+  updateApiKey(
+    id: string,
+    patch: { name?: string; description?: string; scopes?: string[]; rateLimit?: number },
+  ): boolean {
+    const sets: string[] = [];
+    const params: (string | number)[] = [];
+    if (patch.name !== undefined) {
+      sets.push('name = ?');
+      params.push(patch.name);
+    }
+    if (patch.description !== undefined) {
+      sets.push('description = ?');
+      params.push(patch.description);
+    }
+    if (patch.scopes !== undefined) {
+      sets.push('scopes = ?');
+      params.push(JSON.stringify(patch.scopes));
+    }
+    if (patch.rateLimit !== undefined) {
+      sets.push('rate_limit = ?');
+      params.push(patch.rateLimit);
+    }
+    if (sets.length === 0) return false;
+    params.push(id);
+    const result = this.db.prepare(`UPDATE api_keys SET ${sets.join(', ')} WHERE id = ?`).run(...params) as {
+      changes: number;
+    };
+    return num(result.changes) > 0;
+  }
+
+  disableApiKey(id: string, nowMs: number): boolean {
+    const result = this.db
+      .prepare('UPDATE api_keys SET disabled_at = ? WHERE id = ? AND revoked_at IS NULL')
+      .run(nowMs, id) as { changes: number };
+    return num(result.changes) > 0;
+  }
+
+  enableApiKey(id: string): boolean {
+    const result = this.db
+      .prepare('UPDATE api_keys SET disabled_at = NULL WHERE id = ? AND revoked_at IS NULL')
+      .run(id) as { changes: number };
+    return num(result.changes) > 0;
+  }
+
+  revokeApiKey(id: string, nowMs: number): boolean {
+    const result = this.db
+      .prepare('UPDATE api_keys SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ?')
+      .run(nowMs, id) as { changes: number };
+    return num(result.changes) > 0;
+  }
+
+  rotateApiKey(id: string, secretHash: string, prefix: string, suffix: string, nowMs: number): boolean {
+    const result = this.db
+      .prepare(
+        'UPDATE api_keys SET secret_hash = ?, prefix = ?, suffix = ?, rotated_at = ?, disabled_at = NULL WHERE id = ? AND revoked_at IS NULL',
+      )
+      .run(secretHash, prefix, suffix, nowMs, id) as { changes: number };
+    return num(result.changes) > 0;
+  }
+
+  deleteApiKey(id: string): 'deleted' | 'not_found' | 'not_revoked' {
+    const row = this.getApiKey(id);
+    if (!row) return 'not_found';
+    if (row.revoked_at === null) return 'not_revoked';
+    this.db.prepare('DELETE FROM api_keys WHERE id = ?').run(id);
+    return 'deleted';
+  }
+
+  /**
+   * Records one API call: aggregated per-day usage, one audit row (key id,
+   * endpoint, status, duration, time only) and the key's usage counters.
+   */
+  recordApiCall(input: {
+    keyId: string | null;
+    endpoint: string;
+    status: number;
+    durationMs: number;
+    now: Date;
+    authenticated: boolean;
+  }): void {
+    const day = utcDay(input.now);
+    const nowMs = input.now.getTime();
+    const keyId = input.keyId ?? 'invalid';
+    const errors = input.status >= 400 ? 1 : 0;
+    const limited = input.status === 429 ? 1 : 0;
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db
+        .prepare(
+          `INSERT INTO api_usage(day, key_id, endpoint, requests, errors, rate_limited, duration_ms)
+           VALUES (?, ?, ?, 1, ?, ?, ?)
+           ON CONFLICT(day, key_id, endpoint) DO UPDATE SET
+             requests = api_usage.requests + 1,
+             errors = api_usage.errors + excluded.errors,
+             rate_limited = api_usage.rate_limited + excluded.rate_limited,
+             duration_ms = api_usage.duration_ms + excluded.duration_ms`,
+        )
+        .run(day, keyId, input.endpoint, errors, limited, Math.max(0, Math.round(input.durationMs)));
+      this.db
+        .prepare('INSERT INTO api_audit_logs(at, key_id, endpoint, status, duration_ms) VALUES (?, ?, ?, ?, ?)')
+        .run(nowMs, keyId, input.endpoint, input.status, Math.max(0, Math.round(input.durationMs)));
+      if (input.authenticated && input.keyId) {
+        this.db
+          .prepare('UPDATE api_keys SET last_used_at = ?, request_count = request_count + 1 WHERE id = ?')
+          .run(nowMs, input.keyId);
+      }
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  apiUsage(now: Date): Record<string, unknown> {
+    const today = utcDay(now);
+    const nowMs = now.getTime();
+    const since7 = addDays(today, -6);
+    const since30 = addDays(today, -29);
+    const sum = (sql: string, ...params: (string | number)[]): number =>
+      num((this.db.prepare(sql).get(...params) as Row | undefined)?.n);
+    const keys = this.listApiKeys().map((row) => {
+      const revoked = row.revoked_at !== null;
+      const disabled = row.disabled_at !== null;
+      const expired = num(row.expires_at) <= nowMs;
+      const status = revoked ? 'revoked' : disabled ? 'disabled' : expired ? 'expired' : 'active';
+      return { row, status };
+    });
+    const byEndpoint = (
+      this.db
+        .prepare(
+          `SELECT endpoint, SUM(requests) AS requests, SUM(errors) AS errors, SUM(rate_limited) AS rate_limited,
+                  SUM(duration_ms) AS duration_ms
+           FROM api_usage WHERE day >= ? GROUP BY endpoint ORDER BY requests DESC, endpoint ASC`,
+        )
+        .all(since30) as Row[]
+    ).map((row) => {
+      const requests = num(row.requests);
+      return {
+        endpoint: str(row.endpoint),
+        requests,
+        errors: num(row.errors),
+        rateLimited: num(row.rate_limited),
+        avgDurationMs: requests ? Math.round(num(row.duration_ms) / requests) : 0,
+      };
+    });
+    const usageByKey = new Map(
+      (
+        this.db
+          .prepare('SELECT key_id, SUM(requests) AS requests, SUM(errors) AS errors, SUM(rate_limited) AS rate_limited FROM api_usage WHERE day >= ? GROUP BY key_id')
+          .all(since30) as Row[]
+      ).map((row) => [str(row.key_id), row]),
+    );
+    const byKey = keys.map(({ row, status }) => {
+      const usage = usageByKey.get(str(row.id));
+      return {
+        id: str(row.id),
+        name: str(row.name),
+        masked: `${str(row.prefix)}…${str(row.suffix)}`,
+        status,
+        requests30d: num(usage?.requests),
+        errors30d: num(usage?.errors),
+        rateLimited30d: num(usage?.rate_limited),
+        lastUsedAt: row.last_used_at === null || row.last_used_at === undefined ? null : num(row.last_used_at),
+        requestCount: num(row.request_count),
+        expiresAt: num(row.expires_at),
+      };
+    });
+    const names = new Map(keys.map(({ row }) => [str(row.id), str(row.name)]));
+    const recent = (
+      this.db
+        .prepare('SELECT at, key_id, endpoint, status, duration_ms FROM api_audit_logs ORDER BY id DESC LIMIT 50')
+        .all() as Row[]
+    ).map((row) => ({
+      at: num(row.at),
+      keyId: str(row.key_id),
+      keyName: names.get(str(row.key_id)) ?? null,
+      endpoint: str(row.endpoint),
+      status: num(row.status),
+      durationMs: num(row.duration_ms),
+    }));
+    const requests30d = sum('SELECT COALESCE(SUM(requests), 0) AS n FROM api_usage WHERE day >= ?', since30);
+    const errors30d = sum('SELECT COALESCE(SUM(errors), 0) AS n FROM api_usage WHERE day >= ?', since30);
+    const expiringSoon = keys.filter(
+      ({ row, status }) => status === 'active' && num(row.expires_at) <= nowMs + 7 * 86_400_000,
+    ).length;
+    return {
+      today: today,
+      callsToday: sum('SELECT COALESCE(SUM(requests), 0) AS n FROM api_usage WHERE day = ?', today),
+      calls7d: sum('SELECT COALESCE(SUM(requests), 0) AS n FROM api_usage WHERE day >= ?', since7),
+      calls30d: requests30d,
+      activeKeys: keys.filter(({ status }) => status === 'active').length,
+      disabledKeys: keys.filter(({ status }) => status === 'disabled').length,
+      expiredKeys: keys.filter(({ status }) => status === 'expired').length,
+      revokedKeys: keys.filter(({ status }) => status === 'revoked').length,
+      expiringSoonKeys: expiringSoon,
+      successRate30d: requests30d ? Math.round(((requests30d - errors30d) / requests30d) * 1000) / 1000 : null,
+      rateLimited30d: sum('SELECT COALESCE(SUM(rate_limited), 0) AS n FROM api_usage WHERE day >= ?', since30),
+      invalidAuth30d: sum("SELECT COALESCE(SUM(requests), 0) AS n FROM api_usage WHERE day >= ? AND key_id = 'invalid'", since30),
+      byEndpoint,
+      byKey,
+      recentCalls: recent,
+      auditRetentionDays: 30,
+      auditMaxRows: 10000,
+    };
   }
 
   // ── Aggregates ────────────────────────────────────────────────────────────
@@ -483,7 +815,8 @@ export class InsightsStore {
     const translationCounts = new Map<string, number>();
     const runtimeCounts = new Map<string, number>();
     const countryCounts = new Map<string, number>();
-    let latestVersion = '';
+    let latestStable = '';
+    let latestPrerelease = '';
     for (const row of latestRows) {
       const version = str(row.version);
       versionCounts.set(version, (versionCounts.get(version) ?? 0) + 1);
@@ -509,8 +842,18 @@ export class InsightsStore {
       runtimeCounts.set(runtime, (runtimeCounts.get(runtime) ?? 0) + 1);
       const country = str(row.country) || 'ZZ';
       countryCounts.set(country, (countryCounts.get(country) ?? 0) + 1);
-      if (version && (!latestVersion || compareVersions(version, latestVersion) > 0)) latestVersion = version;
+      if (version) {
+        if (isPrereleaseVersion(version)) {
+          if (!latestPrerelease || compareVersions(version, latestPrerelease) > 0) latestPrerelease = version;
+        } else if (!latestStable || compareVersions(version, latestStable) > 0) {
+          latestStable = version;
+        }
+      }
     }
+    // A release candidate is never presented as the newest official release
+    // when any stable version is known; with only prereleases it is labelled.
+    const latestVersion = latestStable || latestPrerelease;
+    const latestVersionIsPrerelease = !latestStable && latestPrerelease !== '';
     const latestPerInstallTotal = latestRows.length;
     const share = (n: number) => (latestPerInstallTotal === 0 ? 0 : Math.round((n / latestPerInstallTotal) * 1000) / 1000);
     const sortedCounts = (counts: Map<string, number>) =>
@@ -523,6 +866,8 @@ export class InsightsStore {
       installs: v.installs,
       share: v.share,
       isLatest: v.name === latestVersion,
+      prerelease: isPrereleaseVersion(v.name),
+      isLatestPrerelease: latestVersionIsPrerelease && v.name === latestVersion,
     }));
     const latestVersionInstalls = versionCounts.get(latestVersion) ?? 0;
 
@@ -671,7 +1016,9 @@ export class InsightsStore {
       firstSendInstalls: sentInstalls,
       firstTaskCompletedInstalls: completed,
       resultObservedInstalls: observed,
-      firstTaskCompletionRate: observed && sentInstalls ? Math.round((completed / sentInstalls) * 1000) / 1000 : null,
+      // Only installs that reported a task outcome enter the denominator:
+      // older clients without outcome events are missing data, not failures.
+      firstTaskCompletionRate: observed ? Math.round((completed / observed) * 1000) / 1000 : null,
       taskSuccessRate: taskTotal ? Math.round((done.uses / taskTotal) * 1000) / 1000 : null,
       revisitEligibleInstalls: eligible,
       revisitedInstalls: returned,
@@ -811,10 +1158,10 @@ export class InsightsStore {
       firstTaskCompletionRate: metric(
         activation.firstTaskCompletionRate,
         completed,
-        sentInstalls,
-        sentInstalls,
-        sentInstalls >= 5 && observed > 0,
-        'Installs that sent a first prompt and reported a completed task; only installs with Insights enabled are observed.',
+        observed,
+        observed,
+        observed >= 5,
+        'Installs that sent a first prompt and reported any task outcome: completed / observed. Sends without any outcome report (older clients) are excluded, not counted as failures.',
       ),
       taskSuccessRate: metric(
         activation.taskSuccessRate,
@@ -1028,6 +1375,15 @@ export class InsightsStore {
     const metaRow = (key: string): number =>
       num((this.db.prepare('SELECT value FROM meta WHERE key = ?').get(key) as Row | undefined)?.value);
     const lastBatchRow = this.db.prepare('SELECT MAX(last_batch_at) AS t FROM ingest_daily').get() as Row | undefined;
+    // The series covers the last 14 UTC days; the totals in `meta` are
+    // lifetime counters. Both are reported explicitly so the window of a
+    // number is never ambiguous (the legacy fields stay as lifetime aliases).
+    const lifetimeBatches = metaRow('total_batches');
+    const lifetimeEvents = metaRow('total_events');
+    const lifetimeRejected = metaRow('rejected_batches');
+    const windowBatches = ingestionSeries.reduce((sum, row) => sum + num(row.batches), 0);
+    const windowEvents = ingestionSeries.reduce((sum, row) => sum + num(row.events), 0);
+    const windowRejected = ingestionSeries.reduce((sum, row) => sum + num(row.rejected), 0);
 
     return {
       generatedAt: new Date(now.getTime()).toISOString(),
@@ -1043,6 +1399,8 @@ export class InsightsStore {
         installsTotal,
         newInstalls30d,
         latestVersion,
+        latestVersionIsPrerelease,
+        latestPrerelease: latestPrerelease || null,
         latestVersionInstalls,
         latestVersionAdoption: latestPerInstallTotal ? Math.round((latestVersionInstalls / latestPerInstallTotal) * 1000) / 1000 : 0,
         crashFreeRate,
@@ -1080,9 +1438,17 @@ export class InsightsStore {
       },
       ingestion: {
         series: ingestionSeries,
-        totalBatches: metaRow('total_batches'),
-        totalEvents: metaRow('total_events'),
-        rejectedBatches: metaRow('rejected_batches'),
+        windowDays: 14,
+        windowBatches,
+        windowEvents,
+        windowRejected,
+        lifetimeBatches,
+        lifetimeEvents,
+        lifetimeRejected,
+        // Legacy aliases kept for older dashboards/clients; they are lifetime totals.
+        totalBatches: lifetimeBatches,
+        totalEvents: lifetimeEvents,
+        rejectedBatches: lifetimeRejected,
         lastBatchAt: num(lastBatchRow?.t) || null,
         installsToday: num(
           (this.db.prepare('SELECT COUNT(*) AS n FROM installs WHERE first_day = ?').get(today) as Row | undefined)?.n,
