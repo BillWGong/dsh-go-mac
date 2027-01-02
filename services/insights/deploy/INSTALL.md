@@ -31,6 +31,14 @@ Target host layout (matches `deploy/dsh-insights.service` and nginx config):
 /var/backups/dsh-insights/               backups (0600, sensitive)
 ```
 
+## Agent API upgrade
+
+Insights 1.1.0 uses SQLite migration 4 (three additive API tables). Wire schema remains 1. Build independently on Node 24 with `npm ci && npm --prefix dashboard ci && npm run release`. The server bundle needs no npm packages at runtime. Existing login and database settings are reused. Optional variables in the systemd environment file are INSIGHTS_API_KEY_PEPPER (keep stable and private), INSIGHTS_API_DEFAULT_RATE_LIMIT (30), INSIGHTS_API_KEY_DEFAULT_TTL_DAYS (90), INSIGHTS_API_KEY_MAX_TTL_DAYS (730) and INSIGHTS_API_INVALID_AUTH_LIMIT (60). No new required secrets.
+
+Run deploy/upgrade.sh as root with a verified archive argument on the standard systemd layout. The database must be the live database at the documented path. The script briefly stops the service, backs up the code and database in a private rollback directory, then verifies local health and anonymous denial. Failure after stopping restores the application, retaining the additive database migration and subsequent data. Protect backups and expire them manually. Existing nginx and env files stay unchanged. Verify public TLS and authenticated access separately. Only trust forwarded addresses from configured edge proxies.
+
+After login create one scoped key per Agent under API Keys. Send it only in the Authorization Bearer header over HTTPS. GET /api/v1/agent/context?mode=compact&days=30 returns authorized aggregates. See /dashboard/openapi.yaml for all endpoints. Audit details expire after 30 days or 10000 rows on cleanup.
+
 ## 1. Verify the package
 
 ```sh
@@ -100,7 +108,7 @@ python3 -m zipfile -l /path/to/old-insights.pyz    # if a .pyz was used
 If the live host was modified by `ops/insights-240-repair` or
 `ops/insights-schema3-240`, reconcile the database first (those tools only
 touch schema-3 aggregates and the legacy static manifest; see the branch
-README) and confirm `/api/insights/v1/health` reports the schema this package
+README) and confirm `/api/insights/v1/health` reports schema 3 before migration or the schema this package
 expects (`VERSION.json.schema`).
 
 Migration steps (short interruption):

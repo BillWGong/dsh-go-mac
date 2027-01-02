@@ -189,8 +189,9 @@ const crossDayBatch = {
 
 async function main() {
   const version = JSON.parse(readFileSync(join(deploy, 'VERSION.json'), 'utf8'));
-  check('packaged version metadata', version.name === 'dsh-insights' && version.schema >= 3, `${version.version} schema=${version.schema}`);
+  check('packaged version metadata', version.name === 'dsh-insights' && version.schema === 4, `${version.version} schema=${version.schema}`);
 
+  assert("OpenAPI shipped at dashboard path", readFileSync(join(deploy, "dashboard/openapi.yaml"), "utf8").includes("/api/v1/agent/context"));
   const password = 'rehearsal-password-123';
   const hashed = spawnSync(process.execPath, [serverMjs, '--hash-password'], {
     env: { ...process.env, INSIGHTS_ADMIN_PASSWORD: password },
@@ -204,6 +205,7 @@ async function main() {
   const health = await waitForHealth(port);
   assert('health + schema', health.ok === true && health.schema === version.schema, `schema=${health.schema}`);
 
+  assert('anonymous Agent request rejected', (await call(port, 'GET', '/api/v1/agent/context')).status === 401);
   const meta = await call(port, 'GET', '/api/insights/v1/meta');
   assert('meta privacy version', meta.status === 200 && meta.json.privacyVersion === version.privacyVersion, meta.json?.privacyVersion);
 

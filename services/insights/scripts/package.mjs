@@ -70,9 +70,10 @@ function gitCommit() {
 }
 
 function version() {
-  const pubspec = readFileSync(join(repo, 'app/pubspec.yaml'), 'utf8');
-  const match = pubspec.match(/^version:\s*([^\s+]+)/m);
-  return match ? match[1] : '0.0.0';
+  const server = readFileSync(join(service, 'src/server.ts'), 'utf8');
+  const match = server.match(/const SERVICE_VERSION = '([0-9.]+)'/);
+  if (!match) fail('missing Insights service version');
+  return match[1];
 }
 
 const serverBundle = join(dist, 'server.mjs');
@@ -99,8 +100,9 @@ mkdirSync(join(out, 'licenses'), { recursive: true });
 
 cpSync(serverBundle, join(out, 'app/server.mjs'));
 cpSync(dashboardDist, join(out, 'dashboard'), { recursive: true });
+cpSync(join(service, 'deploy/openapi.yaml'), join(out, 'dashboard/openapi.yaml'));
 
-for (const name of ['backup.sh', 'dsh-insights.service', 'nginx.dshgomac.lz-s.cn.conf', 'INSTALL.md']) {
+for (const name of ['openapi.yaml', 'backup.sh', 'dsh-insights.service', 'nginx.dshgomac.lz-s.cn.conf', 'INSTALL.md']) {
   const source = join(service, 'deploy', name);
   if (!existsSync(source)) fail(`missing deploy/${name}`);
   cpSync(source, join(out, 'deploy', name));

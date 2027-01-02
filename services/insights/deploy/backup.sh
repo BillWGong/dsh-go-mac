@@ -8,10 +8,23 @@ SRC="${INSIGHTS_DB:-/var/lib/dsh-insights/insights.db}"
 DEST_DIR="${INSIGHTS_BACKUP_DIR:-/var/backups/dsh-insights}"
 KEEP_DAYS="${INSIGHTS_BACKUP_KEEP_DAYS:-14}"
 
+umask 077
+[[ -s "$SRC" ]] || { echo "Missing database" >&2; exit 1; }
 mkdir -p "$DEST_DIR"
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 target="$DEST_DIR/insights-$stamp.db"
-sqlite3 "$SRC" ".backup '$target'"
+[[ ! -e "$target" && ! -e "$target.gz" ]] || exit 1
+if command -v python3 >/dev/null; then
+  python3 - "$SRC" "$target" <<'PYTHON'
+import sqlite3, sys, pathlib
+with sqlite3.connect(pathlib.Path(sys.argv[1]).resolve().as_uri() + '?mode=ro', uri=True) as src, sqlite3.connect(sys.argv[2]) as out:
+    src.backup(out)
+    if out.execute('PRAGMA quick_check').fetchall() != [('ok',)]:
+        raise SystemExit('Backup validation failed')
+PYTHON
+else
+  sqlite3 -readonly "$SRC" ".backup '$target'"
+fi
 gzip -f "$target"
 find "$DEST_DIR" -name 'insights-*.db.gz' -mtime "+$KEEP_DAYS" -delete
 echo "[dsh-insights] backup written: $target.gz"
